@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';import {readFileSync,lstatSync,realpathSync,existsSync,readdirSync}from'node:fs';
 import path from'node:path';import {fileURLToPath}from'node:url';import {createHash}from'node:crypto';
 import {evidenceHash}from'./validate-manifest.mjs';import {validateHostPacket}from'./ssh-host-release.mjs';import {observeUIHost,localDockerRead}from'./ui-host-observation.mjs';
-import {validateReviewedDeploymentRefusal,loadReviewedDeploymentRefusal,reviewedRefusalPhaseScripts,isCompletedRestoreRefusal,isPreCaptureRefusal,isDetailedRehearsalRefusal,assertReviewedRehearsalRefusal}from'./reviewed-deployment-refusal.mjs';
+import {validateReviewedDeploymentRefusal,loadReviewedDeploymentRefusal,reviewedRefusalPhaseScripts,isCompletedRestoreRefusal,isPreCaptureRefusal,isCaptureOnlyRefusal,isDetailedRehearsalRefusal,assertReviewedRehearsalRefusal}from'./reviewed-deployment-refusal.mjs';
 import {observeCompletedRestoreRefusal}from'./completed-restore-refusal.mjs';
 const hash=b=>'sha256:'+createHash('sha256').update(b).digest('hex');
 function bytes(file){assert.equal(realpathSync(file),path.resolve(file));const s=lstatSync(file);assert.ok(s.isFile()&&!s.isSymbolicLink()&&s.size<=32*1024*1024);if(process.platform!=='win32')assert.equal(s.mode&0o077,0);return readFileSync(file);}
@@ -17,9 +17,38 @@ export function snapshotRefusalOperations(directory,{recursive=false}={}){
 }
 export function assertReviewedRefusalObservation(proof,observed){
  validateReviewedDeploymentRefusal(proof);
- for(const key of ['hostConfigHash','transferHash',...(isPreCaptureRefusal(proof)?[]:[isCompletedRestoreRefusal(proof)?'expiry':'rehearsalHash']),'phaseHashes','retained','operations','services','protectedRuntime','databaseBindingHash','routingSecurityHash'])assert.equal(evidenceHash(observed[key]),evidenceHash(proof[key]),'Reviewed refusal host state changed: '+key);
+ for(const key of ['hostConfigHash','transferHash',...(isPreCaptureRefusal(proof)?[]:[isCaptureOnlyRefusal(proof)?'captureOnly':isCompletedRestoreRefusal(proof)?'expiry':'rehearsalHash']),'phaseHashes','retained','operations','services','protectedRuntime','databaseBindingHash','routingSecurityHash'])assert.equal(evidenceHash(observed[key]),evidenceHash(proof[key]),'Reviewed refusal host state changed: '+key);
  if(isDetailedRehearsalRefusal(proof))assert.deepEqual(observed.rehearsalFailure,proof.rehearsalFailure);
  assert.equal(observed.activeHash,proof.baseline.activeHash);assert.equal(observed.cleanupComplete,true);return {status:'verified-reviewed-pre-cutover-refusal',failedRunId:proof.failed.id,baselineRunId:proof.baseline.id,proofHash:evidenceHash(proof),applicationMutations:0};
+}
+// Never read or restore the historical database dump. This classification
+// proves only what was left behind, not why the rehearsal exited.
+export function observeCaptureOnlyRefusal({config,old,active,actual,proof}){
+ assert.ok(isCaptureOnlyRefusal(validateReviewedDeploymentRefusal(proof)));
+ const captureDirectory=path.join(config.backupDirectory??path.join(config.root,'backups'),`capture-${proof.failed.id}-${proof.failed.attempt}`);
+ assert.equal(realpathSync(captureDirectory),captureDirectory);
+ const rehearsal=path.join(old,'rehearsal');
+ assert.equal(realpathSync(rehearsal),rehearsal);assert.ok(lstatSync(rehearsal).isDirectory());
+ assert.deepEqual(readdirSync(rehearsal),[]);
+ for(const file of ['backup.json','restore-report.json','rehearsal.json','verified-backup.json']){
+  assert.ok(!readdirSync(captureDirectory).includes(file));
+ }
+ const captureFile=path.join(captureDirectory,'capture.json'),pointerFile=path.join(captureDirectory,'capture-pointer.json');
+ const bindingFile=path.join(captureDirectory,'source-binding.json'),rehearsalConfig=path.join(captureDirectory,'rehearsal-config.json');
+ const capture=read(captureFile),binding=read(bindingFile),cfg=read(rehearsalConfig);
+ assert.deepEqual(read(pointerFile),{captureDirectory});
+ assert.equal(cfg.activeStateFile,path.join(config.root,'active.json'));assert.equal(cfg.captureDirectory,captureDirectory);assert.equal(cfg.schemaVersion,1);
+ assert.equal(capture.schemaVersion,1);assert.equal(capture.kind,'candidate-capture');assert.equal(capture.status,'captured');
+ assert.equal(capture.activeHash,evidenceHash(active));assert.equal(capture.releaseManifestHash,evidenceHash(active.manifest));
+ assert.equal(evidenceHash(read(path.join(captureDirectory,'active.json'))),capture.activeHash);
+ assert.equal(evidenceHash(read(path.join(captureDirectory,'release.json'))),capture.releaseManifestHash);
+ assert.deepEqual(binding,{schemaVersion:1,backendContainerId:actual.services.backend.containerId,databaseIdentityHash:actual.databaseBindingHash});
+ for(const [category,file] of [['release-manifest','release.json'],['source-binding','source-binding.json']]){
+  const rows=capture.files.filter(row=>row.category===category); assert.equal(rows.length,1);assert.equal(rows[0].path,file);
+  const buffer=bytes(path.join(captureDirectory,file));assert.equal(rows[0].bytes,buffer.length);assert.equal(rows[0].sha256,hash(buffer));
+ }
+ return {captureHash:hash(bytes(captureFile)),sourceBindingHash:hash(bytes(bindingFile)),pointerHash:hash(bytes(pointerFile)),
+         rehearsalConfigHash:hash(bytes(rehearsalConfig)),capturedAt:capture.createdAt};
 }
 function assertValidatorAbsent(directory){
  assert.equal(process.platform,'linux');for(const id of readdirSync('/proc').filter(n=>/^[1-9]\d*$/.test(n))){let b;try{b=readFileSync('/proc/'+id+'/cmdline');}catch(e){if(['ENOENT','ESRCH'].includes(e.code))continue;throw e;}assert.ok(b.length<1024*1024&&!b.toString().split('\0').some(s=>s.includes(directory)),'Prior host attempt still running');}
@@ -46,6 +75,7 @@ export async function assertHostReviewedDeploymentRefusal({directory,underLock=f
   if(isPreCaptureRefusal(proof)){
    assert.equal(existsSync(path.join(old,'rehearsal')),false);assert.equal(existsSync(path.join(config.backupDirectory??path.join(config.root,'backups'),`capture-${proof.failed.id}-${proof.failed.attempt}`)),false);rehearsalEvidence={};
   }
+  else if(isCaptureOnlyRefusal(proof))rehearsalEvidence={captureOnly:observeCaptureOnlyRefusal({config,old,active,actual,proof})};
   else if(isCompletedRestoreRefusal(proof))rehearsalEvidence={expiry:await observeCompletedRestoreRefusal({proof,old,root:config.root,active,candidate:oldCandidate})};
   else if(isDetailedRehearsalRefusal(proof)){
    const inputFile=path.join(old,'rehearsal','input.json'),captureDirectory=path.join(config.backupDirectory??path.join(config.root,'backups'),`capture-${proof.failed.id}-${proof.failed.attempt}`),captureFile=path.join(captureDirectory,'capture.json');

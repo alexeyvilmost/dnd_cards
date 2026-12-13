@@ -11,7 +11,24 @@ export const completedRestoreRefusalKind='reviewed-followon-completed-restore-re
 export function isCompletedRestoreRefusal(proof){return proof?.kind===completedRestoreRefusalKind;}
 export const preCaptureRefusalKind='reviewed-followon-pre-capture-refusal-audit';
 export function isPreCaptureRefusal(proof){return proof?.kind===preCaptureRefusalKind;}
-export function isDetailedRehearsalRefusal(proof){return [2,3].includes(proof?.schemaVersion)&&!isCompletedRestoreRefusal(proof)&&!isPreCaptureRefusal(proof);}
+export const captureOnlyRefusalKind='reviewed-followon-capture-only-refusal-audit';
+export function isCaptureOnlyRefusal(proof){return proof?.kind===captureOnlyRefusalKind;}
+export function isDetailedRehearsalRefusal(proof){return [2,3].includes(proof?.schemaVersion)&&!isCompletedRestoreRefusal(proof)&&!isPreCaptureRefusal(proof)&&!isCaptureOnlyRefusal(proof);}
+function validateCaptureOnly(proof){
+ // A one-off, independently reviewed classification; not a new inference rule.
+ assert.equal(proof.repository,'alexeyvilmost/dnd_cards');
+ assert.deepEqual(proof.failed,{id:42624937941,attempt:1,event:'workflow_run',
+   controlCommit:'01a8864d7e17405337badcae4dd1932fd53b7b27',completedAt:'2026-11-09T13:27:28Z'});
+ assert.equal(proof.failedReleaseId,'candidate-01a8864d7e17-775b06037bb9');
+ assert.equal(proof.baseline?.id,38707390820);
+ assert.equal(proof.baseline?.attempt,1);
+ assert.equal(proof.baseline?.releaseId,'candidate-6f192fe1f4ae-1e423693686d');
+ const e=proof.captureOnly,keys=['captureHash','sourceBindingHash','pointerHash','rehearsalConfigHash'];
+ assert.deepEqual(Object.keys(e??{}).sort(),[...keys,'capturedAt'].sort());
+ for(const key of keys)assert.match(e[key],hash);
+ assert.ok(date(e.capturedAt)&&Date.parse(e.capturedAt)<=Date.parse(proof.failed.completedAt));
+ assert.equal(proof.phaseHashes?.length,6);
+}
 function validateRehearsalFailure(failure){
  assert.deepEqual(Object.keys(failure??{}).sort(),['stage','completedChecks','inputHash','captureHash','cleanupResourceCount'].sort());
  const stages=[...candidateRehearsalStages,'writer-compatibility'],index=stages.indexOf(failure.stage);
@@ -55,17 +72,18 @@ export function reviewedRefusalPhaseScripts(proof){
  return scripts;
 }
 export function validateReviewedDeploymentRefusal(proof){
- const completed=isCompletedRestoreRefusal(proof),preCapture=isPreCaptureRefusal(proof),detailed=isDetailedRehearsalRefusal(proof),withoutRehearsal=fields.filter(f=>!['rehearsalHash','rehearsalRunId','rehearsalCompletedAt'].includes(f)),expectedFields=preCapture?withoutRehearsal:completed?[...withoutRehearsal,'expiry']:detailed?[...fields,'rehearsalFailure']:fields;
+ const completed=isCompletedRestoreRefusal(proof),preCapture=isPreCaptureRefusal(proof),captureOnly=isCaptureOnlyRefusal(proof),detailed=isDetailedRehearsalRefusal(proof),withoutRehearsal=fields.filter(f=>!['rehearsalHash','rehearsalRunId','rehearsalCompletedAt'].includes(f)),expectedFields=preCapture?withoutRehearsal:captureOnly?[...withoutRehearsal,'captureOnly']:completed?[...withoutRehearsal,'expiry']:detailed?[...fields,'rehearsalFailure']:fields;
  const rerun=proof?.schemaVersion===3;
- assert.deepEqual(Object.keys(proof??{}).sort(),[...expectedFields].sort());assert.equal(proof.schemaVersion,preCapture?3:detailed?(rerun?3:2):1);assert.equal(proof.kind,preCapture?preCaptureRefusalKind:completed?completedRestoreRefusalKind:'reviewed-followon-pre-cutover-refusal-audit');assert.equal(proof.status,'passed');
+ assert.deepEqual(Object.keys(proof??{}).sort(),[...expectedFields].sort());assert.equal(proof.schemaVersion,(preCapture||captureOnly)?3:detailed?(rerun?3:2):1);assert.equal(proof.kind,preCapture?preCaptureRefusalKind:captureOnly?captureOnlyRefusalKind:completed?completedRestoreRefusalKind:'reviewed-followon-pre-cutover-refusal-audit');assert.equal(proof.status,'passed');
  if(detailed)validateRehearsalFailure(proof.rehearsalFailure);
+ if(captureOnly)validateCaptureOnly(proof);
  assert.match(proof.repository,/^[\w.-]+\/[\w.-]+$/);assert.ok(date(proof.observedAt));
  assert.deepEqual(Object.keys(proof.failed).sort(),['id','attempt','controlCommit','completedAt',...(rerun?['event']:[])].sort());assert.ok(positive(proof.failed.id));if(rerun){assert.ok(positive(proof.failed.attempt));assert.ok(['workflow_dispatch','workflow_run'].includes(proof.failed.event));}else assert.equal(proof.failed.attempt,1);assert.match(proof.failed.controlCommit,sha);assert.ok(Number.isFinite(Date.parse(proof.failed.completedAt)));assert.ok(Date.parse(proof.failed.completedAt)<=Date.parse(proof.observedAt));
  assert.deepEqual(Object.keys(proof.baseline).sort(),['id','attempt','controlCommit','releaseId','manifestHash','activeHash'].sort());assert.ok(positive(proof.baseline.id)&&proof.baseline.id!==proof.failed.id);if(rerun)assert.ok(positive(proof.baseline.attempt));else assert.equal(proof.baseline.attempt,1);assert.match(proof.baseline.controlCommit,sha);assert.match(proof.baseline.releaseId,/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/);
  for(const key of ['manifestHash','activeHash'])assert.match(proof.baseline[key],hash);
- for(const key of ['candidateManifestHash','hostConfigHash','transferHash',...(completed||preCapture?[]:['rehearsalHash']),'databaseBindingHash','routingSecurityHash'])assert.match(proof[key],hash);
+ for(const key of ['candidateManifestHash','hostConfigHash','transferHash',...(completed||preCapture||captureOnly?[]:['rehearsalHash']),'databaseBindingHash','routingSecurityHash'])assert.match(proof[key],hash);
  assert.match(proof.failedReleaseId,/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/);assert.notEqual(proof.failedReleaseId,proof.baseline.releaseId);
- if(completed)validateExpiry(proof);else if(!preCapture){assert.match(proof.rehearsalRunId,/^[a-f0-9-]{36}$/);assert.ok(date(proof.rehearsalCompletedAt)&&Date.parse(proof.rehearsalCompletedAt)<=Date.parse(proof.failed.completedAt));}
+ if(completed)validateExpiry(proof);else if(!preCapture&&!captureOnly){assert.match(proof.rehearsalRunId,/^[a-f0-9-]{36}$/);assert.ok(date(proof.rehearsalCompletedAt)&&Date.parse(proof.rehearsalCompletedAt)<=Date.parse(proof.failed.completedAt));}
  assert.deepEqual(proof.phaseHashes.map(r=>r.file),reviewedRefusalPhaseScripts(proof).map((_,i)=>'phase-'+String(i+1).padStart(2,'0')+'.json'));
  assert.deepEqual(proof.retained.map(r=>r.file),['state.json','compose.env','compose.prod.yml','Caddyfile','compose.runtime.json']);
  for(const rows of [proof.phaseHashes,proof.retained,proof.operations]){assert.ok(Array.isArray(rows)&&new Set(rows.map(r=>r.file)).size===rows.length);for(const r of rows){assert.deepEqual(Object.keys(r).sort(),['file','sha256']);if(rerun&&rows===proof.operations){assert.ok(typeof r.file==='string'&&r.file.length<=512);assert.ok(r.file.split('/').every(p=>/^[A-Za-z0-9_.-]+$/.test(p)&&p!=='.'&&p!=='..'));}else assert.match(r.file,/^[A-Za-z0-9_.-]+$/);assert.match(r.sha256,hash);}}
@@ -83,6 +101,7 @@ export function loadReviewedDeploymentRefusal({id,attempt,repository,controlRoot
 export function assertReviewedRefusalRun(proof,{identity,job,now}){
  validateReviewedDeploymentRefusal(proof);assert.ok(Date.parse(proof.observedAt)<=now);
  assert.equal(identity.id,proof.failed.id);assert.equal(identity.runAttempt,proof.failed.attempt);assert.equal(identity.controlCommit,proof.failed.controlCommit);assert.equal(identity.repository,proof.repository);assert.equal(identity.event,proof.failed.event??'workflow_dispatch');assert.equal(identity.conclusion,'failure');assert.equal(job.conclusion,'failure');assert.equal(job.completed_at,proof.failed.completedAt);
+ if(isCaptureOnlyRefusal(proof)){const start=Date.parse(job.started_at);assert.ok(Number.isFinite(start)&&start<=Date.parse(proof.captureOnly.capturedAt));}
  return proof;
 }
 export function assertReviewedRefusalBaseline(proof,run,manifest){
