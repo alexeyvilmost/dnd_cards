@@ -334,7 +334,8 @@ func main() {
 		// поэтому весь контур, включая SSE-handshake, требует строгий JWT. Доступ к
 		// конкретному бою дополнительно проверяется контроллером по owner/member/controller.
 		encounterAuth := StrictAuthMiddleware(authService)
-		api.POST("/encounters", encounterAuth, encounterController.Create)
+		api.POST("/encounters", encounterAuth, RequestBodyLimitMiddleware(8<<10), encounterController.Create)
+		api.POST("/encounters/create", encounterAuth, RequestBodyLimitMiddleware(8<<10), encounterController.CreateOnce)
 		api.GET("/encounters", encounterAuth, encounterController.List)
 		api.GET("/encounters/:id", encounterAuth, encounterController.Get)
 		api.DELETE("/encounters/:id", encounterAuth, encounterController.Delete)

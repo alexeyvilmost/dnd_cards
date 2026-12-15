@@ -2,9 +2,10 @@
  * Подписка на онлайн-бой в реальном времени. Грузит текущее состояние (GET) + историю журнала
  * (getEvents), затем открывает SSE-поток и применяет входящие события к локальному состоянию
  * (дедуп по seq), дозаписывая строки в общий журнал боя. Fetch-stream передаёт Bearer JWT;
- * reconnect открывает новый поток с последним применённым seq и восстанавливает пропуски.
+ * reconnect открывает новый поток с последним непрерывным seq журнала.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ApiRequestError, formatRequestError } from '../api/client';
 import {
   EncounterStreamError,
   encountersApi,
@@ -14,13 +15,13 @@ import {
 } from './encountersApi';
 import {
   applyEncounterEvent, emptyEncounterState, normalizeState,
-  type Encounter, type EncounterEvent, type EncounterState,
+  type Encounter, type EncounterEvent,
 } from './encounterTypes';
 
 export interface BattleLogLine { seq: number; text: string }
 
 /** Строки журнала боя из одного события (структурный log приоритетнее legacy-строк events). */
-function logLinesOf(ev: EncounterEvent): BattleLogLine[] {
+function logLinesOf(ev: Pick<EncounterEvent, 'seq' | 'log' | 'events'>): BattleLogLine[] {
   const out: BattleLogLine[] = [];
   if (Array.isArray(ev.log) && ev.log.length) {
     for (const e of ev.log) if (e?.message) out.push({ seq: ev.seq, text: e.message });
@@ -31,6 +32,22 @@ function logLinesOf(ev: EncounterEvent): BattleLogLine[] {
 }
 
 const LOG_CAP = 300;
+const EMPTY_STATE = emptyEncounterState();
+
+export function isEncounterConflict(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.status === 409 && error.code === 'encounter_revision_conflict';
+}
+
+export function isUnconfirmedCommand(error: unknown): boolean {
+  return error instanceof ApiRequestError && (!error.status || error.status === 408 || error.status >= 500);
+}
+
+interface EncounterSession {
+  id: string;
+  seq: number;
+  journalSeq: number;
+  queue: Promise<void>;
+}
 
 function waitForReconnect(ms: number, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false);
@@ -48,115 +65,159 @@ function waitForReconnect(ms: number, signal: AbortSignal): Promise<boolean> {
 }
 
 export function useEncounterStream(id: string | undefined) {
-  const [meta, setMeta] = useState<Encounter | null>(null);
-  const [state, setState] = useState<EncounterState>(emptyEncounterState());
+  const [snapshot, setSnapshot] = useState<Encounter | null>(null);
+  const meta = snapshot?.id === id ? snapshot : null;
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [streamError, setStreamError] = useState<string | null>(null);
+  const [logError, setLogError] = useState<string | null>(null);
   const [log, setLog] = useState<BattleLogLine[]>([]);
-  const [seq, setSeq] = useState(0); // последний применённый seq — сигнал для подписчиков (лист)
-  const seqRef = useRef(0);
-  const commandQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const [attempt, setAttempt] = useState(0);
+  const sessionRef = useRef<EncounterSession | null>(null);
+
+  const readSnapshot = useCallback(async (session: EncounterSession) => {
+    try {
+      const enc = await encountersApi.get(session.id);
+      if (sessionRef.current !== session) return false;
+      if (enc.seq > session.seq) {
+        session.seq = enc.seq;
+        setSnapshot({ ...enc, state: normalizeState(enc.state) });
+      }
+      setError(null);
+      return true;
+    } catch (reason) {
+      if (sessionRef.current === session) {
+        const message = reason instanceof ApiRequestError && (reason.status === 403 || reason.status === 404)
+          ? reason.message : 'Не удалось загрузить состояние боя.';
+        setError(formatRequestError(message, reason));
+      }
+      return false;
+    }
+  }, []);
 
   const reload = useCallback(async () => {
-    if (!id) return;
-    const enc = await encountersApi.get(id);
-    seqRef.current = enc.seq;
-    setSeq(enc.seq);
-    setMeta(enc);
-    setState(normalizeState(enc.state));
-  }, [id]);
+    const session = sessionRef.current;
+    if (!session || session.id !== id) return;
+    if (!meta || streamError) setAttempt((n) => n + 1);
+    else await readSnapshot(session);
+  }, [id, meta, streamError, readSnapshot]);
 
-  // Serialize local commands and advance seq immediately from Apply responses.
-  // SSE remains the cross-client delivery path, while its echo is deduplicated
-  // because seqRef already contains the committed response version.
+  const readLog = useCallback(async (session: EncounterSession) => {
+    const throughSeq = session.journalSeq;
+    try {
+      const events = await encountersApi.getEvents(session.id);
+      if (sessionRef.current !== session) return;
+      const lines = events.filter((ev) => ev.seq <= throughSeq).flatMap(logLinesOf);
+      setLog((prev) => [...lines, ...prev.filter((line) => line.seq > throughSeq)].slice(-LOG_CAP));
+      setLogError(null);
+    } catch (reason) {
+      if (sessionRef.current === session) setLogError(formatRequestError('Не удалось загрузить журнал боя.', reason));
+    }
+  }, []);
+
+  // GET может сразу вернуть несколько новых ходов. Дочитываем их журнал отдельно
+  // от состояния, чтобы не потерять строки при опережающем ответе GET или POST.
+  const appendEvent = useCallback((session: EncounterSession, ev: Pick<EncounterEvent, 'seq' | 'log' | 'events'>) => {
+    if (ev.seq <= session.journalSeq) return;
+    if (ev.seq !== session.journalSeq + 1) throw new EncounterStreamError('Пропущено событие боя. Восстанавливаем журнал…');
+    session.journalSeq = ev.seq;
+    const lines = logLinesOf(ev);
+    if (lines.length) setLog((prev) => [...prev, ...lines].slice(-LOG_CAP));
+  }, []);
+
+  // Сохраняем версию, на которой собрана команда. После отказа перечитываем
+  // подтверждённое состояние, не переотправляя потенциально исполненный POST.
   const apply: EncounterApply = useCallback((op: ApplyOp, expectedSeq: number): Promise<EncounterApplyResult> => {
-    if (!id) return Promise.reject(new Error('Бой не выбран'));
+    const session = sessionRef.current;
+    if (!id || !session || session.id !== id) return Promise.reject(new Error('Бой не выбран'));
     const run = async (): Promise<EncounterApplyResult> => {
-      const result = await encountersApi.apply(id, expectedSeq, op);
-      seqRef.current = result.seq;
-      setSeq(result.seq);
-      setState(normalizeState(result.state));
-      setMeta((previous) => previous
-        ? { ...previous, seq: result.seq, state: normalizeState(result.state) }
-        : previous);
-      return result;
+      if (sessionRef.current !== session) throw new Error('Бой изменился');
+      try {
+        const result = await encountersApi.apply(id, expectedSeq, op);
+        if (sessionRef.current !== session) return result;
+        if (result.seq > session.seq) {
+          session.seq = result.seq;
+          setSnapshot((prev) => prev && { ...prev, seq: result.seq, state: normalizeState(result.state) });
+        }
+        if (result.seq === session.journalSeq + 1) appendEvent(session, { ...op, seq: result.seq });
+        return result;
+      } catch (reason) {
+        if (sessionRef.current === session && (isEncounterConflict(reason) || isUnconfirmedCommand(reason))) {
+          await readSnapshot(session);
+        }
+        throw reason;
+      }
     };
-    const command = commandQueueRef.current.then(run, run);
-    commandQueueRef.current = command.then(() => undefined, () => undefined);
+    const command = session.queue.then(run);
+    session.queue = command.then(() => undefined, () => undefined);
     return command;
-  }, [id]);
+  }, [id, readSnapshot, appendEvent]);
 
   useEffect(() => {
-    if (!id) return;
-    let cancelled = false;
-    const controller = new AbortController();
+    setSnapshot(null);
     setLog([]);
     setError(null);
+    setStreamError(null);
+    setLogError(null);
     setConnected(false);
+    if (!id) return;
+    const session: EncounterSession = { id, seq: -1, journalSeq: -1, queue: Promise.resolve() };
+    sessionRef.current = session;
+    const controller = new AbortController();
+    const { signal } = controller;
     (async () => {
-      try {
-        const enc = await encountersApi.get(id);
-        if (cancelled) return;
-        seqRef.current = enc.seq;
-        setSeq(enc.seq);
-        setMeta(enc);
-        setState(normalizeState(enc.state));
-        // История общего журнала (бэкскролл). Ограничиваем снимком (seq <= enc.seq): события
-        // новее придут по SSE (?since=enc.seq), иначе при гонке одно и то же событие попало бы
-        // и в seed, и в поток — дубль в журнале.
-        const snapshotSeq = enc.seq;
-        encountersApi.getEvents(id).then((events) => {
-          if (cancelled) return;
-          const lines = events.filter((e) => e.seq <= snapshotSeq).flatMap(logLinesOf);
-          if (lines.length) setLog((prev) => [...lines, ...prev].slice(-LOG_CAP));
-        }).catch(() => { /* журнал не критичен */ });
+      if (!await readSnapshot(session) || signal.aborted) return;
+      session.journalSeq = session.seq;
+      void readLog(session);
 
-        let backoffMs = 500;
-        while (!cancelled && !controller.signal.aborted) {
-          try {
-            await encountersApi.stream(id, seqRef.current, {
-              signal: controller.signal,
-              onOpen: () => {
-                backoffMs = 500;
-                if (!cancelled) {
-                  setConnected(true);
-                  setError(null);
-                }
-              },
-              onEvent: (ev) => {
-                if (cancelled) return;
-                if (typeof ev.seq !== 'number' || ev.seq <= seqRef.current) return; // дедуп/устаревшие
-                seqRef.current = ev.seq;
-                setSeq(ev.seq);
-                setState((prev) => applyEncounterEvent(prev, ev));
-                const lines = logLinesOf(ev);
-                if (lines.length) setLog((prev) => [...prev, ...lines].slice(-LOG_CAP));
-              },
-            });
-            if (!cancelled) setConnected(false);
-          } catch (streamError) {
-            if (cancelled || controller.signal.aborted) return;
+      let backoffMs = 500;
+      while (!signal.aborted) {
+        try {
+          await encountersApi.stream(id, session.journalSeq, {
+            signal,
+            onOpen: () => {
+              if (signal.aborted) return;
+              backoffMs = 500;
+              setConnected(true);
+              setStreamError(null);
+            },
+            onEvent: (ev) => {
+              if (signal.aborted || !Number.isSafeInteger(ev.seq)) return;
+              appendEvent(session, ev);
+              if (ev.seq <= session.seq) return;
+              session.seq = ev.seq;
+              setSnapshot((prev) => prev && { ...prev, seq: ev.seq, state: applyEncounterEvent(prev.state, ev) });
+            },
+          });
+          if (signal.aborted) return;
+          setStreamError('Соединение с боем прервано. Восстанавливаем связь…');
+        } catch (reason) {
+          if (signal.aborted) return;
+          const message = reason instanceof EncounterStreamError ? reason.message : 'Не удалось подключиться к потоку боя.';
+          setStreamError(formatRequestError(message, reason));
+          if (reason instanceof EncounterStreamError && [401, 403, 404].includes(reason.status ?? 0)) {
             setConnected(false);
-            if (streamError instanceof EncounterStreamError && (streamError.status === 401 || streamError.status === 403)) {
-              setError(streamError.message);
-              return;
-            }
+            return;
           }
-          if (!(await waitForReconnect(backoffMs, controller.signal))) return;
-          backoffMs = Math.min(backoffMs * 2, 10_000);
         }
-      } catch (loadError) {
-        if (!cancelled) {
-          setConnected(false);
-          setError(loadError instanceof Error && loadError.message ? loadError.message : 'Не удалось подключиться к бою');
-        }
+        setConnected(false);
+        if (!(await waitForReconnect(backoffMs, signal))) return;
+        backoffMs = Math.min(backoffMs * 2, 10_000);
       }
     })();
     return () => {
-      cancelled = true;
+      sessionRef.current = null;
       controller.abort();
     };
-  }, [id]);
+  }, [id, attempt, readSnapshot, readLog, appendEvent]);
 
-  return { meta, state, connected, error, log, seq, reload, apply };
+  const reloadLog = useCallback(() => {
+    const session = sessionRef.current;
+    if (session && session.id === id) return readLog(session);
+  }, [id, readLog]);
+
+  return {
+    meta, state: meta?.state ?? EMPTY_STATE, connected, error, streamError, logError,
+    log, seq: meta?.seq ?? 0, reload, reloadLog, apply,
+  };
 }

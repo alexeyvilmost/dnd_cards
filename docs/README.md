@@ -6,6 +6,7 @@
 | Правила игры | [Руководство по механикам](mechanics-guide.md), [контракт механик](data-driven-rules.md), [границы движка](rules-runtime-boundary.md) |
 | Локальная разработка | `node scripts/start-local.mjs` · [подготовка, состояние и остановка](roguelike-local-development.md) |
 | Локальные проверки | [Наборы проверок](testing-suites.md), [одноразовый тестовый стек](../scripts/testing/README.md) |
+| Сбой игрового действия | [Номер запроса, сверка состояния и проверка в двух вкладках](gameplay-diagnostics.md) |
 | Выкладка после локальной проверки | [Постоянный тестовый стенд](testing-stand.md) |
 | Релизы | [Порядок выпуска](../DEPLOYMENT.md), [контексты и кеш сборки](release-builds.md) |
 | Хранение данных | [Измерение размера БД](database-storage.md), [резервное копирование и восстановление](backup-restore.md) |

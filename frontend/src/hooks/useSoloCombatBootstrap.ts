@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { actionsApi, ApiRequestError, effectsApi } from '../api/client';
+import { actionsApi, ApiRequestError, effectsApi, formatRequestError } from '../api/client';
 import { measureClientPhase } from '../api/performanceTelemetry';
 import { charactersV3Api } from '../character/api';
 import { checkManeuverChoice } from '../character/checkManeuvers';
@@ -25,7 +25,10 @@ import {
 
 function combatBootstrapError(reason: unknown): string {
   if (reason instanceof ApiRequestError) {
-    return reason.code ? `${reason.code}: ${reason.message}` : reason.message;
+    const message = !reason.status || reason.status >= 500
+      ? 'Не удалось получить состояние боя. Обновите страницу.'
+      : reason.message;
+    return formatRequestError(message, reason);
   }
   return reason instanceof Error ? reason.message : 'Не удалось начать бой';
 }
@@ -47,7 +50,7 @@ interface SoloCombatBootstrapOptions {
   setState: (state: SoloCombatState | null) => void;
   setBusy: (busy: boolean) => void;
   setStaleRulesSnapshot: (stale: boolean) => void;
-  setError: (message: string | null) => void;
+  setError: (message: string | null, recovery?: 'reload') => void;
 }
 
 /** Loads one route session using the existing canonical builders and saved artifacts. */
@@ -59,13 +62,14 @@ export function useSoloCombatBootstrap({id, laboratory = false, roguelikeRunId, 
     setState(null); setOpeningState(null); setCharacter(null); setParticipantCharacters({});
     characterRef.current = null; trustedRunRef.current = null; participantCharactersRef.current = {};
     (async () => {
+      let savingCreated = false;
       try {
         const [sourceCharacter, loadedRun] = await Promise.all([
           charactersV3Api.get(id),
           roguelikeRunId ? roguelikeApi.get(roguelikeRunId) : Promise.resolve(null),
         ]);
         const loadedCharacter = laboratory ? laboratoryCharacter(sourceCharacter, id) : sourceCharacter;
-        if (loadedRun && loadedRun.character_id !== id) {
+        if (loadedCharacter.id !== id || (loadedRun && (loadedRun.id !== roguelikeRunId || loadedRun.character_id !== id))) {
           throw new Error('Этот лист не участвует в активной встрече забега');
         }
         if (!active) return;
@@ -105,11 +109,19 @@ export function useSoloCombatBootstrap({id, laboratory = false, roguelikeRunId, 
           const accepted = loadedRun.combat_state ? loadedRun
             : await roguelikeApi.command(loadedRun.id, loadedRun.revision, 'initialize_combat',
               initiativeManeuverActionId ? {initiative_maneuver_action_id: initiativeManeuverActionId} : {}).catch(async reason => {
-              const current = await roguelikeApi.get(loadedRun.id);
-              if (current.combat_state) return current;
+              if (!active) throw reason;
+              // Keep the initiating request's support reference if even the
+              // read-only check fails. Never initialize twice for one intent.
+              const current = await roguelikeApi.get(loadedRun.id).catch(() => null);
+              if (current?.combat_state) return current;
               throw reason;
             });
           if (!active) return;
+          if (accepted.id !== loadedRun.id || accepted.character_id !== id || accepted.character?.id !== id
+            || !Number.isSafeInteger(accepted.revision) || accepted.revision < loadedRun.revision) {
+            throw new Error('Не удалось подтвердить актуальное состояние участника. Обновите страницу.');
+          }
+          if (accepted.phase !== 'combat') { navigate(`/roguelike/${loadedRun.id}`); return; }
           if (!accepted.combat_state || !accepted.character) throw new Error('Сервер не вернул состояние боя');
           trustedRunRef.current = accepted;
           characterRef.current = accepted.character;
@@ -191,8 +203,9 @@ export function useSoloCombatBootstrap({id, laboratory = false, roguelikeRunId, 
         );
         setParticipantCharacters(participantCharactersRef.current);
         setOpeningState(created);
-        setState(created);
+        savingCreated = true;
         await persist(created);
+        savingCreated = false;
         if (!active) return;
         initialRequestedRef.current = [];
         initialAlliesRef.current = [];
@@ -202,7 +215,12 @@ export function useSoloCombatBootstrap({id, laboratory = false, roguelikeRunId, 
         );
       } catch (reason) {
         if (active) {
-          setStaleRulesSnapshot(isIncompatibleCombatRulesError(reason));
+          if (savingCreated && !laboratory) {
+            setError(formatRequestError('Сохранение нового боя не подтверждено. Проверьте сохранённое состояние.', reason), 'reload');
+            setBusy(false);
+            return;
+          }
+          setStaleRulesSnapshot(!(reason instanceof ApiRequestError) && isIncompatibleCombatRulesError(reason));
           setError(combatBootstrapError(reason)); setBusy(false);
         }
       }

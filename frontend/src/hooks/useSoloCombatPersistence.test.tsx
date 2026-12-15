@@ -5,9 +5,10 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {ForgeCharacter} from '../character/types';
 import type {SoloCombatState} from '../solo-combat/types';
 import {useSoloCombatPersistence} from './useSoloCombatPersistence';
+import {ApiRequestError} from '../api/client';
 
 const api=vi.hoisted(()=>({patchRuntime:vi.fn(),postRuntimeCommand:vi.fn()}));
-vi.mock('../character/api',()=>({charactersV3Api:api}));
+vi.mock('../character/api',async original=>({...await original<typeof import('../character/api')>(),charactersV3Api:api}));
 (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
 function deferred<T>(){let resolve!:(value:T)=>void,reject!:(reason:unknown)=>void;const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
 function character(id:string,revision=4):ForgeCharacter{return {
@@ -56,6 +57,57 @@ describe('legacy combat persistence route ownership',()=>{
     expect(operation).toHaveBeenCalledTimes(1);expect(operation.mock.calls[0]).toEqual(request);expect(JSON.stringify(next)).toBe(before);
   });
 
+  it('identifies an unconfirmed save without sending the turn twice', async () => {
+    api.patchRuntime.mockRejectedValueOnce(new ApiRequestError('gateway details', 502, undefined, undefined, 'turn-38'));
+    await act(async () => commands.apply(state(['a'])));
+    expect(api.patchRuntime).toHaveBeenCalledOnce();
+    expect(setError).toHaveBeenLastCalledWith('Сохранение хода не подтверждено. Обновите страницу перед следующим действием. Номер запроса: turn-38', 'reload');
+    expect(setState).not.toHaveBeenCalled();
+  });
+
+  it.each(['single', 'party'] as const)('locks %s writes synchronously until the result is verified', async kind => {
+    const next = state(kind === 'single' ? ['a'] : ['a','ally']);
+    const operation = kind === 'single' ? api.patchRuntime : api.postRuntimeCommand;
+    const response = deferred<unknown>();
+    operation.mockReturnValueOnce(response.promise);
+    await act(async () => { commands.apply(next); commands.apply(next); await commands.resetStaleCombat(); });
+    expect(operation).toHaveBeenCalledOnce();
+    await act(async () => response.reject(new ApiRequestError('Conflict', 409, 'runtime_revision_conflict', undefined, 'stale-41')));
+    await render();
+    await act(async () => { commands.apply(next); await commands.persist(next); await commands.resetStaleCombat(); });
+    expect(operation).toHaveBeenCalledOnce();
+    expect(setError).toHaveBeenLastCalledWith(expect.stringContaining('stale-41'), 'reload');
+    expect(setBusy.mock.calls).toEqual([[true], [false]]);
+    expect(setState).not.toHaveBeenCalled();
+  });
+
+  it.each(['wrong-character', 'stale-revision', 'missing-participant', 'wrong-command'] as const)('pauses on a mismatched success response (%s)', async failure => {
+    const party = failure === 'missing-participant' || failure === 'wrong-command';
+    const next = state(party ? ['a','ally'] : ['a']);
+    if (party) api.postRuntimeCommand.mockImplementationOnce(async ({command_id}) => ({
+      command_id: failure === 'wrong-command' ? 'unknown' : command_id,
+      replayed: false,
+      participants: (failure === 'missing-participant' ? ['a'] : ['a','ally']).map(character_id =>
+        ({character_id, runtime_revision: 5, character: character(character_id, 5)})),
+    }));
+    else api.patchRuntime.mockResolvedValueOnce(failure === 'wrong-character' ? character('b', 5) : character('a', 4));
+    await act(async () => commands.apply(next));
+    await act(async () => commands.apply(next));
+    expect(party ? api.postRuntimeCommand : api.patchRuntime).toHaveBeenCalledOnce();
+    expect(setState).not.toHaveBeenCalled();
+    expect(setError).toHaveBeenLastCalledWith(expect.stringContaining('Сохранение хода не подтверждено'), 'reload');
+  });
+
+  it('unlocks after a preparation error before sending any command', async () => {
+    await act(async () => commands.apply(state(['a', 'unknown'])));
+    expect(setBusy.mock.calls).toEqual([[true], [false]]);
+    expect(api.postRuntimeCommand).not.toHaveBeenCalled();
+    expect(setError).toHaveBeenLastCalledWith(expect.stringContaining('не загружен'));
+    api.patchRuntime.mockResolvedValueOnce(character('a', 5));
+    await act(async () => commands.apply(state(['a'])));
+    expect(setState).toHaveBeenCalledOnce();
+  });
+
   it.each(['route','unmount'] as const)('does not publish a late apply error after %s',async mode=>{
     const response=deferred<ForgeCharacter>();api.patchRuntime.mockReturnValueOnce(response.promise);
     await act(async()=>commands.apply(state(['a'])));await leave(mode);
@@ -74,10 +126,11 @@ describe('legacy combat persistence route ownership',()=>{
   it.each(['single','party'] as const)('preserves canonical %s save payload and publishes the accepted revision once',async kind=>{
     const next=state(kind==='single'?['a']:['a','ally']),before=JSON.stringify(next);
     if(kind==='single')api.patchRuntime.mockResolvedValueOnce(character('a',8));
-    else api.postRuntimeCommand.mockResolvedValueOnce({participants:['a','ally'].map(character_id=>({character_id,runtime_revision:8,character:character(character_id,8)}))});
+    else api.postRuntimeCommand.mockImplementationOnce(async ({command_id})=>({command_id,replayed:false,participants:['a','ally'].map(character_id=>({character_id,runtime_revision:5,character:character(character_id,5)}))}));
     await act(async()=>commands.persist(next));
-    expect(setState).toHaveBeenCalledOnce();expect(setState.mock.calls[0][0].runtimeRevision).toBe(8);
-    expect(options.characterRef.current?.runtime_revision).toBe(8);expect(setBusy.mock.calls).toEqual([[true],[false]]);expect(JSON.stringify(next)).toBe(before);
+    const acceptedRevision=kind==='single'?8:5;
+    expect(setState).toHaveBeenCalledOnce();expect(setState.mock.calls[0][0].runtimeRevision).toBe(acceptedRevision);
+    expect(options.characterRef.current?.runtime_revision).toBe(acceptedRevision);expect(setBusy.mock.calls).toEqual([[true],[false]]);expect(JSON.stringify(next)).toBe(before);
     if(kind==='single')expect(api.patchRuntime).toHaveBeenCalledWith('a',expect.objectContaining({expected_runtime_revision:4,inventory_items:[{card_id:'declared-item',qty:2}]}),undefined);
     else{
       const payload=api.postRuntimeCommand.mock.calls[0][0];expect(typeof payload.command_id).toBe('string');expect(payload.command_id.length).toBeGreaterThan(8);
@@ -94,7 +147,7 @@ describe('legacy combat persistence route ownership',()=>{
     if(outcome==='success'){
       expect(options.characterRef.current?.runtime_revision).toBe(5);expect(navigate).toHaveBeenCalledExactlyOnceWith('/characters-v3/a');expect(setError).not.toHaveBeenCalled();
     }else{
-      expect(setError).toHaveBeenCalledExactlyOnceWith('Current reset failed');expect(setBusy.mock.calls).toEqual([[true],[false]]);expect(navigate).not.toHaveBeenCalled();
+      expect(setError).toHaveBeenCalledExactlyOnceWith('Current reset failed','reload');expect(setBusy.mock.calls).toEqual([[true],[false]]);expect(navigate).not.toHaveBeenCalled();
     }
   });
 

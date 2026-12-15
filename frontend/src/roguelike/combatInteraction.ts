@@ -47,7 +47,7 @@ export async function commandCombatInteraction(run: RoguelikeRun, intent: Roguel
       targetIds: [intent.targetActorId], choices: intent.choices});
   } catch (cause) {
     // Movement was already committed. The caller reconciles before another click.
-    if (current !== run) throw Error(`Перемещение сохранено. Не удалось подтвердить удар; состояние обновлено с сервера. ${cause instanceof Error ? cause.message : ''}`);
+    if (current !== run) throw Error(`Перемещение сохранено. Не удалось подтвердить удар. ${cause instanceof Error ? cause.message : ''}`, {cause});
     throw cause;
   }
 }

@@ -16,15 +16,18 @@ import (
 func TestDatabaseLoggerKeepsStructureWithoutPrivateParameters(t *testing.T) {
 	f := openCharacterV3AccessFixture(t)
 	var output bytes.Buffer
-	db := f.db.Session(&gorm.Session{Logger: newDatabaseLogger(log.New(&output, "", 0), time.Nanosecond)})
+	// Force the slow path even if a fast local query finishes in a single clock tick.
+	db := f.db.Session(&gorm.Session{Logger: newDatabaseLogger(log.New(&output, "", 0), -time.Nanosecond)})
 	private := "qa-private-combat-" + strings.Repeat("🐉", 20000)
 	var value string
 	if err := db.Raw("SELECT ?::text", private).Scan(&value).Error; err != nil || value != private {
 		t.Fatal("parameterized query changed")
 	}
 	text := output.String()
-	if !strings.Contains(text, "status=slow") || !strings.Contains(text, "duration_ms=") || strings.Contains(text, "qa-private-combat") || strings.Contains(text, "🐉") || len(text) > 2048 {
-		t.Fatal("slow SQL contains parameters or lost structure")
+	slow, duration := strings.Contains(text, "status=slow"), strings.Contains(text, "duration_ms=")
+	leaked := strings.Contains(text, "qa-private-combat") || strings.Contains(text, "🐉")
+	if !slow || !duration || leaked || len(text) > 2048 {
+		t.Fatalf("slow query log invalid (bytes=%d, slow=%t, duration=%t, private=%t)", len(text), slow, duration, leaked)
 	}
 	output.Reset()
 	if db.Exec("SELECT missing_qa_column WHERE ?::text IS NOT NULL", private).Error == nil {

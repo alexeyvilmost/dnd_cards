@@ -2,6 +2,7 @@
 import {act, StrictMode} from 'react';
 import {createRoot, type Root} from 'react-dom/client';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {ApiRequestError} from '../api/client';
 import type {RoguelikeRun} from '../roguelike/api';
 import type {SoloCombatState} from '../solo-combat/types';
 import {useCombatCommandDispatch} from './useCombatCommandDispatch';
@@ -17,8 +18,8 @@ function deferred<T>() {
   return {promise, resolve, reject};
 }
 function run(revision = 7) {
-  return {id: 'owned-run', revision, character: {id: 'fighter'},
-    combat_state: {world: {revision}, rng: {seed: 'saved-seed', counter: revision}}} as unknown as RoguelikeRun;
+  return {id: 'owned-run', phase: 'combat', revision, character_id: 'fighter', character: {id: 'fighter'},
+    combat_state: {world: {id: 'fight', revision}, rng: {seed: 'saved-seed', counter: revision}}} as unknown as RoguelikeRun;
 }
 
 describe('combat command lifecycle', () => {
@@ -80,7 +81,7 @@ describe('combat command lifecycle', () => {
     expect(runRef.current).toBe(committed);
     expect(JSON.stringify(committed)).toBe(serialized);
     expect(setBusy.mock.calls).toEqual([[true], [false]]);
-    expect(setError).toHaveBeenLastCalledWith('Ответ потерян');
+    expect(setError).toHaveBeenLastCalledWith(expect.stringContaining('Состояние боя обновлено'));
     expect(local).not.toHaveBeenCalled();
     expect(applyLocal).not.toHaveBeenCalled();
 
@@ -91,20 +92,71 @@ describe('combat command lifecycle', () => {
     expect(api.get).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['unavailable', 'incomplete'] as const)('keeps the last confirmed run if reconciliation is %s', async failure => {
+  it.each(['unavailable', 'incomplete', 'older', 'wrong-run', 'ended', 'next-fight'] as const)('blocks writes until a manual GET succeeds when reconciliation is %s', async failure => {
     const confirmed = runRef.current;
-    api.command.mockRejectedValueOnce(new Error('character runtime revision is stale'));
+    api.command.mockRejectedValueOnce(new ApiRequestError('Устарело', 409, 'run_revision_conflict', undefined, 'revision-11'));
     if (failure === 'unavailable') api.get.mockRejectedValueOnce(new Error('Offline'));
+    else if (failure === 'older') api.get.mockResolvedValueOnce(run(6));
+    else if (failure === 'wrong-run') api.get.mockResolvedValueOnce({...run(8), id: 'other'});
+    else if (failure === 'ended') api.get.mockResolvedValueOnce({...run(8), phase: 'ended'});
+    else if (failure === 'next-fight') api.get.mockResolvedValueOnce({...run(8), combat_state: {world: {id: 'different'}}});
     else api.get.mockResolvedValueOnce({...run(8), character: null});
     await act(async () => dispatch(intent, local));
     expect(runRef.current).toBe(confirmed);
     expect(onAccepted).not.toHaveBeenCalled();
     expect(setBusy.mock.calls).toEqual([[true], [false]]);
-    expect(setError).toHaveBeenLastCalledWith('Лист изменился в другой вкладке или во время боя.');
-    api.command.mockResolvedValueOnce(run(8));
+    expect(setError).toHaveBeenLastCalledWith(expect.stringContaining('Номер запроса: revision-11'), 'refresh');
+    await render();
+    await act(async () => {dispatch(intent, local); await dispatch.upgrade();});
+    expect(api.command).toHaveBeenCalledTimes(1);
+    const refreshed = run(8);
+    api.get.mockResolvedValueOnce(refreshed);
+    await act(async () => {await Promise.all([dispatch.refresh(), dispatch.refresh()]);});
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(onAccepted).toHaveBeenCalledExactlyOnceWith(refreshed);
+    expect(api.command).toHaveBeenCalledTimes(1);
+    api.command.mockResolvedValueOnce(run(9));
     await act(async () => dispatch(intent, local));
     expect(api.command).toHaveBeenCalledTimes(2);
-    expect(api.command).toHaveBeenLastCalledWith('owned-run', 7, 'combat_intent', {intent});
+    expect(api.command).toHaveBeenLastCalledWith('owned-run', 8, 'combat_intent', {intent});
+  });
+
+  it.each(['stale-command', 'wrong-world', 'old-upgrade'] as const)('reconciles an invalid success receipt (%s) before continuing', async failure => {
+    api.command.mockResolvedValueOnce(failure === 'wrong-world'
+      ? {...run(8), combat_state: {world: {id: 'different'}}}
+      : run(failure === 'old-upgrade' ? 5 : 7));
+    const refreshed = run(9);
+    api.get.mockResolvedValueOnce(refreshed);
+    await act(async () => {
+      if (failure === 'old-upgrade') await dispatch.upgrade();
+      else dispatch(intent, local);
+    });
+    expect(api.command).toHaveBeenCalledOnce();
+    expect(api.get).toHaveBeenCalledExactlyOnceWith('owned-run');
+    expect(onAccepted).toHaveBeenCalledExactlyOnceWith(refreshed);
+  });
+
+  it.each([[409, 'combat_decision_stale'], [409, 'combat_revision_stale'], [409, 'party_revision_conflict'],
+    [undefined, undefined], [408, undefined], [502, undefined]] as const)('only reads after %s (%s)', async (status, code) => {
+    api.command.mockRejectedValueOnce(new ApiRequestError('Ошибка', status, code, undefined, 'request-1'));
+    api.get.mockResolvedValueOnce(run(8));
+    await act(async () => dispatch(intent, local));
+    expect(api.command).toHaveBeenCalledTimes(1);
+    expect(api.get).toHaveBeenCalledExactlyOnceWith('owned-run');
+    expect(runRef.current?.revision).toBe(8);
+    expect(setError).toHaveBeenLastCalledWith(expect.stringContaining('Номер запроса: request-1'));
+  });
+
+  it('only reads to recover from an unconfirmed upgrade, retaining its receipt until explicitly requested again', async () => {
+    api.command.mockRejectedValueOnce(new ApiRequestError('Ошибка', 503, undefined, undefined, 'request-12'));
+    api.get.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(run(8));
+    await act(async () => dispatch.upgrade());
+    expect(setError).toHaveBeenLastCalledWith(expect.stringContaining('request-12'), 'refresh');
+    await act(async () => {await dispatch.upgrade(); await dispatch.refresh();});
+    expect(api.command).toHaveBeenCalledTimes(1);
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(runRef.current?.revision).toBe(8);
+    expect(localStorage.getItem('boh:combat-rules-upgrade:v1:owned-run')).toContain(api.command.mock.calls[0][4]);
   });
 
   it('allows held-roll continuations through the presentation gate without sending a regular command', async () => {

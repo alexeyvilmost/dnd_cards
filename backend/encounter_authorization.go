@@ -19,6 +19,7 @@ import (
 // degrading to the shared/public identity.
 type encounterAccessError struct {
 	Status  int
+	Code    string
 	Message string
 }
 
@@ -48,11 +49,11 @@ func isEncounterParticipant(enc *Encounter, userID uuid.UUID) bool {
 func requireEncounterParticipant(c *gin.Context, enc *Encounter) (uuid.UUID, bool) {
 	userID, err := GetCurrentUserID(c)
 	if err != nil || userID == uuid.Nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "требуется авторизация"})
+		writeGameplayError(c, http.StatusUnauthorized, "authentication_required", gin.H{"error": "требуется авторизация"})
 		return uuid.Nil, false
 	}
 	if !isEncounterParticipant(enc, userID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "нет доступа к этому бою"})
+		writeGameplayError(c, http.StatusForbidden, "encounter_forbidden", gin.H{"error": "нет доступа к этому бою"})
 		return uuid.Nil, false
 	}
 	return userID, true

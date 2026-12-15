@@ -115,10 +115,10 @@ func (e *characterRuntimeCommandError) Error() string { return e.Message }
 func writeCharacterRuntimeCommandError(c *gin.Context, err error) {
 	var commandErr *characterRuntimeCommandError
 	if !errors.As(err, &commandErr) {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "не удалось сохранить команду правил"})
+		writeGameplayError(c, http.StatusInternalServerError, "runtime_command_failed", gin.H{"error": "не удалось сохранить команду правил"})
 		return
 	}
-	payload := gin.H{"code": commandErr.Code, "error": commandErr.Message}
+	payload := gin.H{"error": commandErr.Message}
 	if commandErr.CharacterID != "" {
 		payload["character_id"] = commandErr.CharacterID
 	}
@@ -128,7 +128,7 @@ func writeCharacterRuntimeCommandError(c *gin.Context, err error) {
 	if commandErr.ActualRuntimeRevision != nil {
 		payload["actual_runtime_revision"] = *commandErr.ActualRuntimeRevision
 	}
-	c.JSON(commandErr.Status, payload)
+	writeGameplayError(c, commandErr.Status, commandErr.Code, payload)
 }
 
 func invalidRuntimeCommand(message string) error {

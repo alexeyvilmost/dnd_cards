@@ -248,6 +248,7 @@ func TestEncounterRoutesRequireStrictJWTIncludingStream(t *testing.T) {
 	}
 	for _, route := range []struct{ method, path string }{
 		{"POST", "/encounters"},
+		{"POST", "/encounters/create"},
 		{"GET", "/encounters"},
 		{"GET", "/encounters/:id"},
 		{"DELETE", "/encounters/:id"},

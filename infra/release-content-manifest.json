@@ -82,8 +82,8 @@
     },
     {
       "path": "backend/canonical_session_controller.go",
-      "sha256": "sha256:a355f61539cf44558816c26121c3de16c288eaeb1122328af265e58bb4daeb2b",
-      "bytes": 73127
+      "sha256": "sha256:194baedf4e16c05e05f35be264ee03190b74a76f9d6b07e29b8e3aa2c61ac847",
+      "bytes": 73372
     },
     {
       "path": "backend/canonical_session_routes.go",
@@ -137,8 +137,8 @@
     },
     {
       "path": "backend/character_runtime_command.go",
-      "sha256": "sha256:48aa4c9d1bf7449efb9874c28518882a7e790f81b02da0e1b34d7b6706f71ade",
-      "bytes": 25412
+      "sha256": "sha256:9bdee002bff3e0a1ca8370bebcb9be61a70a2bff45f14c74c6bff750d9b06a82",
+      "bytes": 25460
     },
     {
       "path": "backend/character_spell_acquisition.go",
@@ -272,13 +272,13 @@
     },
     {
       "path": "backend/encounter_authorization.go",
-      "sha256": "sha256:b6d218747bc005ffd670fba7516441ac3a103e6ca6f0abaacbefb7ee0a7bf703",
-      "bytes": 22388
+      "sha256": "sha256:705632d4b145c4db05c75cc4ba28e026b99ac6dada060657e56a7de0a2470273",
+      "bytes": 22484
     },
     {
       "path": "backend/encounter_controller.go",
-      "sha256": "sha256:0b2f6c12f4a5082cdc65083cb4bfd141ab16b19eaa2856037cbee940cb05fd4d",
-      "bytes": 33827
+      "sha256": "sha256:4a9385994ab8af34f80a077d7a3a83184792159bf12f6df720211697c59aa600",
+      "bytes": 40167
     },
     {
       "path": "backend/encounter_invite.go",
@@ -402,8 +402,8 @@
     },
     {
       "path": "backend/main.go",
-      "sha256": "sha256:caf1776662a6c10463d07cd811e7455470cbe9509117f2a0e238c4f19a0655ca",
-      "bytes": 26935
+      "sha256": "sha256:ef2b004c4bf1b0ba41f482f567cbe9c5dbe029de0037a705bdb01f8d9c3763d3",
+      "bytes": 27085
     },
     {
       "path": "backend/middleware.go",
@@ -1717,8 +1717,8 @@
     },
     {
       "path": "backend/models_encounter.go",
-      "sha256": "sha256:55fdf72ae1ce1eefa94973488f7a7960525a18dc8fb95b3bcca38c97061f2c7a",
-      "bytes": 4852
+      "sha256": "sha256:9d93661710f706bdd9ddc4b8280ec3cf8a0d6a44119e8b1f60b1188f18812141",
+      "bytes": 4904
     },
     {
       "path": "backend/models_feats.go",
@@ -1887,8 +1887,8 @@
     },
     {
       "path": "backend/roguelike_controller.go",
-      "sha256": "sha256:5fc77fbe668e2baf30d004b2450aff6c1cab5fb5c26855c1a8890b2d82c12350",
-      "bytes": 61286
+      "sha256": "sha256:086c18178c2b35a3f3b1f592b960b7e5c4e1347204aee6d4aa5e9239314dadf0",
+      "bytes": 61414
     },
     {
       "path": "backend/roguelike_domain.go",
@@ -2022,8 +2022,8 @@
     },
     {
       "path": "backend/security_middleware.go",
-      "sha256": "sha256:a2f6ee1b461da17883deba9554947a0b80910963bc378742036b9052d069a85a",
-      "bytes": 7409
+      "sha256": "sha256:0decb8ddeb9f420158d5aad6a23187189100e6050e35ad93a28ba184179aeeb7",
+      "bytes": 8242
     },
     {
       "path": "backend/shop_controller.go",

@@ -1,5 +1,6 @@
 /** REST-клиент онлайн-боёв + аутентифицированный SSE поверх fetch streaming. */
-import { API_BASE_URL, apiClient } from '../api/client';
+import { API_BASE_URL, ApiRequestError, apiClient } from '../api/client';
+import { newRequestId, safeRequestId } from '../api/requestId';
 import { readPersistedAuthToken, signalUnauthorized } from '../api/authSession';
 import type { Encounter, EncounterState, Combatant, EncounterEvent, BattleLogEntry } from './encounterTypes';
 
@@ -23,9 +24,9 @@ export interface EncounterApplyResult {
  * the version of the state snapshot from which the caller built the command. */
 export type EncounterApply = (op: ApplyOp, expectedSeq: number) => Promise<EncounterApplyResult>;
 
-export class EncounterStreamError extends Error {
-  constructor(message: string, readonly status?: number) {
-    super(message);
+export class EncounterStreamError extends ApiRequestError {
+  constructor(message: string, status?: number, requestId?: string) {
+    super(message, status, undefined, undefined, requestId);
     this.name = 'EncounterStreamError';
   }
 }
@@ -39,6 +40,10 @@ export interface EncounterStreamOptions {
 export interface EncounterInvite {
   token: string;
   expires_at: string;
+}
+
+export function isEncounterCreationId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/.test(value);
 }
 
 export function encounterInviteUrl(encounterId: string, token: string, origin = globalThis.location?.origin ?? ''): string {
@@ -87,34 +92,44 @@ async function streamEncounter(id: string, since: number, options: EncounterStre
     throw new EncounterStreamError('Требуется авторизация для подключения к бою', 401);
   }
 
+  const clientId = newRequestId();
   const response = await fetch(
     `${API_BASE_URL}/api/encounters/${encodeURIComponent(id)}/stream?since=${Math.max(0, Math.trunc(since))}`,
     {
       method: 'GET',
       headers: {
         Accept: 'text/event-stream',
+        'X-Request-ID': clientId,
         Authorization: `Bearer ${token}`,
       },
       cache: 'no-store',
       signal: options.signal,
     },
-  );
+  ).catch((reason: unknown) => {
+    if (options.signal.aborted) throw reason;
+    throw new EncounterStreamError('Не удалось подключиться к потоку боя', undefined, clientId);
+  });
   if (response.status === 401) signalUnauthorized();
+  const requestId = safeRequestId(response.headers.get('x-request-id')) ?? clientId;
   if (!response.ok) {
     throw new EncounterStreamError(
-      response.status === 403 ? 'Нет доступа к этому бою' : 'Не удалось подключиться к потоку боя',
+      response.status === 403 ? 'Нет доступа к этому бою'
+        : response.status === 404 ? 'Бой удалён или не найден'
+        : response.status === 401 ? 'Требуется авторизация для подключения к бою'
+        : 'Не удалось подключиться к потоку боя',
       response.status,
+      requestId,
     );
   }
   if (!response.body || !(response.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')) {
-    throw new EncounterStreamError('Сервер не открыл поток событий боя', response.status);
+    throw new EncounterStreamError('Сервер не открыл поток событий боя', response.status, requestId);
   }
 
-  options.onOpen?.();
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   try {
+    options.onOpen?.();
     let streamDone = false;
     while (!streamDone) {
       const next = await reader.read();
@@ -123,7 +138,7 @@ async function streamEncounter(id: string, since: number, options: EncounterStre
       const value = next.value;
       buffer += decoder.decode(value, { stream: true });
       if (buffer.length > 1_000_000) {
-        throw new EncounterStreamError('Поток боя превысил допустимый размер кадра');
+        throw new EncounterStreamError('Поток боя превысил допустимый размер кадра', response.status, requestId);
       }
       const parsed = parseEncounterSSEFrames(buffer);
       buffer = parsed.remainder;
@@ -132,6 +147,11 @@ async function streamEncounter(id: string, since: number, options: EncounterStre
     buffer += decoder.decode();
     const parsed = parseEncounterSSEFrames(buffer);
     for (const event of parsed.events) options.onEvent(event);
+  } catch (reason) {
+    // A replay from the last contiguous sequence replaces this subscription.
+    // Releasing the reader alone would leave the old HTTP stream open.
+    await reader.cancel().catch(() => undefined);
+    throw reason;
   } finally {
     reader.releaseLock();
   }
@@ -142,8 +162,13 @@ export const encountersApi = {
     const r = await apiClient.get<{ encounters: Encounter[] }>('/api/encounters');
     return r.data.encounters ?? [];
   },
-  async create(name: string): Promise<Encounter> {
-    const r = await apiClient.post<Encounter>('/api/encounters', { name });
+  async create(name: string, creationId?: string): Promise<Encounter> {
+    if (creationId !== undefined && !isEncounterCreationId(creationId)) throw new RangeError('Некорректный номер создания боя');
+    // Older servers ignore unknown fields. Never replay a keyed request on the legacy route.
+    const r = creationId
+      ? await apiClient.post<Encounter>('/api/encounters/create', { name, creation_id: creationId })
+      : await apiClient.post<Encounter>('/api/encounters', { name });
+    if (!r.data?.id || typeof r.data.id !== 'string') throw new Error('Создание боя не подтверждено');
     return r.data;
   },
   async get(id: string): Promise<Encounter> {

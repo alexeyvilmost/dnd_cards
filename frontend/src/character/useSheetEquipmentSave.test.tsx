@@ -87,13 +87,24 @@ describe('equipment save reconciliation', () => {
     expect(localStorage.getItem(pendingEquipmentKey(firstId))).toBeNull();
   });
 
+  it('preserves local rule explanations when no request was submitted', async () => {
+    const value = input({ prepare: vi.fn(async () => { throw Error('Вернитесь на поле боя.'); }) });
+    await render(value);
+    await act(async () => { await session.save({ equip: itemId }); });
+    expect(session.error).toBe('Вернитесь на поле боя.');
+    expect(value.commit).not.toHaveBeenCalled();
+    expect(session.pending).toBeNull();
+  });
+
   it('retains a failed automatic attempt and retries on reconnect without a loop', async () => {
     localStorage.setItem(pendingEquipmentKey(firstId), JSON.stringify(request()));
-    const commit = vi.fn().mockRejectedValueOnce(new ApiRequestError('offline', 503))
+    const commit = vi.fn().mockRejectedValueOnce(new ApiRequestError('offline', 503, undefined, undefined, 'save-503'))
       .mockResolvedValue(receipt(request(), true));
     const value = input({ commit });
     await render(value); await render({ ...value });
     expect(commit).toHaveBeenCalledOnce(); expect(session.pending).not.toBeNull();
+    expect(session.error).toContain('не подтверждено');
+    expect(session.error).toContain('save-503');
     await act(async () => window.dispatchEvent(new Event('online')));
     expect(commit).toHaveBeenCalledTimes(2); expect(session.pending).toBeNull();
     expect(value.prepare).not.toHaveBeenCalled();
@@ -101,11 +112,13 @@ describe('equipment save reconciliation', () => {
 
   it('releases a definitively rejected stale request and refreshes before another choice', async () => {
     localStorage.setItem(pendingEquipmentKey(firstId), JSON.stringify(request()));
-    const commit = vi.fn().mockRejectedValueOnce(new ApiRequestError('stale revision', 409))
+    const commit = vi.fn().mockRejectedValueOnce(new ApiRequestError('stale revision', 409, 'runtime_revision_conflict', undefined, 'equip-409'))
       .mockResolvedValue(receipt());
     const value = input({ commit });
     await render(value);
     expect(session.pending).toBeNull(); expect(value.loadCurrent).toHaveBeenCalledWith(firstId);
+    expect(session.error).toContain('Лист уже изменился');
+    expect(session.error).toContain('equip-409');
     await act(async () => { await session.save({ equip: itemId }); });
     expect(value.prepare).toHaveBeenCalledOnce(); expect(commit).toHaveBeenCalledTimes(2);
   });
@@ -132,6 +145,35 @@ describe('equipment save reconciliation', () => {
     expect(prepare).toHaveBeenCalledOnce(); expect(value.commit).toHaveBeenCalledOnce();
   });
 
+  it.each(['before', 'during'] as const)('keeps another tab’s pending request created %s preparation', async timing => {
+    const other = { ...request(), command_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' };
+    const otherSave = () => localStorage.setItem(pendingEquipmentKey(firstId), JSON.stringify(other));
+    const value = input({ prepare: vi.fn(async () => { otherSave(); return request(); }) });
+    await render(value);
+    if (timing === 'before') otherSave();
+    await act(async () => { await session.save({ equip: itemId }); });
+    expect(value.prepare).toHaveBeenCalledTimes(timing === 'before' ? 0 : 1);
+    expect(value.commit).not.toHaveBeenCalled();
+    expect(session.pending).toEqual(other);
+    expect(JSON.parse(localStorage.getItem(pendingEquipmentKey(firstId))!)).toEqual(other);
+    await act(async () => { await session.save(); });
+    expect(value.commit).toHaveBeenCalledExactlyOnceWith(other);
+    expect(session.pending).toBeNull();
+  });
+
+  it.each(['read-only', 'unmount'] as const)('does not send an unfinished selection after %s', async mode => {
+    let resolve!: (value: CharacterRuntimeCommandRequest) => void;
+    const value = input({ prepare: vi.fn(() => new Promise<CharacterRuntimeCommandRequest>(done => { resolve = done; })) });
+    await render(value);
+    let saving!: Promise<boolean>;
+    await act(async () => { saving = session.save({ equip: itemId }); });
+    if (mode === 'read-only') await render({ ...value, disabled: true });
+    else await act(async () => root.render(null));
+    await act(async () => { resolve(request()); expect(await saving).toBe(false); });
+    expect(value.commit).not.toHaveBeenCalled();
+    expect(localStorage.getItem(pendingEquipmentKey(firstId))).toBeNull();
+  });
+
   it('keeps pending commands scoped to their character across route switches', async () => {
     localStorage.setItem(pendingEquipmentKey(firstId), JSON.stringify(request()));
     let resolve!: (value: CharacterRuntimeCommandResponse) => void;
@@ -155,6 +197,16 @@ describe('equipment save reconciliation', () => {
     await render(value); expect(value.commit).not.toHaveBeenCalled();
     await render({ ...value, disabled: false });
     expect(value.commit).toHaveBeenCalledOnce(); expect(session.pending).toBeNull();
+  });
+
+  it('does not auto-commit a pending command belonging to another character', async () => {
+    localStorage.setItem(pendingEquipmentKey(firstId), JSON.stringify(request(secondId)));
+    const value = input();
+    await render(value);
+    await act(async () => window.dispatchEvent(new Event('online')));
+    expect(value.commit).not.toHaveBeenCalled();
+    expect(value.onUpdated).not.toHaveBeenCalled();
+    expect(session.pending).toBeNull();
   });
 
   it('does not erase a different pending command stored by another tab during the POST', async () => {

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -96,7 +99,7 @@ func openEncounterTransactionFixture(t *testing.T) encounterTransactionFixture {
 			deleted_at TIMESTAMPTZ
 		);
 		CREATE TABLE encounters (
-			id UUID PRIMARY KEY,
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 			name TEXT NOT NULL,
 			owner_user_id UUID NOT NULL,
 			member_user_ids JSONB NOT NULL,
@@ -111,6 +114,14 @@ func openEncounterTransactionFixture(t *testing.T) encounterTransactionFixture {
 			seq BIGINT NOT NULL,
 			payload JSONB,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE TABLE character_runtime_commands (
+			user_id UUID NOT NULL, command_id UUID NOT NULL,
+			request_hash VARCHAR(71) NOT NULL, ruleset_ref JSONB NOT NULL, response JSONB NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			response_version INTEGER NOT NULL DEFAULT 1, response_payload BYTEA,
+			response_sha256 VARCHAR(64) NOT NULL DEFAULT '', response_length INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (user_id, command_id)
 		);
 		CREATE TABLE character_events (
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -154,6 +165,248 @@ func openEncounterTransactionFixture(t *testing.T) encounterTransactionFixture {
 		t.Fatal(err)
 	}
 	return fixture
+}
+
+func (fixture encounterTransactionFixture) createRoom(owner uuid.UUID, payload string, keyed bool) *httptest.ResponseRecorder {
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	c.Set("user_id", owner)
+	c.Set(requestIDContextKey, "test-creation")
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/encounters", strings.NewReader(payload))
+	controller := NewEncounterController(fixture.db, nil, nil)
+	if keyed {
+		controller.CreateOnce(c)
+	} else {
+		controller.Create(c)
+	}
+	return response
+}
+
+func TestEncounterCreateOnceConcurrentRetryPreservesState(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	fixture := openEncounterTransactionFixture(t)
+	key := uuid.New()
+	payload := fmt.Sprintf(`{"name":"Новый бой","creation_id":"%s"}`, key)
+	start := make(chan struct{})
+	responses := make(chan *httptest.ResponseRecorder, 6)
+	for range cap(responses) {
+		go func() {
+			<-start
+			responses <- fixture.createRoom(fixture.ownerID, payload, true)
+		}()
+	}
+	close(start)
+	created := 0
+	var room uuid.UUID
+	for range cap(responses) {
+		response := <-responses
+		if response.Code == http.StatusCreated {
+			created++
+		} else if response.Code != http.StatusOK {
+			t.Fatalf("unexpected creation status %d", response.Code)
+		}
+		var enc Encounter
+		if json.Unmarshal(response.Body.Bytes(), &enc) != nil || enc.ID == uuid.Nil || enc.ID == key ||
+			(room != uuid.Nil && enc.ID != room) || enc.OwnerUserID != fixture.ownerID {
+			t.Fatal("duplicate creation returned another encounter")
+		}
+		room = enc.ID
+	}
+	if created != 1 {
+		t.Fatalf("created %d rooms for the same key", created)
+	}
+	fixture.encounterID = room
+	round, seq := 2, int64(0)
+	if res := fixture.apply(t, ApplyRequest{ExpectedSeq: &seq, Round: &round}); res.Code != http.StatusOK {
+		t.Fatalf("update before retry failed: %d %s", res.Code, res.Body)
+	}
+	var current Encounter
+	res := fixture.createRoom(fixture.ownerID, payload, true)
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &current) != nil || current.ID != room ||
+		current.Seq != 1 || stateOfEncounter(&current)["round"] != float64(2) {
+		t.Fatal("replaying creation reset current combat state")
+	}
+	var events int64
+	if err := fixture.db.Model(&EncounterEvent{}).Where("encounter_id = ?", room).Count(&events).Error; err != nil || events != 1 {
+		t.Fatal("unexpected events after replay")
+	}
+	if res := fixture.createRoom(fixture.ownerID, strings.Replace(payload, "Новый", "Другой", 1), true); res.Code != 409 ||
+		!strings.Contains(res.Body.String(), "encounter_creation_conflict") || !strings.Contains(res.Body.String(), "test-creation") {
+		t.Fatal("reuse with a changed payload must return a correlated conflict")
+	}
+	var other Encounter
+	otherOwner := uuid.New()
+	res = fixture.createRoom(otherOwner, payload, true)
+	if res.Code != 201 || json.Unmarshal(res.Body.Bytes(), &other) != nil || other.ID == room || other.OwnerUserID != otherOwner {
+		t.Fatal("command identity not scoped to the owner")
+	}
+	if res := fixture.deleteAs(fixture.ownerID); res.Code != 200 {
+		t.Fatal("cannot delete created room")
+	}
+	if res := fixture.createRoom(fixture.ownerID, payload, true); res.Code != 410 || !strings.Contains(res.Body.String(), "encounter_deleted") {
+		t.Fatal("a deleted encounter must stay deleted")
+	}
+}
+
+func TestEncounterCreateOnceRejectsInvalidInputsAndRollsBack(t *testing.T) {
+	fixture := openEncounterTransactionFixture(t)
+	key := uuid.NewString()
+	for _, body := range []string{"", "{}", "null", `{"creation_id":null}`, `{"creation_id":"bad"}`,
+		fmt.Sprintf(`{"creation_id":"%s","creation_id":"%s"}`, key, key),
+		fmt.Sprintf(`{"creation_id":"%s","name":"%s"}`, key, strings.Repeat("ё", 256)),
+		fmt.Sprintf(`{"creation_id":"%s"}{}`, key)} {
+		if res := fixture.createRoom(fixture.ownerID, body, true); res.Code != 400 {
+			t.Fatalf("invalid request accepted: %d", res.Code)
+		}
+	}
+	if err := fixture.db.Exec("ALTER TABLE character_runtime_commands ADD CONSTRAINT reject_test_receipt CHECK (false)").Error; err != nil {
+		t.Fatal(err)
+	}
+	res := fixture.createRoom(fixture.ownerID, fmt.Sprintf(`{"creation_id":"%s"}`, key), true)
+	if res.Code != 500 || !strings.Contains(res.Body.String(), "encounter_state_error") || strings.Contains(res.Body.String(), "reject_test") {
+		t.Fatal("expected a safe receipt failure")
+	}
+	var count int64
+	if err := fixture.db.Model(&Encounter{}).Count(&count).Error; err != nil || count != 1 {
+		t.Fatal("room persisted without its receipt")
+	}
+	if res := fixture.createRoom(fixture.ownerID, `{"name":"Старый клиент"}`, false); res.Code != 201 {
+		t.Fatal("unkeyed creation lost compatibility")
+	}
+}
+
+func TestEncounterStreamOpensImmediatelyAndReplaysAfterLastEvent(t *testing.T) {
+	fixture := openEncounterTransactionFixture(t)
+	hub := NewEncounterHub("")
+	controller := NewEncounterController(fixture.db, hub, nil)
+	router := gin.New()
+	router.GET("/encounters/:id/stream", func(c *gin.Context) {
+		c.Set("user_id", fixture.ownerID)
+		controller.Stream(c)
+	})
+	server := httptest.NewServer(router)
+	defer server.Close()
+	open := func(lastID string) (*bufio.Reader, context.CancelFunc) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/encounters/"+fixture.encounterID.String()+"/stream?since=0", nil)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		req.Header.Set("Last-Event-ID", lastID)
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		closeStream := func() { cancel(); resp.Body.Close() }
+		reader := bufio.NewReader(resp.Body)
+		first, err := reader.ReadString('\n')
+		if err != nil || resp.StatusCode != 200 || first != ": connected\n" {
+			closeStream()
+			t.Fatalf("stream did not open with a comment: status=%d err=%v first=%q", resp.StatusCode, err, first)
+		}
+		return reader, closeStream
+	}
+	_, closeStream := open("")
+	closeStream()
+	if err := fixture.db.Exec(`INSERT INTO encounter_events (encounter_id, seq, payload)
+		VALUES (?, 1, '{}'), (?, 2, '{}')`, fixture.encounterID, fixture.encounterID).Error; err != nil {
+		t.Fatal(err)
+	}
+	reader, closeReplay := open("1")
+	defer closeReplay()
+	if line, err := reader.ReadString('\n'); err != nil || line != "\n" {
+		t.Fatal("expected end of stream comment")
+	}
+	if line, err := reader.ReadString('\n'); err != nil || line != "id: 2\n" {
+		t.Fatalf("replayed wrong event: %q, err=%v", line, err)
+	}
+}
+
+func TestEncounterStreamReadFailureIsRecoverable(t *testing.T) {
+	fixture := openEncounterTransactionFixture(t)
+	controller := NewEncounterController(fixture.db, NewEncounterHub(""), nil)
+	if err := fixture.db.Exec("ALTER TABLE encounters RENAME TO inaccessible_encounters").Error; err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Set("user_id", fixture.ownerID)
+	c.Params = gin.Params{{Key: "id", Value: fixture.encounterID.String()}}
+	c.Request = httptest.NewRequest(http.MethodGet, "/stream", nil)
+	controller.Stream(c)
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "encounter_state_error") {
+		t.Fatalf("DB failure treated as a permanent stream error: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestEncounterStreamReconnectAffectedReaders(t *testing.T) {
+	hub := NewEncounterHub("")
+	a, b := hub.subscribe("a"), hub.subscribe("b")
+	requireClosed := func(ch chan []byte) {
+		t.Helper()
+		select {
+		case _, ok := <-ch:
+			if ok {
+				t.Fatal("unexpected message")
+			}
+		default:
+			t.Fatal("reader not disconnected for replay")
+		}
+	}
+	hub.reconnectReaders("a")
+	requireClosed(a)
+	next := hub.subscribe("a")
+	hub.unsubscribe("a", a)
+	hub.publishLocal("b", []byte("event"))
+	select {
+	case data := <-b:
+		if string(data) != "event" {
+			t.Fatal("other room disconnected")
+		}
+	default:
+		t.Fatal("unaffected room missed event")
+	}
+	hub.reconnectReaders("")
+	requireClosed(next)
+	requireClosed(b)
+	hub.unsubscribe("b", b)
+	hub.reconnectReaders("")
+}
+
+func TestEncounterStreamOverflowOnlyDisconnectsSlowReader(t *testing.T) {
+	hub := NewEncounterHub("")
+	slow := hub.subscribe("one")
+	fast := hub.subscribe("one")
+	for i := 0; i <= cap(slow); i++ {
+		hub.publishLocal("one", []byte{byte(i)})
+		select {
+		case got, ok := <-fast:
+			if !ok || !bytes.Equal(got, []byte{byte(i)}) {
+				t.Fatal("fast reader missed its event")
+			}
+		default:
+			t.Fatal("fast reader stalled")
+		}
+	}
+	for i := 0; i < cap(slow); i++ {
+		<-slow
+	}
+	select {
+	case _, ok := <-slow:
+		if ok {
+			t.Fatal("expected stream closure for replay")
+		}
+	default:
+		t.Fatal("overflow was silent")
+	}
+	hub.unsubscribe("one", slow)
+	hub.unsubscribe("one", fast)
+	if len(hub.subs) != 0 {
+		t.Fatal("empty room retained")
+	}
 }
 
 func (fixture encounterTransactionFixture) apply(t *testing.T, request ApplyRequest) *httptest.ResponseRecorder {
@@ -392,17 +645,20 @@ func TestEncounterApplyRequiresCurrentExpectedSeqBeforeAnyWrite(t *testing.T) {
 		name       string
 		expected   *int64
 		wantStatus int
+		wantCode   string
 		wantError  string
 	}{
-		{name: "missing", expected: nil, wantStatus: http.StatusBadRequest, wantError: "expected_seq обязателен"},
-		{name: "stale", expected: &stale, wantStatus: http.StatusConflict, wantError: "состояние боя устарело"},
+		{name: "missing", expected: nil, wantStatus: http.StatusBadRequest, wantCode: "invalid_encounter_revision", wantError: "expected_seq обязателен"},
+		{name: "stale", expected: &stale, wantStatus: http.StatusConflict, wantCode: "encounter_revision_conflict", wantError: "состояние боя устарело"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := openEncounterTransactionFixture(t)
 			request := encounterPatchWithJournal(fixture.characterID)
 			request.ExpectedSeq = test.expected
 			response := fixture.apply(t, request)
-			if response.Code != test.wantStatus || !strings.Contains(response.Body.String(), test.wantError) {
+			var body map[string]string
+			if response.Code != test.wantStatus || json.Unmarshal(response.Body.Bytes(), &body) != nil ||
+				body["code"] != test.wantCode || !strings.Contains(body["error"], test.wantError) {
 				t.Fatalf("status=%d, want %d body=%s", response.Code, test.wantStatus, response.Body.String())
 			}
 			fixture.assertInitialState(t)

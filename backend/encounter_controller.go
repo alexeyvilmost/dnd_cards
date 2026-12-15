@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -274,55 +275,148 @@ func stateOfEncounter(enc *Encounter) map[string]interface{} {
 func writeEncounterError(c *gin.Context, err error, fallback string) {
 	var validationErr *characterEventValidationError
 	if errors.As(err, &validationErr) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверное событие журнала", "details": validationErr.Error()})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_event", gin.H{"error": "неверное событие журнала", "details": validationErr.Error()})
 		return
 	}
 	var accessErr *encounterAccessError
 	if errors.As(err, &accessErr) {
-		c.JSON(accessErr.Status, gin.H{"error": accessErr.Message})
+		code := accessErr.Code
+		if code == "" {
+			code = "encounter_operation_rejected"
+		}
+		writeGameplayError(c, accessErr.Status, code, gin.H{"error": accessErr.Message})
 		return
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "бой не найден"})
+		writeGameplayError(c, http.StatusNotFound, "encounter_not_found", gin.H{"error": "бой не найден"})
 		return
 	}
-	c.JSON(http.StatusInternalServerError, gin.H{"error": fallback})
+	writeGameplayError(c, http.StatusInternalServerError, "encounter_state_error", gin.H{"error": fallback})
 }
 
 // --- CRUD ---
 
 func (ec *EncounterController) Create(c *gin.Context) {
-	var req CreateEncounterRequest
-	_ = c.ShouldBindJSON(&req)
-	name := req.Name
-	if name == "" {
-		name = "Бой"
+	ec.createEncounter(c, false)
+}
+
+// Keep keyed creation on a distinct route so an older API cannot silently
+// accept a retry as a second independent creation during a rollback.
+func (ec *EncounterController) CreateOnce(c *gin.Context) {
+	ec.createEncounter(c, true)
+}
+
+func parseEncounterCreation(raw []byte, requireKey bool) (CreateEncounterRequest, bool) {
+	req := CreateEncounterRequest{Name: "Бой"}
+	if len(raw) == 0 && !requireKey {
+		return req, true
 	}
+	value, err := decodeUniqueJSON(raw)
+	obj, ok := value.(map[string]any)
+	if err != nil || !ok || !utf8.Valid(raw) {
+		return req, false
+	}
+	if name, present := obj["name"]; present {
+		s, ok := name.(string)
+		if !ok || strings.ContainsRune(s, 0) || utf8.RuneCountInString(s) > 255 {
+			return req, false
+		}
+		if s = strings.TrimSpace(s); s != "" {
+			req.Name = s
+		}
+	}
+	if key, present := obj["creation_id"]; present || requireKey {
+		s, ok := key.(string)
+		id, err := uuid.Parse(s)
+		if !ok || err != nil || id.String() != s || id.Version() != 4 || id.Variant() != uuid.RFC4122 {
+			return req, false
+		}
+		req.CreationID = id
+		for field := range obj {
+			if field != "creation_id" && field != "name" {
+				return req, false
+			}
+		}
+	}
+	return req, true
+}
+
+func (ec *EncounterController) createEncounter(c *gin.Context, requireKey bool) {
 	owner, err := GetCurrentUserID(c)
 	if err != nil || owner == uuid.Nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "требуется авторизация"})
+		writeGameplayError(c, http.StatusUnauthorized, "authentication_required", gin.H{"error": "требуется авторизация"})
+		return
+	}
+	raw, err := c.GetRawData()
+	req, ok := parseEncounterCreation(raw, requireKey)
+	if err != nil || !ok {
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_creation", gin.H{"error": "Проверьте название боя и данные запроса."})
 		return
 	}
 	empty := JSONMap{"combatants": []interface{}{}, "round": 1, "activeIndex": 0}
-	enc := Encounter{Name: name, OwnerUserID: owner, MemberUserIDs: Properties{owner.String()}, State: &empty, Seq: 0}
-	if err := ec.db.Create(&enc).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "не удалось создать бой"})
+	enc := Encounter{Name: req.Name, OwnerUserID: owner, MemberUserIDs: Properties{owner.String()}, State: &empty}
+	db := ec.db.WithContext(c.Request.Context())
+	status := http.StatusCreated
+	if req.CreationID == uuid.Nil {
+		err = db.Create(&enc).Error
+	} else {
+		err = db.Transaction(func(tx *gorm.DB) error {
+			// Share the command ledger and lock with other runtime operations.
+			// Only the new room ID is retained, never state, invitations or names.
+			key := owner.String() + ":" + req.CreationID.String()
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", key).Error; err != nil {
+				return err
+			}
+			hash := canonicalSHA256([]byte("encounter-create:v1:" + req.Name))
+			var receipt CharacterRuntimeCommandRecord
+			err := tx.Where("user_id = ? AND command_id = ?", owner, req.CreationID).First(&receipt).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				if err := tx.Create(&enc).Error; err != nil {
+					return err
+				}
+				return tx.Create(&CharacterRuntimeCommandRecord{
+					UserID: owner, CommandID: req.CreationID, RequestHash: hash,
+					RulesetRef: JSONMap{"operation": "encounter-create"}, Response: JSONMap{"encounter_id": enc.ID.String()},
+				}).Error
+			}
+			if err != nil {
+				return err
+			}
+			if receipt.RequestHash != hash || receipt.RulesetRef["operation"] != "encounter-create" {
+				return &encounterAccessError{Status: http.StatusConflict, Code: "encounter_creation_conflict", Message: "Этот запрос уже использован для другой команды."}
+			}
+			value, _ := receipt.Response["encounter_id"].(string)
+			id, err := uuid.Parse(value)
+			if err != nil || id == uuid.Nil {
+				return errors.New("invalid encounter creation receipt")
+			}
+			// Never recreate a deleted encounter or reactivate an old invite.
+			status = http.StatusOK
+			err = tx.Where("id = ? AND owner_user_id = ?", id, owner).First(&enc).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return &encounterAccessError{Status: http.StatusGone, Code: "encounter_deleted", Message: "Созданный бой уже удалён."}
+			}
+			return err
+		})
+	}
+	if err != nil {
+		writeEncounterError(c, err, "не удалось создать бой")
 		return
 	}
-	c.JSON(http.StatusCreated, enc)
+	c.JSON(status, enc)
 }
 
 func (ec *EncounterController) List(c *gin.Context) {
 	userID, err := GetCurrentUserID(c)
 	if err != nil || userID == uuid.Nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "требуется авторизация"})
+		writeGameplayError(c, http.StatusUnauthorized, "authentication_required", gin.H{"error": "требуется авторизация"})
 		return
 	}
 	var encs []Encounter
 	if err := ec.db.
 		Where("owner_user_id = ? OR jsonb_exists(COALESCE(member_user_ids, '[]'::jsonb), ?)", userID, userID.String()).
 		Order("updated_at desc").Find(&encs).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "ошибка загрузки"})
+		writeEncounterError(c, err, "Не удалось загрузить список боёв.")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"encounters": encs})
@@ -331,12 +425,12 @@ func (ec *EncounterController) List(c *gin.Context) {
 func (ec *EncounterController) Get(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный id"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_id", gin.H{"error": "неверный id"})
 		return
 	}
 	var enc Encounter
-	if err := ec.db.First(&enc, "id = ?", id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "бой не найден"})
+	if err := ec.db.WithContext(c.Request.Context()).First(&enc, "id = ?", id).Error; err != nil {
+		writeEncounterError(c, err, "Не удалось загрузить бой.")
 		return
 	}
 	if _, ok := requireEncounterParticipant(c, &enc); !ok {
@@ -351,12 +445,12 @@ func (ec *EncounterController) Get(c *gin.Context) {
 func (ec *EncounterController) Delete(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный id"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_id", gin.H{"error": "неверный id"})
 		return
 	}
 	caller, err := GetCurrentUserID(c)
 	if err != nil || caller == uuid.Nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "требуется авторизация"})
+		writeGameplayError(c, http.StatusUnauthorized, "authentication_required", gin.H{"error": "требуется авторизация"})
 		return
 	}
 
@@ -395,6 +489,11 @@ func (ec *EncounterController) Delete(c *gin.Context) {
 		if result.RowsAffected != 1 {
 			return &encounterAccessError{Status: http.StatusConflict, Message: "владелец боя изменился; повторите запрос"}
 		}
+		if ec.hub != nil {
+			// A deleted room has no final journal event. A closed subscription
+			// makes each client check access and existence on reconnect.
+			return ec.hub.notify(tx, id.String(), 0)
+		}
 		return nil
 	})
 	if txErr != nil {
@@ -410,7 +509,7 @@ func (ec *EncounterController) Delete(c *gin.Context) {
 func (ec *EncounterController) Events(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный id"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_id", gin.H{"error": "неверный id"})
 		return
 	}
 	limit := 100
@@ -420,8 +519,8 @@ func (ec *EncounterController) Events(c *gin.Context) {
 		}
 	}
 	var enc Encounter
-	if err := ec.db.First(&enc, "id = ?", id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "бой не найден"})
+	if err := ec.db.WithContext(c.Request.Context()).First(&enc, "id = ?", id).Error; err != nil {
+		writeEncounterError(c, err, "Не удалось загрузить бой.")
 		return
 	}
 	if _, ok := requireEncounterParticipant(c, &enc); !ok {
@@ -429,7 +528,7 @@ func (ec *EncounterController) Events(c *gin.Context) {
 	}
 	var events []EncounterEvent
 	if err := ec.db.Where("encounter_id = ?", id).Order("seq desc").Limit(limit).Find(&events).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "ошибка загрузки"})
+		writeEncounterError(c, err, "Не удалось загрузить журнал боя.")
 		return
 	}
 	for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
@@ -444,34 +543,34 @@ func (ec *EncounterController) Events(c *gin.Context) {
 func (ec *EncounterController) IssueInvite(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный id"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_id", gin.H{"error": "неверный id"})
 		return
 	}
 	userID, err := GetCurrentUserID(c)
 	if err != nil || userID == uuid.Nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "требуется авторизация"})
+		writeGameplayError(c, http.StatusUnauthorized, "authentication_required", gin.H{"error": "требуется авторизация"})
 		return
 	}
 	var enc Encounter
-	if err := ec.db.First(&enc, "id = ?", id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "бой не найден"})
+	if err := ec.db.WithContext(c.Request.Context()).First(&enc, "id = ?", id).Error; err != nil {
+		writeEncounterError(c, err, "Не удалось загрузить бой.")
 		return
 	}
 	if !canIssueEncounterInvite(&enc, userID) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "приглашение может создать только мастер боя"})
+		writeGameplayError(c, http.StatusForbidden, "encounter_invite_forbidden", gin.H{"error": "приглашение может создать только мастер боя"})
 		return
 	}
 	if ec.inviteService == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "приглашения в бой не настроены"})
+		writeGameplayError(c, http.StatusServiceUnavailable, "encounter_invite_unavailable", gin.H{"error": "приглашения в бой не настроены"})
 		return
 	}
 	token, expiresAt, err := ec.inviteService.Issue(enc.ID, enc.OwnerUserID)
 	if err != nil {
 		if errors.Is(err, ErrEncounterInviteNotConfigured) {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "приглашения в бой не настроены"})
+			writeGameplayError(c, http.StatusServiceUnavailable, "encounter_invite_unavailable", gin.H{"error": "приглашения в бой не настроены"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "не удалось создать приглашение"})
+		writeGameplayError(c, http.StatusInternalServerError, "encounter_invite_failed", gin.H{"error": "не удалось создать приглашение"})
 		return
 	}
 	c.Header("Cache-Control", "no-store")
@@ -482,17 +581,17 @@ func (ec *EncounterController) IssueInvite(c *gin.Context) {
 func (ec *EncounterController) Join(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный id"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_id", gin.H{"error": "неверный id"})
 		return
 	}
 	userID, err := GetCurrentUserID(c)
 	if err != nil || userID == uuid.Nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "требуется авторизация"})
+		writeGameplayError(c, http.StatusUnauthorized, "authentication_required", gin.H{"error": "требуется авторизация"})
 		return
 	}
 	var request JoinEncounterRequest
 	if err := c.ShouldBindJSON(&request); err != nil && !errors.Is(err, io.EOF) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверные данные приглашения"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_invite", gin.H{"error": "неверные данные приглашения"})
 		return
 	}
 	var result Encounter
@@ -548,29 +647,29 @@ func (ec *EncounterController) Join(c *gin.Context) {
 func (ec *EncounterController) Apply(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный id"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_id", gin.H{"error": "неверный id"})
 		return
 	}
 	var req ApplyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверные данные"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_operation", gin.H{"error": "неверные данные"})
 		return
 	}
 	if req.ExpectedSeq == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "expected_seq обязателен"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_revision", gin.H{"error": "expected_seq обязателен"})
 		return
 	}
 	if *req.ExpectedSeq < 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "expected_seq не может быть отрицательным"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_revision", gin.H{"error": "expected_seq не может быть отрицательным"})
 		return
 	}
 	if err := validateEncounterApplyEnvelope(req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверная операция боя", "details": err.Error()})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_operation", gin.H{"error": "неверная операция боя", "details": err.Error()})
 		return
 	}
 	caller, err := GetCurrentUserID(c)
 	if err != nil || caller == uuid.Nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "требуется авторизация"})
+		writeGameplayError(c, http.StatusUnauthorized, "authentication_required", gin.H{"error": "требуется авторизация"})
 		return
 	}
 
@@ -591,6 +690,7 @@ func (ec *EncounterController) Apply(c *gin.Context) {
 		if enc.Seq != *req.ExpectedSeq {
 			return &encounterAccessError{
 				Status:  http.StatusConflict,
+				Code:    "encounter_revision_conflict",
 				Message: fmt.Sprintf("состояние боя устарело: ожидалась версия %d, текущая версия %d", *req.ExpectedSeq, enc.Seq),
 			}
 		}
@@ -741,15 +841,16 @@ func (ec *EncounterController) Apply(c *gin.Context) {
 		if err := writeCharacterJournal(tx, req.Log, journalCharacters); err != nil {
 			return err
 		}
+		// PostgreSQL delivers NOTIFY only after commit. A server crash between
+		// commit and the HTTP response must not strand the other participants.
+		if ec.hub != nil {
+			return ec.hub.notify(tx, id.String(), newSeq)
+		}
 		return nil
 	})
 	if txErr != nil {
 		writeEncounterError(c, txErr, "не удалось применить операцию")
 		return
-	}
-	// Дверной звонок всем инстансам (включая свой) — listener загрузит событие и разошлёт.
-	if ec.hub != nil {
-		ec.hub.notify(ec.db, id.String(), newSeq)
 	}
 	c.JSON(http.StatusOK, gin.H{"seq": newSeq, "state": &newState})
 }
@@ -759,12 +860,12 @@ func (ec *EncounterController) Apply(c *gin.Context) {
 func (ec *EncounterController) Stream(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный id"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_id", gin.H{"error": "неверный id"})
 		return
 	}
 	var enc Encounter
-	if err := ec.db.First(&enc, "id = ?", id).Error; err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "бой не найден"})
+	if err := ec.db.WithContext(c.Request.Context()).First(&enc, "id = ?", id).Error; err != nil {
+		writeEncounterError(c, err, "Не удалось загрузить бой.")
 		return
 	}
 	if _, ok := requireEncounterParticipant(c, &enc); !ok {
@@ -784,28 +885,34 @@ func (ec *EncounterController) Stream(c *gin.Context) {
 			since = v
 		}
 	}
+	encounterID := id.String()
+	ch := ec.hub.subscribe(encounterID)
+	defer ec.hub.unsubscribe(encounterID, ch)
+
+	// Подписка уже принимает новые записи. Если чтение истории недоступно,
+	// клиенту нужен реконнект с прежнего seq, а не поток с пропуском.
+	var events []EncounterEvent
+	if err := ec.db.WithContext(c.Request.Context()).Where("encounter_id = ? AND seq > ?", id, since).Order("seq asc").Find(&events).Error; err != nil {
+		writeGameplayError(c, http.StatusInternalServerError, "encounter_replay_failed", gin.H{"error": "Не удалось загрузить историю боя."})
+		return
+	}
 	w := c.Writer
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no") // не буферизировать в прокси
 	w.WriteHeader(http.StatusOK)
-	w.Flush()
-
-	encounterID := id.String()
-	ch := ec.hub.subscribe(encounterID)
-	defer ec.hub.unsubscribe(encounterID, ch)
-
-	// Реплей журнала после since.
-	var events []EncounterEvent
-	if err := ec.db.Where("encounter_id = ? AND seq > ?", id, since).Order("seq asc").Find(&events).Error; err == nil {
-		for _, e := range events {
-			if _, err := w.Write(sseBytes(e.Seq, e.Payload)); err != nil {
-				return
-			}
-		}
-		w.Flush()
+	// Прокси может ждать первого байта тела до следующего ping. Комментарий
+	// сразу открывает поток и не занимает номер события.
+	if _, err := w.Write([]byte(": connected\n\n")); err != nil {
+		return
 	}
+	for _, e := range events {
+		if _, err := w.Write(sseBytes(e.Seq, e.Payload)); err != nil {
+			return
+		}
+	}
+	w.Flush()
 
 	ctx := c.Request.Context()
 	ping := time.NewTicker(25 * time.Second)
@@ -848,7 +955,7 @@ func sseBytes(seq int64, payload *JSONMap) []byte {
 // доставки — через LISTEN (даже для событий своего инстанса), поэтому 1 и N реплик
 // ведут себя одинаково. Durable-источник — таблица encounter_events (реплей по ?since=).
 type EncounterHub struct {
-	mu   sync.RWMutex
+	mu   sync.Mutex
 	subs map[string]map[chan []byte]struct{}
 	dsn  string
 }
@@ -870,40 +977,58 @@ func (h *EncounterHub) subscribe(encID string) chan []byte {
 
 func (h *EncounterHub) unsubscribe(encID string, ch chan []byte) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	if set := h.subs[encID]; set != nil {
+		if _, ok := set[ch]; !ok {
+			return
+		}
 		delete(set, ch)
+		close(ch)
 		if len(set) == 0 {
 			delete(h.subs, encID)
 		}
 	}
-	h.mu.Unlock()
-	close(ch)
 }
 
-// publishLocal — неблокирующая рассылка (если подписчик медленный и буфер полон — дропаем;
-// клиент восстановится реконнектом с ?since=<его seq>).
+// Отправка и закрытие канала синхронизированы. Переполнившийся поток
+// завершаем, чтобы клиент перечитал пропущенные события из журнала.
 func (h *EncounterHub) publishLocal(encID string, data []byte) {
-	h.mu.RLock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	set := h.subs[encID]
-	chans := make([]chan []byte, 0, len(set))
 	for ch := range set {
-		chans = append(chans, ch)
-	}
-	h.mu.RUnlock()
-	for _, ch := range chans {
 		select {
 		case ch <- data:
 		default:
+			delete(set, ch)
+			close(ch)
 		}
+	}
+	if len(set) == 0 {
+		delete(h.subs, encID)
 	}
 }
 
 // notify — дверной звонок через pg_notify (payload крошечный: {encounter_id, seq}; сам
 // эвент листенер загрузит из журнала, обходя лимит NOTIFY 8000 байт).
-func (h *EncounterHub) notify(db *gorm.DB, encID string, seq int64) {
+func (h *EncounterHub) notify(db *gorm.DB, encID string, seq int64) error {
 	b, _ := json.Marshal(map[string]interface{}{"encounter_id": encID, "seq": seq})
-	if err := db.Exec("SELECT pg_notify('encounter_events', ?)", string(b)).Error; err != nil {
-		log.Printf("encounter notify error: %v", err)
+	return db.Exec("SELECT pg_notify('encounter_events', ?)", string(b)).Error
+}
+
+// LISTEN is not durable. Force affected clients through the normal replay
+// handshake whenever delivery of even the final committed event is uncertain.
+func (h *EncounterHub) reconnectReaders(room string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, set := range h.subs {
+		if room != "" && room != id {
+			continue
+		}
+		delete(h.subs, id)
+		for ch := range set {
+			close(ch)
+		}
 	}
 }
 
@@ -914,7 +1039,8 @@ func (h *EncounterHub) StartListener(db *gorm.DB) {
 		backoff := time.Second
 		for {
 			if err := h.listenLoop(db); err != nil {
-				log.Printf("encounter listener: %v (reconnect in %s)", err, backoff)
+				h.reconnectReaders("")
+				log.Printf("encounter listener disconnected (reconnect in %s)", backoff)
 			}
 			time.Sleep(backoff)
 			if backoff < 30*time.Second {
@@ -934,6 +1060,8 @@ func (h *EncounterHub) listenLoop(db *gorm.DB) error {
 	if _, err := conn.Exec(ctx, "LISTEN encounter_events"); err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
+	// A client may have subscribed during the gap between LISTEN connections.
+	h.reconnectReaders("")
 	log.Println("encounter listener: подписан на encounter_events")
 	for {
 		n, err := conn.WaitForNotification(ctx)
@@ -944,12 +1072,17 @@ func (h *EncounterHub) listenLoop(db *gorm.DB) error {
 			EncounterID string `json:"encounter_id"`
 			Seq         int64  `json:"seq"`
 		}
-		if json.Unmarshal([]byte(n.Payload), &msg) != nil {
+		if json.Unmarshal([]byte(n.Payload), &msg) != nil || msg.EncounterID == "" {
+			continue
+		}
+		if msg.Seq == 0 {
+			h.reconnectReaders(msg.EncounterID)
 			continue
 		}
 		// Загружаем событие из журнала (durable) и рассылаем.
 		var ev EncounterEvent
 		if err := db.Where("encounter_id = ? AND seq = ?", msg.EncounterID, msg.Seq).First(&ev).Error; err != nil {
+			h.reconnectReaders(msg.EncounterID)
 			continue
 		}
 		h.publishLocal(msg.EncounterID, sseBytes(ev.Seq, ev.Payload))

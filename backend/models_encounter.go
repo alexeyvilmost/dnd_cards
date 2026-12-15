@@ -38,7 +38,8 @@ func (EncounterEvent) TableName() string { return "encounter_events" }
 // --- запросы ---
 
 type CreateEncounterRequest struct {
-	Name string `json:"name"`
+	Name       string    `json:"name"`
+	CreationID uuid.UUID `json:"creation_id"`
 }
 
 // JoinEncounterRequest carries a short-lived capability only for a caller who

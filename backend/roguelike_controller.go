@@ -194,10 +194,10 @@ func roguelikeRunResponse(run *RoguelikeRun) (JSONMap, error) {
 func writeRoguelikeError(c *gin.Context, err error) {
 	var domain *roguelikeHTTPError
 	if errors.As(err, &domain) {
-		c.JSON(domain.Status, gin.H{"error": domain.Message, "code": domain.Code})
+		writeGameplayError(c, domain.Status, domain.Code, gin.H{"error": domain.Message})
 		return
 	}
-	c.JSON(http.StatusInternalServerError, gin.H{"error": "ошибка состояния забега"})
+	writeGameplayError(c, http.StatusInternalServerError, "run_state_error", gin.H{"error": "ошибка состояния забега"})
 }
 
 func validateRoguelikeSource(tx *gorm.DB, source *CharacterV3, userID uuid.UUID) error {
@@ -524,7 +524,7 @@ func (rc *RoguelikeController) Create(c *gin.Context) {
 	}
 	var request CreateRoguelikeRunRequest
 	if err := c.ShouldBindJSON(&request); err != nil || (request.SourceCharacterID == uuid.Nil && len(request.SourceCharacterIDs) == 0 && len(request.Templates) == 0) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "выберите персонажа для забега", "code": "source_required"})
+		writeGameplayError(c, http.StatusBadRequest, "source_required", gin.H{"error": "выберите персонажа для забега"})
 		return
 	}
 	var created *RoguelikeRun
@@ -657,7 +657,7 @@ func (rc *RoguelikeController) Get(c *gin.Context) {
 	}
 	runID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный ID забега"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_run_id", gin.H{"error": "неверный ID забега"})
 		return
 	}
 	if combatAsyncEnabled() && rc.combatCache != nil {
@@ -1653,17 +1653,17 @@ func (rc *RoguelikeController) Command(c *gin.Context) {
 	}
 	runID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверный ID забега"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_run_id", gin.H{"error": "неверный ID забега"})
 		return
 	}
 	var request RoguelikeCommandRequest
 	if err = c.ShouldBindJSON(&request); err != nil || request.CommandID == uuid.Nil || strings.TrimSpace(request.Type) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверная команда забега", "code": "invalid_command"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_command", gin.H{"error": "неверная команда забега"})
 		return
 	}
 	requestHash, err := roguelikeCommandRequestHash(request)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "неверная команда забега", "code": "invalid_command"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_command", gin.H{"error": "неверная команда забега"})
 		return
 	}
 	if combatAsyncEnabled() && rc.combatCache != nil {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {measureClientPhase} from '../api/performanceTelemetry';
-import type { CharacterRuntimeCommandResponse, SheetEquipmentPendingRequest } from './api';
+import { ApiRequestError } from '../api/client';
+import { characterV3ErrorMessage, type CharacterRuntimeCommandResponse, type SheetEquipmentPendingRequest } from './api';
 import { commitSheetEquipmentRequest } from './sheetEquipmentCommit';
 import type { ForgeCharacter } from './types';
 
@@ -11,8 +12,16 @@ export const pendingEquipmentKey = (characterId: string) => `dnd:pending-equipme
 function readPending<T extends SheetEquipmentPendingRequest>(key: string): T | null {
   const raw = localStorage.getItem(key);
   if (!raw) return null;
-  try { return JSON.parse(raw) as T; }
-  catch { localStorage.removeItem(key); return null; }
+  try {
+    const request = JSON.parse(raw) as T;
+    if (!request || typeof request !== 'object' || !request.command_id) return null;
+    // Both the legacy single-participant command and an equipment intent
+    // must belong to this character before any automatic reconciliation.
+    const characterId = 'kind' in request
+      ? request.kind === 'equipment_intent' && request.character_id
+      : request.participants?.length === 1 && request.participants[0]?.character_id;
+    return characterId && pendingEquipmentKey(characterId) === key ? request : null;
+  } catch { return null; }
 }
 
 /** Mounted once per character. Retries persist and resend the original transition,
@@ -43,9 +52,18 @@ export function useSheetEquipmentSave<T extends SheetEquipmentPendingRequest>(in
 
   const save = useCallback(async (operation?: SheetEquipmentOperation) => {
     const current = latest.current;
-    if (current.disabled || savingRef.current) return false;
-    if (operation && pendingRef.current) {
-      setError('Предыдущее изменение ещё не подтверждено. Повторите сохранение перед новым выбором.');
+    if (!mounted.current || current.disabled || savingRef.current) return false;
+    const hasPending = () => {
+      if (pendingRef.current) return true;
+      const stored = readPending<T>(key);
+      if (!stored) return false;
+      pendingRef.current = stored;
+      setPending(stored);
+      return true;
+    };
+    const unconfirmed = 'Предыдущее изменение ещё не подтверждено. Повторите сохранение перед новым выбором.';
+    if (operation && hasPending()) {
+      setError(unconfirmed);
       return false;
     }
     if (!operation && !pendingRef.current) return false;
@@ -66,6 +84,10 @@ export function useSheetEquipmentSave<T extends SheetEquipmentPendingRequest>(in
       let request = pendingRef.current;
       if (!request) {
         request = await measureClientPhase('equipment_prepare', () => current.prepare(operation!));
+        if (!mounted.current || latest.current.disabled) return false;
+        // Preparation can span several reads. A pending ID written by a
+        // different tab in the meantime must survive this selection.
+        if (hasPending()) { setError(unconfirmed); return false; }
         localStorage.setItem(key, JSON.stringify(request));
         pendingRef.current = request;
         if (mounted.current) setPending(request);
@@ -89,7 +111,13 @@ export function useSheetEquipmentSave<T extends SheetEquipmentPendingRequest>(in
           if (mounted.current) current.onUpdated(character);
         } catch { /* Preserve the original command error. */ }
       }
-      if (mounted.current) setError(cause instanceof Error ? cause.message : 'Не удалось сохранить экипировку');
+      if (mounted.current) {
+        const fallback = pendingRef.current
+          ? 'Сохранение экипировки не подтверждено. Можно повторить сохранение того же изменения.'
+          : cause instanceof Error && !(cause instanceof ApiRequestError)
+            ? cause.message : 'Не удалось изменить экипировку.';
+        setError(characterV3ErrorMessage(cause, fallback));
+      }
       return false;
     } finally {
       savingRef.current = false;

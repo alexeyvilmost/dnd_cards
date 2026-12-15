@@ -8,6 +8,7 @@ import { readPersistedAuthToken, signalUnauthorized } from './authSession';
 import { cachedCatalogRead as cached, cachedItemRead, cachedItemBatch } from './ownedItemCache';
 import { shouldAttachAuthToken } from './authPolicy';
 import { imageAPIError } from './imageErrors';
+import { newRequestId, safeRequestId } from './requestId';
 import {
   isTransientReadFailure,
   SAFE_READ_MAX_ATTEMPTS,
@@ -66,9 +67,11 @@ import type {
 // keeps the browser bundle independent from a particular hosting provider and
 // removes CORS from the normal production path.  Development still defaults to
 // the standalone local backend; live tests can override either mode explicitly.
+// A configured "/" explicitly selects the same-origin proxy in development.
+// Normalize it after choosing the default so fetch never builds "//api/...".
 const configuredApiBaseUrl = import.meta.env.VITE_API_URL?.trim();
-export const API_BASE_URL = configuredApiBaseUrl
-  || (import.meta.env.DEV ? 'http://localhost:8080' : '');
+export const API_BASE_URL = (configuredApiBaseUrl
+  || (import.meta.env.DEV ? 'http://localhost:8080' : '')).replace(/\/+$/, '');
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -115,10 +118,17 @@ export class ApiRequestError extends Error {
   }
 }
 
+export function formatRequestError(message: string, error: unknown): string {
+  const id = error instanceof ApiRequestError ? safeRequestId(error.requestId) : undefined;
+  return id ? `${message} Номер запроса: ${id}` : message;
+}
+
 // Интерцептор для добавления токена авторизации
 apiClient.interceptors.request.use(
   (config) => {
-    if (!config.headers['X-Request-ID']) config.headers['X-Request-ID'] = crypto.randomUUID();
+    if (!safeRequestId(config.headers.get('X-Request-ID'))) {
+      config.headers.set('X-Request-ID', newRequestId(), true);
+    }
     if (clientPerformanceEnabled()) {
       config.headers['X-Performance-Trace'] = '1';
       requestStarts.set(config, performance.now());
@@ -170,10 +180,13 @@ apiClient.interceptors.response.use(
     if (status === 401) {
       signalUnauthorized();
     }
-    if (/\/api\/cards\/generate-image(?:[?#]|$)/.test(config?.url || '')) {
-      throw imageAPIError(status, error.response?.data, error.response?.headers?.['x-request-id'], error.code);
-    }
     const responseData = error.response?.data;
+    const requestId = safeRequestId(responseData?.request_id)
+      ?? safeRequestId(error.response?.headers?.['x-request-id'])
+      ?? safeRequestId(config?.headers?.get?.('X-Request-ID'));
+    if (/\/api\/cards\/generate-image(?:[?#]|$)/.test(config?.url || '')) {
+      throw imageAPIError(status, responseData, requestId, error.code);
+    }
     const responseMessage = typeof responseData?.error === 'string'
       ? responseData.error
       : null;
@@ -182,7 +195,7 @@ apiClient.interceptors.response.use(
       status,
       typeof responseData?.code === 'string' ? responseData.code : undefined,
       typeof responseData?.field === 'string' ? responseData.field : undefined,
-      typeof responseData?.request_id === 'string' ? responseData.request_id : undefined,
+      requestId,
     );
   }
 );

@@ -6,11 +6,12 @@
  * Этот legacy relay не является семантическим authority нового rules-core: сырые
  * кнопки ниже — явно помеченный GM override, а не исполнение Action/Spell mechanics.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
-import { charactersV3Api } from '../character/api';
+import { ApiRequestError, formatRequestError } from '../api/client';
+import { charactersV3Api, characterV3ErrorMessage } from '../character/api';
 import type { ForgeCharacter } from '../character/types';
-import { useEncounterStream } from '../battle/useEncounterStream';
+import { isEncounterConflict, isUnconfirmedCommand, useEncounterStream } from '../battle/useEncounterStream';
 import {
   encounterInviteTokenFromHash,
   encounterInviteUrl,
@@ -38,18 +39,27 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `id-${Math.random()
 
 export default function EncounterBoard() {
   const { id } = useParams<{ id: string }>();
+  return <EncounterSession key={id} id={id} />;
+}
+
+function EncounterSession({ id }: { id?: string }) {
   const location = useLocation();
   const { user } = useAuth();
   const initialInviteToken = encounterInviteTokenFromHash(location.hash);
   const [inviteAccess, setInviteAccess] = useState<'joining' | 'ready' | 'error'>(initialInviteToken ? 'joining' : 'ready');
   const [inviteError, setInviteError] = useState<string | null>(null);
-  const { meta, state, connected, error, log, seq, apply: applyEncounter } = useEncounterStream(inviteAccess === 'ready' ? id : undefined);
+  const { meta, state, connected, error, streamError, logError, log, seq, reload, reloadLog, apply: applyEncounter } =
+    useEncounterStream(inviteAccess === 'ready' ? id : undefined);
   const [chars, setChars] = useState<ForgeCharacter[] | null>(null);
+  const [charError, setCharError] = useState<string | null>(null);
   const [addingChar, setAddingChar] = useState(false);
   const [manualName, setManualName] = useState('');
   const [manualHp, setManualHp] = useState('');
   const [manualAc, setManualAc] = useState('');
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ message: string; success?: boolean } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const pending = useRef(false);
+  const commandsDisabled = submitting || !meta || Boolean(error || streamError);
   const [showLog, setShowLog] = useState(false);
   const [inviteBusy, setInviteBusy] = useState(false);
   const isEncounterOwner = Boolean(meta && user && meta.owner_user_id === user.id);
@@ -77,14 +87,35 @@ export default function EncounterBoard() {
     }).catch((joinError) => {
       if (cancelled) return;
       setInviteAccess('error');
-      setInviteError(joinError instanceof Error ? joinError.message : 'Приглашение недействительно или истекло');
+      setInviteError(formatRequestError(joinError instanceof ApiRequestError ? joinError.message : 'Приглашение недействительно или истекло', joinError));
     });
     return () => { cancelled = true; };
   }, [id, location.hash, location.pathname, location.search]);
 
-  const apply = useCallback((op: ApplyOp) => {
-    if (id) applyEncounter(op, seq).catch((e) => console.error('apply error', e));
-  }, [id, applyEncounter, seq]);
+  const apply = useCallback(async (op: ApplyOp) => {
+    if (commandsDisabled || pending.current) return false;
+    pending.current = true;
+    setSubmitting(true);
+    setNotice(null);
+    try {
+      await applyEncounter(op, seq);
+      return true;
+    } catch (reason) {
+      let message = 'Не удалось применить действие.';
+      if (isEncounterConflict(reason)) {
+        message = 'Состояние боя изменилось. Действие не применено. Проверьте доску перед повтором.';
+      } else if (isUnconfirmedCommand(reason)) {
+        message = 'Не удалось подтвердить действие. Проверьте доску и журнал перед повтором.';
+      } else if (reason instanceof ApiRequestError) {
+        message = reason.message;
+      }
+      setNotice({ message: formatRequestError(message, reason) });
+      return false;
+    } finally {
+      pending.current = false;
+      setSubmitting(false);
+    }
+  }, [commandsDisabled, applyEncounter, seq]);
 
   // Запись журнала боя: message → общий журнал; для персонажа (characterId) — ещё и в его лист.
   const logEntry = (c: Combatant, ev: EngineEvent, message: string): BattleLogEntry => ({
@@ -107,15 +138,15 @@ export default function EncounterBoard() {
       log: [logEntry(c, { type: 'healing', amount: amt }, `[GM override] Лечение ${amt} → ${c.name}`)],
     });
   };
-  const addCondition = (c: Combatant, opt: { id: string; label: string }) => {
+  const addCondition = async (c: Combatant, opt: { id: string; label: string }) => {
     const eff = [...(c.activeEffects ?? [])];
     if (eff.some((e) => (e as { mechanics?: { kind?: string; value?: string } }).mechanics?.kind === 'condition'
-      && (e as { mechanics?: { value?: string } }).mechanics?.value === opt.id)) return;
+      && (e as { mechanics?: { value?: string } }).mechanics?.value === opt.id)) return true;
     // Богатая запись — валидна и как combatant.activeEffect, и как состояние листа (SheetConditionsPanel).
     const entity = certifiedConditionEffectEntity(opt.id);
     if (!entity) {
-      setNotice(`Состояние «${opt.label}» не загружено из библиотеки.`);
-      return;
+      setNotice({ message: `Состояние «${opt.label}» не загружено из библиотеки.` });
+      return false;
     }
     const entry = {
       id: uid(),
@@ -128,7 +159,7 @@ export default function EncounterBoard() {
       expiry: 'manual',
       source: ENCOUNTER_GM_OVERRIDE_PROVENANCE,
     };
-    apply({
+    return apply({
       patches: [{ actor_id: c.actorId, set: { activeEffects: [...eff, entry] } }],
       log: [logEntry(c, { type: 'condition_applied', condition: opt.id }, `[GM override] Состояние «${opt.label}» → ${c.name}`)],
     });
@@ -161,21 +192,21 @@ export default function EncounterBoard() {
     apply({ active_index: next, round, log: [{ message: msg }] });
   };
 
-  const addManual = () => {
+  const addManual = async () => {
     try {
       const combatant = manualGmOverrideCombatant({
         actorId: uid(), name: manualName, hp: manualHp, ac: manualAc,
       });
-      apply({
+      const applied = await apply({
         add: [combatant],
         log: [{ message: `[GM override] Существо «${combatant.name}» добавлено вручную` }],
       });
+      if (!applied) return;
       setManualName('');
       setManualHp('');
       setManualAc('');
-      setNotice(null);
     } catch (reason) {
-      setNotice(reason instanceof Error ? reason.message : 'Проверьте явные HP и КД существа');
+      setNotice({ message: reason instanceof Error ? reason.message : 'Проверьте явные HP и КД существа' });
     }
   };
   const addFromCharacter = async (ch: ForgeCharacter) => {
@@ -191,20 +222,25 @@ export default function EncounterBoard() {
         avatarUrl: ch.avatar_url,
         provenance: `${ENCOUNTER_GM_OVERRIDE_PROVENANCE}:character_enrollment`,
       };
-      await applyEncounter({
+      const applied = await apply({
         add: [c],
         log: [{ message: `[GM override] Персонаж «${c.name}» добавлен на legacy-доску` }],
-      }, seq);
-      setNotice(null);
-      setAddingChar(false);
+      });
+      if (applied) setAddingChar(false);
     } catch (e) {
-      const msg = (e as { response?: { data?: { error?: string } } })?.response?.data?.error;
-      setNotice(msg || 'Не удалось добавить персонажа в бой');
+      setNotice({ message: e instanceof Error ? e.message : 'Не удалось добавить персонажа в бой' });
     }
   };
   useEffect(() => {
-    if (addingChar && !chars) charactersV3Api.list().then(setChars).catch(() => setChars([]));
-  }, [addingChar, chars]);
+    if (!addingChar || chars || charError) return;
+    let active = true;
+    charactersV3Api.list().then((items) => {
+      if (active) setChars(items);
+    }).catch((reason) => {
+      if (active) setCharError(characterV3ErrorMessage(reason, 'Не удалось загрузить список персонажей.'));
+    });
+    return () => { active = false; };
+  }, [addingChar, chars, charError]);
 
   const copyInvite = async () => {
     if (!id || !isEncounterOwner || inviteBusy) return;
@@ -215,9 +251,9 @@ export default function EncounterBoard() {
       await navigator.clipboard.writeText(encounterInviteUrl(id, invite.token, window.location.origin));
       const expiresAt = new Date(invite.expires_at);
       const expiresLabel = Number.isNaN(expiresAt.getTime()) ? 'через 15 минут' : `до ${expiresAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-      setNotice(`Приглашение скопировано и действует ${expiresLabel}`);
+      setNotice({ message: `Приглашение скопировано и действует ${expiresLabel}`, success: true });
     } catch (inviteIssueError) {
-      setNotice(inviteIssueError instanceof Error ? inviteIssueError.message : 'Не удалось создать приглашение');
+      setNotice({ message: formatRequestError(inviteIssueError instanceof Error ? inviteIssueError.message : 'Не удалось создать приглашение', inviteIssueError) });
     } finally {
       setInviteBusy(false);
     }
@@ -225,7 +261,9 @@ export default function EncounterBoard() {
 
   if (inviteAccess === 'joining') return <div role="status" style={{ padding: 24, color: '#d8b978' }}>Присоединяем к бою…</div>;
   if (inviteAccess === 'error') return <div role="alert" style={{ padding: 24, color: '#c0392b' }}>{inviteError ?? 'Приглашение недействительно или истекло'}</div>;
-  if (error) return <div style={{ padding: 24, color: '#c0392b' }}>{error}</div>;
+  if (!meta) return error
+    ? <ReadError message={error} retry={reload} />
+    : <div role="status" style={{ padding: 24, color: '#d8b978' }}>Загрузка боя…</div>;
 
   return (
     <div style={{ maxWidth: 960, margin: '0 auto', color: 'var(--site-text)' }}>
@@ -235,19 +273,22 @@ export default function EncounterBoard() {
           width: 10, height: 10, borderRadius: '50%', background: connected ? '#3fb950' : '#c9a227',
         }} />
         <span style={{ fontSize: 13, color: '#a99f8b' }}>Раунд {state.round}</span>
-        {isEncounterOwner && <button onClick={nextTurn} style={btn}>Следующий ход →</button>}
+        {isEncounterOwner && <button onClick={nextTurn} disabled={commandsDisabled} style={btn}>Следующий ход →</button>}
         {isEncounterOwner && <button
           onClick={() => { void copyInvite(); }}
-          disabled={inviteBusy}
+          disabled={inviteBusy || commandsDisabled}
           aria-description="Создать подписанное приглашение на 15 минут"
           style={{ ...btnGhost, marginLeft: 'auto' }}
         >{inviteBusy ? 'Создаём…' : 'Скопировать приглашение'}</button>}
       </div>
 
+      {error && <ReadError message={error} retry={reload} />}
+      {streamError && <ReadError message={streamError} retry={reload} />}
+      {logError && <ReadError message={logError} retry={reloadLog} />}
       {notice && (
-        <div style={{ margin: '0 0 12px', padding: '8px 12px', borderRadius: 8, border: '1px solid #7a4a2b', background: '#2b1f16', color: '#e8b98a', display: 'flex', gap: 10, alignItems: 'center' }}>
-          <span style={{ flex: 1, fontSize: 13 }}>{notice}</span>
-          <button onClick={() => setNotice(null)} style={btnGhost}>✕</button>
+        <div role={notice.success ? 'status' : 'alert'} style={noticeStyle}>
+          <span style={{ flex: 1 }}>{notice.message}</span>
+          <button onClick={() => setNotice(null)} aria-label="Закрыть уведомление" style={btnGhost}>✕</button>
         </div>
       )}
 
@@ -269,7 +310,7 @@ export default function EncounterBoard() {
                 <span style={{ marginLeft: 'auto', fontSize: 14, color: c.hp <= 0 ? '#c0392b' : '#d8b978' }}>
                   {c.hp}/{c.maxHp}{c.temp ? ` (+${c.temp})` : ''}
                 </span>
-                {canRemove && <button onClick={() => removeCombatant(c)} aria-description="Убрать из боя" style={btnGhost}>✕</button>}
+                {canRemove && <button onClick={() => removeCombatant(c)} disabled={commandsDisabled} aria-description="Убрать из боя" style={btnGhost}>✕</button>}
               </div>
               <div style={{ height: 8, borderRadius: 5, background: '#3a332a', overflow: 'hidden', margin: '6px 0' }}>
                 <div style={{ height: '100%', width: `${pct}%`, background: pct > 50 ? '#3fb950' : pct > 20 ? '#c9a227' : '#c0392b', transition: 'width .2s' }} />
@@ -283,6 +324,7 @@ export default function EncounterBoard() {
                       actions={canPatch ? <button
                         type="button"
                         style={btnGhost}
+                        disabled={commandsDisabled}
                         onClick={() => removeConditions(c, group.effects.map((effect) => effect.id))}
                         aria-description="Снять"
                       >✕</button> : undefined}
@@ -291,6 +333,7 @@ export default function EncounterBoard() {
                 </div>
               )}
               {canPatch && <RowActions
+                disabled={commandsDisabled}
                 onDamage={(n) => damage(c, n)}
                 onHeal={(n) => heal(c, n)}
                 onCondition={(opt) => addCondition(c, opt)}
@@ -307,18 +350,19 @@ export default function EncounterBoard() {
           <strong style={{ width: '100%', color: '#e8b98a', fontSize: 12 }}>
             GM override: ручные HP, КД и правки ниже обходят сценарный движок и записываются с provenance.
           </strong>
-          <input value={manualName} onChange={(e) => setManualName(e.target.value)} placeholder="Имя существа" style={input} />
-          <input value={manualHp} onChange={(e) => setManualHp(e.target.value)} type="number" style={{ ...input, width: 70 }} aria-label="HP" />
-          <input value={manualAc} onChange={(e) => setManualAc(e.target.value)} type="number" style={{ ...input, width: 60 }} aria-label="КД" />
-          <button onClick={addManual} style={btn}>+ Существо</button>
+          <input disabled={submitting} value={manualName} onChange={(e) => setManualName(e.target.value)} placeholder="Имя существа" style={input} />
+          <input disabled={submitting} value={manualHp} onChange={(e) => setManualHp(e.target.value)} type="number" style={{ ...input, width: 70 }} aria-label="HP" />
+          <input disabled={submitting} value={manualAc} onChange={(e) => setManualAc(e.target.value)} type="number" style={{ ...input, width: 60 }} aria-label="КД" />
+          <button disabled={commandsDisabled} onClick={addManual} style={btn}>+ Существо</button>
         </>}
       </div>
 
       {addingChar && (
         <div style={{ marginTop: 8, border: '1px solid #3a332a', borderRadius: 8, padding: 8, background: '#1c1813', maxHeight: 220, overflowY: 'auto' }}>
-          {chars === null && <p style={{ color: '#a99f8b' }}>Загрузка…</p>}
+          {charError && <ReadError message={charError} retry={() => setCharError(null)} />}
+          {!charError && chars === null && <p style={{ color: '#a99f8b' }}>Загрузка…</p>}
           {chars?.map((ch) => (
-            <button key={ch.id} onClick={() => addFromCharacter(ch)} style={{ ...btnGhost, display: 'block', width: '100%', textAlign: 'left', margin: '2px 0' }}>
+            <button key={ch.id} disabled={commandsDisabled} onClick={() => addFromCharacter(ch)} style={{ ...btnGhost, display: 'block', width: '100%', textAlign: 'left', margin: '2px 0' }}>
               {ch.name} · {ch.current_hp ?? 0}/{ch.max_hp ?? 0} HP
             </button>
           ))}
@@ -345,16 +389,36 @@ export default function EncounterBoard() {
   );
 }
 
-function RowActions({ onDamage, onHeal, onCondition }: { onDamage: (n: number) => void; onHeal: (n: number) => void; onCondition: (opt: { id: string; label: string }) => void }) {
+function ReadError({ message, retry }: { message: string; retry: () => void }) {
+  return (
+    <div role="alert" style={noticeStyle}>
+      <span style={{ flex: 1 }}>{message}</span>
+      <button onClick={retry} style={btnGhost}>Повторить загрузку</button>
+    </div>
+  );
+}
+
+function RowActions({ disabled, onDamage, onHeal, onCondition }: {
+  disabled: boolean;
+  onDamage: (n: number) => void;
+  onHeal: (n: number) => void;
+  onCondition: (opt: { id: string; label: string }) => Promise<boolean>;
+}) {
   const [amt, setAmt] = useState('');
+  const [condition, setCondition] = useState('');
   const n = Math.max(0, parseInt(amt, 10) || 0);
+  const selectCondition = async (value: string) => {
+    setCondition(value);
+    const opt = CONDITIONS.find((c) => c.id === value);
+    if (opt && await onCondition(opt)) setCondition('');
+  };
   return (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
       <span style={{ color: '#e8b98a', fontSize: 11 }}>GM override</span>
       <input value={amt} onChange={(e) => setAmt(e.target.value)} type="number" placeholder="кол-во" style={{ ...input, width: 70 }} />
-      <button onClick={() => n && onDamage(n)} style={{ ...btn, background: '#5a2b2b' }}>Урон</button>
-      <button onClick={() => n && onHeal(n)} style={{ ...btn, background: '#2b4a2b' }}>Лечение</button>
-      <select onChange={(e) => { const opt = CONDITIONS.find((c) => c.id === e.target.value); if (opt) onCondition(opt); e.target.value = ''; }} defaultValue="" style={{ ...input, width: 150 }}>
+      <button disabled={disabled} onClick={() => n && onDamage(n)} style={{ ...btn, background: '#5a2b2b' }}>Урон</button>
+      <button disabled={disabled} onClick={() => n && onHeal(n)} style={{ ...btn, background: '#2b4a2b' }}>Лечение</button>
+      <select disabled={disabled} onChange={(e) => void selectCondition(e.target.value)} value={condition} style={{ ...input, width: 150 }}>
         <option value="">+ состояние…</option>
         {CONDITIONS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
       </select>
@@ -363,6 +427,7 @@ function RowActions({ onDamage, onHeal, onCondition }: { onDamage: (n: number) =
 }
 
 const btn: React.CSSProperties = { padding: '5px 10px', borderRadius: 6, border: '1px solid var(--site-line)', background: 'var(--site-panel-raised)', color: 'var(--site-text)', fontSize: 13, cursor: 'pointer' };
+const noticeStyle: React.CSSProperties = { margin: '0 0 12px', padding: '8px 12px', borderRadius: 8, border: '1px solid #7a4a2b', background: '#2b1f16', color: '#e8b98a', display: 'flex', gap: 10, alignItems: 'center', fontSize: 13 };
 const btnGhost: React.CSSProperties = { padding: '4px 8px', borderRadius: 6, border: '1px solid var(--site-line)', background: 'transparent', color: 'var(--site-muted)', fontSize: 12, cursor: 'pointer' };
 const input: React.CSSProperties = { padding: '5px 8px', borderRadius: 6, border: '1px solid var(--site-line)', background: 'var(--site-panel)', color: 'var(--site-text)', fontSize: 13 };
 const tag: React.CSSProperties = { fontSize: 11, padding: '1px 6px', borderRadius: 4, background: '#2b2520', color: '#c9b98a' };

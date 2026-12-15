@@ -7,15 +7,17 @@ import type {RoguelikeRun} from '../roguelike/api';
 import type {SoloCombatState} from '../solo-combat/types';
 import type {Action} from '../types';
 import {useSoloCombatBootstrap} from './useSoloCombatBootstrap';
+import {ApiRequestError} from '../api/client';
 
-const mocks=vi.hoisted(()=>({character:vi.fn(),run:vi.fn(),command:vi.fn(),initiative:vi.fn(),participant:vi.fn(),refresh:vi.fn()}));
+const mocks=vi.hoisted(()=>({character:vi.fn(),run:vi.fn(),command:vi.fn(),initiative:vi.fn(),participant:vi.fn(),refresh:vi.fn(),create:vi.fn()}));
 vi.mock('../character/api',()=>({charactersV3Api:{get:mocks.character}}));
 vi.mock('../roguelike/api',()=>({roguelikeApi:{get:mocks.run,command:mocks.command,initiativeOptions:mocks.initiative}}));
 vi.mock('../api/client',async original=>({...await original<typeof import('../api/client')>(),actionsApi:{getActions:async()=>({actions:[]})}}));
 vi.mock('../utils/cardsIndex',()=>({getCardsIndex:async()=>new Map()}));
 vi.mock('../character/sheetCombatTargetRuntime',()=>({loadSheetCombatParticipant:mocks.participant}));
 vi.mock('../solo-combat/persistence',()=>({readSoloCombatState:(turn:ForgeCharacter['turn_state'])=>turn?.solo_combat_v1}));
-vi.mock('../solo-combat/engine',async original=>({...await original<typeof import('../solo-combat/engine')>(),refreshSoloCombatParticipants:mocks.refresh}));
+vi.mock('../solo-combat/engine',async original=>({...await original<typeof import('../solo-combat/engine')>(),refreshSoloCombatParticipants:mocks.refresh,createSoloCombatState:mocks.create}));
+vi.mock('../monsters/api',()=>({monstersApi:{get:async(id:string)=>({id,action_ids:[],effect_ids:[]})}}));
 (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
 
 function deferred<T>() {let resolve!:(value:T)=>void;const promise=new Promise<T>(yes=>{resolve=yes;});return {promise,resolve};}
@@ -68,6 +70,42 @@ describe('combat route bootstrap ownership',()=>{
     expect(mocks.run).toHaveBeenCalledTimes(2);expect(options.trustedRunRef.current?.combat_state).toEqual(state('a'));
     expect(setState).toHaveBeenLastCalledWith(state('a'));expect(setError).toHaveBeenLastCalledWith(null);
     expect(persist).not.toHaveBeenCalled();
+  });
+
+  it('does not make the opening playable before the first local save is confirmed', async () => {
+    options.initialRequestedRef.current = [{id:'monster',quantity:1}];
+    mocks.create.mockResolvedValueOnce(state('a'));
+    persist.mockRejectedValueOnce(new ApiRequestError('gateway', 502, undefined, undefined, 'new-01'));
+    await render('a',null);
+    expect(persist).toHaveBeenCalledExactlyOnceWith(state('a'));
+    expect(setState.mock.calls).toEqual([[null]]);
+    expect(setError).toHaveBeenLastCalledWith(expect.stringContaining('new-01'), 'reload');
+    expect(setBusy).toHaveBeenLastCalledWith(false);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('retains the original command reference on a failed reconciliation without suggesting a reset', async () => {
+    mocks.run.mockResolvedValueOnce({...run('a'),combat_state:undefined,trusted_combat_available:true})
+      .mockRejectedValueOnce(new ApiRequestError('gateway', 502, undefined, undefined, 'read-01'));
+    mocks.initiative.mockResolvedValueOnce({enabled:true,run_revision:5,character_id:'a',runtime_revision:3,options:[]});
+    mocks.command.mockRejectedValueOnce(new ApiRequestError('World state error', 500, 'run_state_error', undefined, 'start-01'));
+    await render('a');
+    expect(mocks.command).toHaveBeenCalledOnce();
+    expect(setError).toHaveBeenLastCalledWith('Не удалось получить состояние боя. Обновите страницу. Номер запроса: start-01');
+    expect(options.setStaleRulesSnapshot).toHaveBeenLastCalledWith(false);
+    expect(options.trustedRunRef.current).toBeNull();
+  });
+
+  it.each([{revision:4}, {id:'run-b'}, {character:character('b')}])('ignores a mismatched recovery snapshot %o', async patch => {
+    mocks.run.mockResolvedValueOnce({...run('a'),combat_state:undefined,trusted_combat_available:true})
+      .mockResolvedValueOnce({...run('a'),...patch});
+    mocks.initiative.mockResolvedValueOnce({enabled:true,run_revision:5,character_id:'a',runtime_revision:3,options:[]});
+    mocks.command.mockRejectedValueOnce(new Error('lost reply'));
+    await render('a');
+    expect(mocks.command).toHaveBeenCalledOnce();
+    expect(options.trustedRunRef.current).toBeNull();
+    expect(setState.mock.calls).toEqual([[null]]);
+    expect(setError).toHaveBeenLastCalledWith(expect.stringContaining('состояние участника'));
   });
 
   it('refuses mismatched run membership before any initialization or local persistence',async()=>{

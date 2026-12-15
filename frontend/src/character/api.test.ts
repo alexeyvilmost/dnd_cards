@@ -7,6 +7,7 @@ import {
   CHARACTER_V3_ACCESS_ERROR_EVENT,
   CharacterV3AccessError,
   charactersV3Api,
+  characterV3ErrorMessage,
   withClientEventIds,
   type CharacterV3AccessErrorDetail,
   type CharacterV3Operation,
@@ -165,6 +166,15 @@ describe('charactersV3Api access handling', () => {
     rejectAllRequests(networkError);
 
     await expect(charactersV3Api.list()).rejects.toBe(networkError);
+  });
+
+  it('keeps a safe support reference on access denial and hides unexpected upstream details', async () => {
+    rejectAllRequests(new ApiRequestError('internal', 403, undefined, undefined, 'sheet-403'));
+    await expect(charactersV3Api.list()).rejects.toMatchObject({
+      message: 'Нет доступа к списку персонажей. Номер запроса: sheet-403',
+    });
+    expect(characterV3ErrorMessage(new ApiRequestError('internal', 500, undefined, undefined, 'sheet-500'), 'Ошибка загрузки.'))
+      .toBe('Ошибка загрузки. Номер запроса: sheet-500');
   });
 
   it('explains unavailable equipment without reporting a permission denial', async () => {

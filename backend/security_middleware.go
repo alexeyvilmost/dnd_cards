@@ -8,31 +8,28 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/gin-gonic/gin"
 )
 
 const requestIDContextKey = "request_id"
+const gameplayErrorCodeKey = "gameplay_error_code"
 
 // Multipart bodies are spooled by net/http before handlers can inspect a file.
 // This is an operational disk-exhaustion boundary, not a per-user upload quota.
 const maxMultipartSafetyBytes int64 = 256 << 20
 
+// Match the worker's header contract so an accepted ID survives the entire request.
+var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+var gameplayErrorCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
 func validRequestID(value string) bool {
-	if value == "" || len(value) > 128 {
-		return false
-	}
-	for _, char := range value {
-		if !unicode.IsLetter(char) && !unicode.IsDigit(char) && char != '-' && char != '_' && char != '.' {
-			return false
-		}
-	}
-	return true
+	return requestIDPattern.MatchString(value)
 }
 
 func newRequestID() string {
@@ -56,6 +53,20 @@ func RequestIDMiddleware() gin.HandlerFunc {
 		c.Header("X-Request-ID", requestID)
 		c.Next()
 	}
+}
+
+// Handlers supply only public response fields. Never pass a request, worker
+// exception or database error to the audit log, even for an unexpected 500.
+func writeGameplayError(c *gin.Context, status int, code string, payload gin.H) {
+	if !gameplayErrorCodePattern.MatchString(code) {
+		code = "gameplay_error"
+	}
+	c.Set(gameplayErrorCodeKey, code)
+	payload["code"] = code
+	if id := c.GetString(requestIDContextKey); id != "" {
+		payload["request_id"] = id
+	}
+	c.JSON(status, payload)
 }
 
 func SecurityHeadersMiddleware() gin.HandlerFunc {
@@ -235,24 +246,29 @@ func MutationAuditMiddleware() gin.HandlerFunc {
 		switch c.Request.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 			c.Next()
+			if code := c.GetString(gameplayErrorCodeKey); code != "" {
+				log.Printf("gameplay read request_id=%q path=%q status=%d error_code=%q",
+					c.GetString(requestIDContextKey), c.FullPath(), c.Writer.Status(), code)
+			}
 			return
 		}
 
 		started := time.Now()
 		c.Next()
-		requestIDValue, _ := c.Get(requestIDContextKey)
-		requestID, _ := requestIDValue.(string)
-		usernameValue, _ := c.Get("username")
-		username, _ := usernameValue.(string)
+		diagnostic := ""
+		if code := c.GetString(gameplayErrorCodeKey); code != "" {
+			diagnostic = " error_code=" + strconv.Quote(code)
+		}
 		log.Printf(
-			"audit mutation request_id=%q method=%s path=%q status=%d latency_ms=%d client_ip=%q username=%q",
-			requestID,
+			"audit mutation request_id=%q method=%s path=%q status=%d latency_ms=%d client_ip=%q username=%q%s",
+			c.GetString(requestIDContextKey),
 			c.Request.Method,
 			c.FullPath(),
 			c.Writer.Status(),
 			time.Since(started).Milliseconds(),
 			c.ClientIP(),
-			username,
+			c.GetString("username"),
+			diagnostic,
 		)
 	}
 }

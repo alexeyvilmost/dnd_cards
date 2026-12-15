@@ -24,7 +24,7 @@ describe('manual actor targeting UI', () => {
   });
 
   it('clears all targeting modes and draft choices without applying or paying for an action', async () => {
-    const node=document.createElement('div'),root=createRoot(node),applyIntent=Object.assign(vi.fn(), {upgrade:async()=>{}}),setError=vi.fn();
+    const node=document.createElement('div'),root=createRoot(node),applyIntent=Object.assign(vi.fn(), {upgrade:async()=>{}, refresh:async()=>{}}),setError=vi.fn();
     let selection!:ReturnType<typeof useCombatTargetSelection>;
     function Probe() {
       selection=useCombatTargetSelection({state:null,busy:false,playerTurn:true,activeControlledActorId:'hero',activeDancingLightsGroup:undefined,

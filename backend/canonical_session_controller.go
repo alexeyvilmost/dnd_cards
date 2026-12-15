@@ -445,12 +445,12 @@ func canonicalJSONInteger(value any) (int64, bool) {
 func (controller *CanonicalSessionController) GetCurrent(c *gin.Context) {
 	userID, err := GetCurrentUserID(c)
 	if err != nil || userID == uuid.Nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication is required"})
+		writeGameplayError(c, http.StatusUnauthorized, "authentication_required", gin.H{"error": "authentication is required"})
 		return
 	}
 	sessionID, err := uuid.Parse(c.Param("id"))
 	if err != nil || sessionID == uuid.Nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid canonical session id"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_session_id", gin.H{"error": "invalid canonical session id"})
 		return
 	}
 
@@ -513,12 +513,12 @@ func (controller *CanonicalSessionController) GetCurrent(c *gin.Context) {
 func (controller *CanonicalSessionController) ApplyTransition(c *gin.Context) {
 	userID, err := GetCurrentUserID(c)
 	if err != nil || userID == uuid.Nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication is required"})
+		writeGameplayError(c, http.StatusUnauthorized, "authentication_required", gin.H{"error": "authentication is required"})
 		return
 	}
 	sessionID, err := uuid.Parse(c.Param("id"))
 	if err != nil || sessionID == uuid.Nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid canonical session id"})
+		writeGameplayError(c, http.StatusBadRequest, "invalid_session_id", gin.H{"error": "invalid canonical session id"})
 		return
 	}
 	prepared, err := decodeCanonicalTransitionRequest(c.Request.Body)
@@ -1615,8 +1615,8 @@ func normalizeCanonicalDatabaseError(err error) error {
 func writeCanonicalError(c *gin.Context, err error) {
 	var problem *canonicalHTTPError
 	if errors.As(err, &problem) {
-		c.JSON(problem.status, gin.H{"error": problem.message})
+		writeGameplayError(c, problem.status, "canonical_session_rejected", gin.H{"error": problem.message})
 		return
 	}
-	c.JSON(http.StatusInternalServerError, gin.H{"error": "canonical session transition failed"})
+	writeGameplayError(c, http.StatusInternalServerError, "canonical_session_error", gin.H{"error": "canonical session transition failed"})
 }

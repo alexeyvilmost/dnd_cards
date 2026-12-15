@@ -53,10 +53,13 @@ describe('pinned combat transport compatibility',()=>{
     expect(send).not.toHaveBeenCalled();
   });
   it('never retries a lost attack response after confirmed movement',async()=>{
+    const lost = new Error('network');
     const send=sender(); send.mockImplementation(async(r,i)=>{
-      if(i.type==='action') throw Error('network'); return sender()(r,i);
+      if(i.type==='action') throw lost; return sender()(r,i);
     });
-    await expect(commandCombatInteraction(run(),attack,send)).rejects.toThrow('Перемещение сохранено');
+    await expect(commandCombatInteraction(run(),attack,send)).rejects.toMatchObject({
+      message: 'Перемещение сохранено. Не удалось подтвердить удар. network', cause: lost,
+    });
     expect(send.mock.calls.filter(([,i])=>i.type==='action')).toHaveLength(1);
   });
 });

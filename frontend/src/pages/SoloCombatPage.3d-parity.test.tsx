@@ -4,6 +4,7 @@ import {createRoot, type Root} from 'react-dom/client';
 import {MemoryRouter, Route, Routes} from 'react-router-dom';
 import {afterAll, afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {readFileSync, writeFileSync} from 'node:fs';
+import {ApiRequestError} from '../api/client';
 import type {BattleSceneProps} from '../battle3d/types';
 import type {Card} from '../types';
 import type {ActorState, RuleActionDefinition, RulesetReference} from '../rules-core/domain';
@@ -182,6 +183,78 @@ describe('real combat page uses one canonical pipeline in 2D and 3D', () => {
     container=document.createElement('div');document.body.append(container);root=createRoot(container);
   });
   afterEach(async () => {await act(async()=>root.unmount());container.remove();vi.unstubAllGlobals();});
+
+  it.each([
+    'combat_rules_version',
+    'combat_rules_unavailable',
+    'combat_rules_current',
+    'combat_catalog_version',
+    'combat_command_unsupported',
+  ])('only offers an explicit upgrade for an incompatible rules version (%s)', async code => {
+    await mount(false);
+    mocks.command.mockRejectedValueOnce(new ApiRequestError('Ошибка правил', 409, code, undefined, 'trace-17'));
+    await choose('parity-shot');
+    await click(actorButton(ENEMY));
+    expect(container.querySelector('.combat-error')?.textContent).toContain('Номер запроса: trace-17');
+    expect(Boolean(button('Обновить правила этого боя'))).toBe(code === 'combat_rules_version');
+    expect(mocks.runGet).toHaveBeenCalledTimes(1);
+    expect(mocks.command).toHaveBeenCalledTimes(1);
+    if (code === 'combat_rules_version') {
+      await click(button('Обновить правила этого боя'));
+      expect(mocks.choiceRequest).toHaveBeenCalledTimes(1);
+      expect(mocks.command).toHaveBeenCalledTimes(1);
+    }
+    await click(button('Закрыть сообщение'));
+    expect(button('Обновить правила этого боя')).toBeUndefined();
+  });
+
+  it('supports a manual refresh after network loss without replaying the attack', async () => {
+    await mount(false);
+    mocks.command.mockRejectedValueOnce(new ApiRequestError('Нет ответа', undefined, undefined, undefined, 'trace-31'));
+    mocks.runGet.mockRejectedValueOnce(new Error('offline'));
+    await choose('parity-shot');
+    await click(actorButton(ENEMY));
+    expect(button('Обновить правила этого боя')).toBeUndefined();
+    expect(button('Закрыть сообщение')).toBeUndefined();
+    expect(container.querySelector('.combat-error')?.textContent).toContain('trace-31');
+    expect(mocks.runGet).toHaveBeenCalledTimes(2);
+    await click(button('Обновить состояние боя'));
+    expect(mocks.command).toHaveBeenCalledTimes(1);
+    expect(mocks.runGet).toHaveBeenCalledTimes(3);
+    expect(button('Обновить состояние боя')).toBeUndefined();
+    expect(container.querySelector('.combat-error')?.textContent).toContain('Состояние боя обновлено');
+  });
+
+  it('never applies a finish command to another battle and offers a reload', async () => {
+    const state = fixtureState();
+    state.outcome = 'defeat';
+    await mount(false, state);
+    mocks.runGet.mockResolvedValueOnce({...run, combat_state: {...state, world:{...state.world,id:'another-battle'}}});
+    await click(button('Повторить с контрольной точки'));
+    expect(mocks.command).not.toHaveBeenCalled();
+    expect(button('Открыть забег')).toBeTruthy();
+    expect(button('Закрыть сообщение')).toBeUndefined();
+    expect(button('Повторить с контрольной точки').disabled).toBe(true);
+    expect(container.querySelector('.combat-round')?.textContent).toContain('Пауза');
+  });
+
+  it('serializes finish clicks, rechecks a lost result, and never completes the encounter twice', async () => {
+    const state = fixtureState();
+    state.outcome = 'defeat';
+    await mount(false, state);
+    const completed = {...run, phase:'ended',status:'defeat',revision:2};
+    mocks.command.mockRejectedValueOnce(new ApiRequestError('gateway', 502, undefined, undefined, 'finish-70'));
+    const finish = button('Повторить с контрольной точки');
+    await act(async () => { finish.click(); finish.click(); });
+    expect(mocks.runGet).toHaveBeenCalledTimes(2);
+    expect(mocks.command).toHaveBeenCalledExactlyOnceWith(run.id, 1, 'complete_encounter');
+    expect(container.querySelector('.combat-error')?.textContent).toContain('finish-70');
+    mocks.runGet.mockResolvedValueOnce(completed);
+    mocks.command.mockRejectedValueOnce(new ApiRequestError('offline'));
+    await click(button('Повторить с контрольной точки'));
+    expect(mocks.command).toHaveBeenCalledTimes(2);
+    expect(mocks.command).toHaveBeenLastCalledWith(run.id, 2, 'retry');
+  });
 
   it('opens combat settings and keeps selected action, initiative and world while switching renderers', async () => {
     await mount(false);

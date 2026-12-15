@@ -1,8 +1,9 @@
 import { ArrowLeft, ChevronLeft, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { actionsApi, effectsApi } from '../api/client';
-import { charactersV3Api } from '../character/api';
+import { actionsApi, ApiRequestError, effectsApi, formatRequestError } from '../api/client';
+import { charactersV3Api, type CharacterRuntimeCommandRequest } from '../character/api';
+import { acceptedRuntimeCommandReceipt } from '../character/sheetRuntimeCommand';
 import { combatActorDisplayName } from '../character/familiarLabels';
 import {
   runtimeInventoryPayload,
@@ -45,7 +46,7 @@ import SheetSettingsDialog from '../components/SheetSettingsDialog';
 import TacticalBattleMap from '../components/TacticalBattleMap';
 import { WorkspaceExpandButton } from '../components/WorkspaceNavigation';
 import { useChoiceDialog } from '../contexts/ChoiceDialogContext';
-import { useCombatCommandDispatch } from '../hooks/useCombatCommandDispatch';
+import { useCombatCommandDispatch, type CombatRecovery } from '../hooks/useCombatCommandDispatch';
 import { monstersApi } from '../monsters/api';
 import { roguelikeApi } from '../roguelike/api';
 import { runCharacters, runHasCharacter, runSheetURL } from '../roguelike/navigation';
@@ -120,8 +121,14 @@ function initiativeLabel(entry: SoloCombatState['initiative'][number]): string {
 export default function SoloCombatPage({laboratory = false}: {laboratory?: boolean}) {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
   const roguelikeRunId = laboratory ? null : searchParams.get('roguelike');
+  return <CombatSession key={`${id}:${roguelikeRunId}:${laboratory}`} id={id} laboratory={laboratory} roguelikeRunId={roguelikeRunId} searchParams={searchParams}/>;
+}
+
+function CombatSession({id, laboratory, roguelikeRunId, searchParams}: {
+  id: string | undefined; laboratory: boolean; roguelikeRunId: string | null; searchParams: URLSearchParams;
+}) {
+  const navigate = useNavigate();
   const choiceDialog = useChoiceDialog();
   const [character, setCharacter] = useState<ForgeCharacter | null>(null);
   const [participantCharacters, setParticipantCharacters] = useState<Record<string, ForgeCharacter>>({});
@@ -146,6 +153,12 @@ export default function SoloCombatPage({laboratory = false}: {laboratory?: boole
   const [rewardRun, setRewardRun] = useState<RoguelikeRun | null>(null);
   const [rewardTransitionFailed, setRewardTransitionFailed] = useState(false);
   const autoRewardStartedRef = useRef(false);
+  const finishing = useRef(false);
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [logHidden, setLogHidden] = useState(true);
   const presentation = useCombatPresentation(state, openingState);
@@ -168,8 +181,22 @@ export default function SoloCombatPage({laboratory = false}: {laboratory?: boole
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sceneConstructorOpen, setSceneConstructorOpen] = useState(laboratory);
   const [sheetActorId, setSheetActorId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [requestBusy, setBusy] = useState(true);
+  const [failure, setFailure] = useState<{message: string; recovery?: CombatRecovery} | null>(null);
+  const setRequestError = useCallback((message: string | null, recovery?: CombatRecovery) => {
+    setFailure(message ? {message, recovery} : null);
+  }, []);
+  // Cancelling a selection or closing a dialog must not remove the only
+  // recovery control while the result of a write is unknown.
+  const setError = useCallback((message: string | null) => {
+    setFailure(previous => previous?.recovery === 'refresh' || previous?.recovery === 'reload'
+      ? previous : message ? {message} : null);
+  }, []);
+  const error = failure?.message ?? null;
+  const needsRefresh = failure?.recovery === 'refresh';
+  const needsReload = failure?.recovery === 'reload';
+  const paused = needsRefresh || needsReload;
+  const busy = requestBusy || paused;
   const [staleRulesSnapshot, setStaleRulesSnapshot] = useState(false);
   characterRef.current = character;
   participantCharactersRef.current = participantCharacters;
@@ -178,9 +205,9 @@ export default function SoloCombatPage({laboratory = false}: {laboratory?: boole
   const initialRequestedRef = useRef(querySelection(searchParams));
   const initialAlliesRef = useRef(queryAllies(searchParams, id));
 
-  const {persist, apply, resetStaleCombat} = useSoloCombatPersistence({id, laboratory, roguelikeRunId, characterRef, participantCharactersRef, setCharacter, setParticipantCharacters, setState, setBusy, setError, navigate});
+  const {persist, apply, resetStaleCombat} = useSoloCombatPersistence({id, laboratory, roguelikeRunId, characterRef, participantCharactersRef, setCharacter, setParticipantCharacters, setState, setBusy, setError: setRequestError, navigate});
 
-  useSoloCombatBootstrap({id, laboratory, roguelikeRunId, navigate, persist, requestChoice: choiceDialog.request, initialRequestedRef, initialAlliesRef, characterRef, trustedRunRef, participantCharactersRef, setCharacter, setParticipantCharacters, setOpeningState, setState, setBusy, setStaleRulesSnapshot, setError});
+  useSoloCombatBootstrap({id, laboratory, roguelikeRunId, navigate, persist, requestChoice: choiceDialog.request, initialRequestedRef, initialAlliesRef, characterRef, trustedRunRef, participantCharactersRef, setCharacter, setParticipantCharacters, setOpeningState, setState, setBusy, setStaleRulesSnapshot, setError: setRequestError});
 
   const acceptCombatRun = useCallback((accepted: RoguelikeRun) => {
     if (!accepted.combat_state || !accepted.character) throw new Error('Сервер не вернул состояние боя');
@@ -192,17 +219,17 @@ export default function SoloCombatPage({laboratory = false}: {laboratory?: boole
     setState(accepted.combat_state);
   }, []);
   const applyIntent = useCombatCommandDispatch({sessionKey: `${id ?? ''}:${roguelikeRunId ?? ''}`, runRef: trustedRunRef, presentationBlockedRef,
-    applyLocal: apply, onAccepted: acceptCombatRun, setBusy, setError});
+    applyLocal: apply, onAccepted: acceptCombatRun, setBusy, setError: setRequestError});
 
   const upgradeCombatRules = async () => {
     const run = trustedRunRef.current;
-    if (!run || busy) return;
+    if (!run || busy || failure?.recovery !== 'upgrade') return;
     const selection = await choiceDialog.request([{id: 'upgrade_rules', count: 1, source: 'explicit', context: 'in_play',
       origin: {kind: 'other', id: 'combat-rules-upgrade', name: 'Правила боя'},
       prompt: 'Обновить движок для будущих действий этого боя? Прошлые броски, хиты, ресурсы и каталог останутся прежними. Обновление будет сохранено в журнале.',
       items: [{id: 'confirm', name: 'Обновить правила'}]}], 'Обновление правил боя');
     if (selection?.upgrade_rules?.[0] !== 'confirm') return;
-    if (trustedRunRef.current?.id === run.id) await applyIntent.upgrade();
+    if (trustedRunRef.current === run) await applyIntent.upgrade();
   };
 
   const heldDecision = persistedRollPresentation(state?.pendingD20Interrupt);
@@ -388,18 +415,44 @@ export default function SoloCombatPage({laboratory = false}: {laboratory?: boole
   };
 
   const finish = async () => {
+    if (!active.current || busy || finishing.current) return;
     if(laboratory) {navigate('/combat-lab'); return;}
     const currentCharacter = characterRef.current;
     if (!currentCharacter || !state || !id) return;
+    finishing.current = true;
     setBusy(true);
     setRewardTransitionFailed(false);
     try {
       if (roguelikeRunId) {
         const run = await roguelikeApi.get(roguelikeRunId);
+        if (!active.current) return;
+        const trusted = trustedRunRef.current;
+        if (run.id !== roguelikeRunId || run.character_id !== id || !Number.isSafeInteger(run.revision)
+          || (trusted && (run.revision < trusted.revision || run.attempt !== trusted.attempt
+            || (run.phase === 'combat' && (run.combat_state?.world.id !== state.world.id
+              || run.combat_state?.outcome !== state.outcome || run.encounters_won !== trusted.encounters_won))))) {
+          setRequestError('Состояние встречи изменилось. Проверьте текущий бой в забеге.', 'reload');
+          setBusy(false);
+          return;
+        }
         const completed = run.phase === 'combat' ? await roguelikeApi.command(run.id, run.revision, 'complete_encounter') : run;
-        if (completed.status === 'defeat') {
+        if (!active.current) return;
+        if (completed.id !== run.id || completed.character_id !== id || !['camp','ended'].includes(completed.phase)
+          || !Number.isSafeInteger(completed.revision) || (run.phase === 'combat' && completed.revision <= run.revision)) {
+          throw new Error('Сервер не подтвердил завершение боя.');
+        }
+        if (completed.status === 'defeat' && state.outcome === 'defeat') {
           const retried = await roguelikeApi.command(completed.id, completed.revision, 'retry');
+          if (!active.current) return;
+          if (retried.id !== run.id || retried.character_id !== id || retried.phase !== 'camp'
+            || !Number.isSafeInteger(retried.revision) || retried.revision <= completed.revision) {
+            throw new Error('Сервер не подтвердил возврат к контрольной точке.');
+          }
           navigate(`/roguelike/${retried.id}`, {replace: true});
+          return;
+        }
+        if (state.outcome !== 'victory' || completed.status === 'defeat') {
+          navigate(`/roguelike/${run.id}`, {replace: true});
           return;
         }
         setRewardRun(completed); setBusy(false);
@@ -409,7 +462,7 @@ export default function SoloCombatPage({laboratory = false}: {laboratory?: boole
       if (participantIds.length > 1) {
         const rows = participantCharactersRef.current;
         const ruleset = state.world.ruleset;
-        await charactersV3Api.postRuntimeCommand({
+        const request: CharacterRuntimeCommandRequest = {
           command_id: newSheetRuntimeCommandId(),
           ruleset_ref: {
             system_id: ruleset.systemId,
@@ -439,8 +492,10 @@ export default function SoloCombatPage({laboratory = false}: {laboratory?: boole
             };
           }),
           events: [],
-        });
-        navigate(`/characters-v3/${id}`);
+        };
+        const receipt = await charactersV3Api.postRuntimeCommand(request);
+        acceptedRuntimeCommandReceipt(request, receipt);
+        if (active.current) navigate(`/characters-v3/${id}`);
         return;
       }
       const actor = state.world.actors[id];
@@ -456,23 +511,39 @@ export default function SoloCombatPage({laboratory = false}: {laboratory?: boole
           null,
         ),
       });
+      if (!active.current) return;
+      if (saved.id !== id || !Number.isSafeInteger(saved.runtime_revision) || Number(saved.runtime_revision) <= state.runtimeRevision) {
+        throw new Error('Сервер не подтвердил завершение боя.');
+      }
       characterRef.current = saved;
       navigate(`/characters-v3/${id}`);
     } catch (reason) {
+      if (!active.current) return;
       if (roguelikeRunId && state.outcome === 'victory') setRewardTransitionFailed(true);
-      setError(reason instanceof Error ? reason.message : 'Не удалось завершить бой'); setBusy(false);
+      const message = reason instanceof Error && !(reason instanceof ApiRequestError && (!reason.status || reason.status >= 500))
+        ? reason.message : 'Сервер не подтвердил завершение боя.';
+      // The roguelike finish path always checks the run first. A local
+      // runtime write needs the whole snapshot before it can be attempted again.
+      setRequestError(formatRequestError(message, reason), roguelikeRunId ? undefined : 'reload');
+      setBusy(false);
+    } finally {
+      finishing.current = false;
     }
   };
 
   useEffect(() => {
     if (state?.outcome === 'active') autoRewardStartedRef.current = false;
-    if (!state || state.outcome !== 'victory' || !roguelikeRunId || !character || !id || rewardRun || busy || presentation.blocked || autoRewardStartedRef.current) return;
+    if (!state || state.outcome !== 'victory' || !shouldShowSoloCombatOutcome(state) || !roguelikeRunId || !character || !id || rewardRun || busy || presentation.blocked || autoRewardStartedRef.current) return;
     autoRewardStartedRef.current = true;
     void finish();
   }, [state?.outcome, roguelikeRunId, character, id, rewardRun, busy, presentation.blocked, finish]);
 
+  // Never reuse the one-shot monster/ally setup query on recovery.
+  const reloadButton = needsReload && <button type="button" disabled={requestBusy} onClick={() =>
+    window.location.replace(roguelikeRunId ? `/roguelike/${encodeURIComponent(roguelikeRunId)}` : `/characters-v3/${id}/combat`)
+  }>{roguelikeRunId ? 'Открыть забег' : 'Загрузить сохранённый бой'}</button>;
   if (!state || !character || !displayState) {
-    return <main className="solo-combat-loading"><h1>Подготовка поля боя</h1><p>{error ?? 'Компилируем лист, монстров и инициативу…'}</p>{staleRulesSnapshot && <button type="button" onClick={() => void resetStaleCombat()}>Сбросить устаревший бой</button>}{error && <Link to={`/characters-v3/${id}`}>Вернуться в лист</Link>}</main>;
+    return <main className="solo-combat-loading"><h1>Подготовка поля боя</h1><p>{error ?? 'Компилируем лист, монстров и инициативу…'}</p>{reloadButton}{staleRulesSnapshot && !needsReload && <button type="button" disabled={busy} onClick={() => void resetStaleCombat()}>Сбросить устаревший бой</button>}{error && <Link to={`/characters-v3/${id}`}>Вернуться в лист</Link>}</main>;
   }
   const pending = state.world.pendingResolution;
   const pendingTriggered = state.pendingTriggeredAction;
@@ -513,9 +584,15 @@ export default function SoloCombatPage({laboratory = false}: {laboratory?: boole
             </button>;
           })}
         </div>
-        <div className="combat-topbar__right"><div className="combat-round">Раунд {displayState.world.scene.mode === 'encounter' ? displayState.world.scene.round : 1}<b>{busy ? 'Сохраняем…' : `Ход: ${combatActorDisplayName(displayActor)}`}</b></div><div className="combat-topbar__actions"><button type="button" className="combat-settings-button" onClick={() => setSettingsOpen(true)} aria-label="Настройки боя"><SlidersHorizontal size={16} /></button><WorkspaceExpandButton className="combat-settings-button" iconOnly /></div></div>
+        <div className="combat-topbar__right"><div className="combat-round">Раунд {displayState.world.scene.mode === 'encounter' ? displayState.world.scene.round : 1}<b>{paused ? 'Пауза' : busy ? 'Сохраняем…' : `Ход: ${combatActorDisplayName(displayActor)}`}</b></div><div className="combat-topbar__actions"><button type="button" className="combat-settings-button" onClick={() => setSettingsOpen(true)} aria-label="Настройки боя"><SlidersHorizontal size={16} /></button><WorkspaceExpandButton className="combat-settings-button" iconOnly /></div></div>
       </header>
-      {error && <div className="combat-error" role="alert"><span>{error}</span>{roguelikeRunId && <button type="button" disabled={busy} onClick={() => void upgradeCombatRules()}>Обновить правила этого боя</button>}<button type="button" aria-label="Закрыть сообщение" onClick={() => setError(null)}><X size={16} /></button></div>}
+      {error && <div className="combat-error" role="alert" style={failure?.recovery ? {zIndex: 14000} : undefined}>
+        <span>{error}</span>
+        {roguelikeRunId && failure?.recovery === 'upgrade' && <button type="button" disabled={busy} onClick={() => void upgradeCombatRules()}>Обновить правила этого боя</button>}
+        {needsReload ? reloadButton : needsRefresh
+          ? <button type="button" disabled={requestBusy} onClick={() => void applyIntent.refresh()}>Обновить состояние боя</button>
+          : <button type="button" aria-label="Закрыть сообщение" onClick={() => setError(null)}><X size={16} /></button>}
+      </div>}
       <section className={`combat-stage${logHidden ? ' is-log-hidden' : ''}`}>
         <div className={`combat-map-wrap${secondaryActionId && state.pendingTriggeredAction ? ' is-selecting-secondary' : ''}`}>
           <TacticalBattleMap
@@ -537,7 +614,7 @@ export default function SoloCombatPage({laboratory = false}: {laboratory?: boole
             highlightedActorId={hoveredActorId}
             onActorHover={setCombatHoveredActorId}
             onCell={clickCell}
-            onCancelSelection={cancelSelection}
+            onCancelSelection={paused ? undefined : cancelSelection}
             onFacing={!busy&&!presentation.blocked&&playerTurn&&!pending&&!pendingTriggered&&!pendingD20Interrupt?facing=>applyIntent({type:'facing',actorId:activeControlledActorId,facing},()=>selectCombatFacing(state,activeControlledActorId,facing)):undefined}
             onDeclineAdditionalMovement={state.pendingAdditionalMovement && !state.playerMovement
               && !busy && !pending && !pendingTriggered && !pendingD20Interrupt && !state.pendingInterception ? () => {

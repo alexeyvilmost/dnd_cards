@@ -1,4 +1,4 @@
-import { ApiRequestError, apiClient } from '../api/client';
+import { ApiRequestError, apiClient, formatRequestError } from '../api/client';
 import {playCommittedEvents} from '../audio/commandSounds';
 import { cached } from '../api/apiCache';
 import { activeRunId, notifyRunUpdated } from '../roguelike/navigation';
@@ -92,9 +92,9 @@ async function characterV3Request<T>(
     }
     if (status !== 401 && status !== 403) throw error;
     const accessError = new CharacterV3AccessError(
-      status === 401
+      formatRequestError(status === 401
         ? 'Сессия истекла. Войдите снова и повторите действие.'
-        : FORBIDDEN_MESSAGES[operation],
+        : FORBIDDEN_MESSAGES[operation], error),
       status,
       operation,
     );
@@ -105,9 +105,13 @@ async function characterV3Request<T>(
 
 /** Friendly inline text for screens that already own an error region. */
 export function characterV3ErrorMessage(error: unknown, fallback: string): string {
-  return error instanceof CharacterV3AccessError || error instanceof ApiRequestError
-    ? error.message
-    : fallback;
+  if (error instanceof CharacterV3AccessError) return error.message;
+  if (!(error instanceof ApiRequestError)) return fallback;
+  if (error.code === 'runtime_revision_conflict') {
+    return formatRequestError('Лист уже изменился. Проверьте текущее состояние персонажа.', error);
+  }
+  // An upstream failure may contain technical details instead of an API message.
+  return formatRequestError(error.status && error.status < 500 ? error.message : fallback, error);
 }
 
 export interface CharacterEventRow {

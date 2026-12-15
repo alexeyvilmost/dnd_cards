@@ -1,3 +1,5 @@
+import { safeRequestId } from './requestId';
+
 export const IMAGE_GENERATION_TIMEOUT_MS = 180_000;
 
 export class ImageAPIError extends Error {
@@ -46,10 +48,6 @@ const messages: Record<string, string> = {
   image_entity_unavailable: 'Не удалось проверить сущность. Генерация не запущена.',
 };
 
-function safeId(value: unknown): string | undefined {
-  return typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(value) ? value : undefined;
-}
-
 export function imageAPIError(status: number | undefined, data: unknown, requestId?: unknown, transportCode?: unknown): ImageAPIError {
   const body = data && typeof data === 'object' ? data as Record<string, unknown> : {};
   const code = typeof body.code === 'string' && Object.hasOwn(messages, body.code)
@@ -63,7 +61,7 @@ export function imageAPIError(status: number | undefined, data: unknown, request
   return new ImageAPIError(
     status === 401 ? 'Для работы с изображениями нужно войти в аккаунт.' : messages[code] ?? 'Не удалось выполнить запрос изображения.',
     code, !status ? 'network' : source,
-    safeId(body.request_id) ?? safeId(requestId), safeId(body.provider_request_id), outcome,
+    safeRequestId(body.request_id) ?? safeRequestId(requestId), safeRequestId(body.provider_request_id), outcome,
     typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined,
   );
 }
