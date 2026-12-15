@@ -7,7 +7,11 @@ const artifactKeys=new Set(['artifactHash','artifact_hash']);
 const mediaKeys=new Set(['image_url','token_url','avatar_url','imageUrl','tokenUrl','avatarUrl']);
 export function collectReferences(value,{canonical=false,releaseHash,artifactSet,sourceReleaseSet,mediaSet}){
  const pending=[value];while(pending.length){const current=pending.pop();if(!current||typeof current!=='object')continue;
-  for(const [key,nested] of Object.entries(current)){
+  // Only JSON values are scanned. Avoid allocating entry pairs for every
+  // node of a saved combat, and never inspect inherited properties.
+  for(const key in current){
+   if(!Object.hasOwn(current,key))continue;
+   const nested=current[key];
    if(typeof nested==='string'){
     if(canonical&&['rulesArtifactHash','rules_artifact_hash'].includes(key)){if(nested!==releaseHash)throw Error('Canonical JSON release binding differs');if(nested)sourceReleaseSet.add(nested);}
     else if(nested&&artifactKeys.has(key))artifactSet.add(nested);
@@ -56,8 +60,12 @@ export async function cursorInventory(database,{pageRows=64,columnsPerBatch=64}=
  const snapshot=(await query('SELECT pg_current_snapshot()::text;')).trim();let pages=0,rowsRead=0,index=0;
  for(const [table,fields]of tables)for(let start=0;start<fields.length;start+=columnsPerBatch){
   const batch=fields.slice(start,start+columnsPerBatch),canonical=canonicalReleaseTables.includes(table)&&columns.some(c=>c.table===table&&c.column==='rules_artifact_hash');
-  const expressions=batch.map(c=>c.kind==='json'?`to_jsonb(${id(c.column)})`:`to_jsonb(${id(c.column)}::text)`);if(canonical)expressions.push('to_jsonb(rules_artifact_hash::text)');
-  const cursor=`reference_cursor_${index++}`;await query(`DECLARE ${cursor} NO SCROLL CURSOR FOR SELECT jsonb_build_array(${expressions.join(',')})::text FROM ONLY public.${id(table)};`);
+  // Emit JSONB directly into the text frame instead of rebuilding each
+  // potentially large value twice. Canonicalize plain JSON first so duplicate
+  // keys, whitespace and embedded newlines keep their existing semantics.
+  const expressions=batch.map(c=>c.kind==='json' ? `${id(c.column)}::jsonb` : `${id(c.column)}::text`);
+  if(canonical)expressions.push('rules_artifact_hash::text');
+  const cursor=`reference_cursor_${index++}`;await query(`DECLARE ${cursor} NO SCROLL CURSOR FOR SELECT json_build_array(${expressions.join(',')})::text FROM ONLY public.${id(table)};`);
   try{
    for(;;){let count=0;await database.rows(`FETCH FORWARD ${pageRows} FROM ${cursor};`,line=>{
     let values;try{values=JSON.parse(line);}catch{throw Error('Invalid cursor JSON row');}

@@ -123,7 +123,9 @@ export async function deployOverSSH({controlDirectory,candidateDirectory,outputD
     const bootstrap=`(${unpackControlArchive.toString()})(...process.argv.slice(1))`;
     await ssh(`${shellQuote(request.nodePath)} -e ${shellQuote(bootstrap)} ${shellQuote(remote)} ${shellQuote(transfer.packet.archiveHash)} ${shellQuote(request.controlCommit)}`,{timeout:120_000});
     // Credentials travel through stdin, never command arguments or the archive.
-    const result=JSON.parse(await ssh(`${shellQuote(request.nodePath)} ${shellQuote(remote+'/control/scripts/release/ssh-host-release.mjs')} ${shellQuote(remote)}`,{input:token,timeout:55*60_000}));
+    // Transport covers preflight and receipt delivery as well as rehearsal.
+    // Only the host can decide whether the original backup is still fresh.
+    const result=JSON.parse(await ssh(`${shellQuote(request.nodePath)} ${shellQuote(remote+'/control/scripts/release/ssh-host-release.mjs')} ${shellQuote(remote)}`,{input:token,timeout:75*60_000}));
     validatePublicReceipt(result,request);
     await mkdir(outputDirectory,{recursive:false});
     await writeFile(path.join(outputDirectory,'manifest.json'),JSON.stringify(result.manifest,null,2)+'\n',{flag:'wx'});

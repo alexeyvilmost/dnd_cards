@@ -96,6 +96,77 @@ test('producer validates each actual observation contract and fails when candida
     await assert.rejects(collectWriterCompatibility(bad.input,bad.io,{runId:bad.f.bundle.rehearsalReceipt.runId}));
   }
 });
+const nextTurn=()=>new Promise(resolve=>setImmediate(resolve));
+const collectFixture=t=>collectWriterCompatibility(t.input,t.io,{runId:t.f.bundle.rehearsalReceipt.runId});
+test('only explicitly isolated fixtures overlap retained history, preserving trace order and the full report',async()=>{
+  const baseline=collectorFixture(),expected=await collectFixture(baseline);
+  for(const isolated of [undefined,'true',true]){
+    const t=collectorFixture(baseline.f),events=[],history=t.io.retainedHistory,restore=t.io.restoreCandidateAndObserve;
+    t.io.isolatedPublicFixtures=isolated;
+    t.io.assertOwnedImages=async()=>{await nextTurn();events.push('owned');};
+    t.io.retainedHistory=async()=>{events.push('history');await nextTurn();events.push('history done');return history();};
+    const ids=expected.outcomes.map(row=>row.id);
+    for(const id of ids){
+      const driver=t.io.drivers[id];
+      t.io.drivers[id]=async binding=>{events.push(id);await nextTurn();events.push(id+' done');return driver(binding);};
+    }
+    t.io.restoreCandidateAndObserve=async()=>{events.push('restore');return restore();};
+    assert.deepEqual(await collectFixture(t),expected);
+    const order=['owned','history',...ids.flatMap(id=>[id,id+' done']),'restore'];
+    order.splice(isolated===true?3:2,0,'history done');
+    assert.deepEqual(events,order);
+  }
+});
+test('isolated branches wait for all required drivers and ownership before either starts',async()=>{
+  for(const missingDriver of [true,false]){
+    const t=collectorFixture();let started=false;
+    t.io.isolatedPublicFixtures=true;
+    t.io.retainedHistory=async()=>{started=true;};
+    if(missingDriver)delete t.io.drivers['expanded-data-dump-restore'];
+    else t.io.assertOwnedImages=async()=>{throw Error('wrong owner');};
+    await assert.rejects(collectFixture(t),error=>missingDriver?error.code==='WRITER_PROBE_UNAVAILABLE':safeWriterFailure(error)?.phase==='ownership');
+    assert.equal(started,false);assert.deepEqual(t.counts(),{called:0,restored:0});
+  }
+});
+test('retained history failure drains one in-flight fixture and prevents all later probes',async()=>{
+  for(const fault of ['history','invalid proof','both']){
+    const t=collectorFixture(),events=[],cause=Error('private history'),restore=t.io.restoreCandidateAndObserve;
+    t.io.isolatedPublicFixtures=true;
+    t.io.retainedHistory=async()=>{
+      await nextTurn();events.push('history cleanup');
+      if(fault==='invalid proof')return {...t.f.check.retainedHistory,sourceRetained:false};
+      throw cause;
+    };
+    const id=t.f.check.outcomes[0].id,first=t.io.drivers[id];
+    t.io.drivers[id]=async binding=>{
+      events.push('fixture');
+      try{await nextTurn();return await first(binding);}
+      finally{
+        events.push('fixture cleanup');
+        if(fault==='both')throw markWriterFailure(Error('private fixture'),{phase:'probe-cleanup'});
+      }
+    };
+    t.io.restoreCandidateAndObserve=async()=>{events.push('restore');return restore();};
+    await assert.rejects(collectFixture(t),error=>{
+      if(fault!=='invalid proof')assert.equal(error,cause);
+      assert.deepEqual(safeWriterFailure(error),{phase:'retained-history',...(fault==='both'?{cleanupFailed:true}:{})});
+      return true;
+    });
+    assert.deepEqual(events,['fixture','history cleanup','fixture cleanup','restore']);
+    assert.deepEqual(t.counts(),{called:1,restored:1});
+  }
+});
+test('isolated fixture failure still waits for history cleanup before candidate restoration',async()=>{
+  const t=collectorFixture(),events=[],cause=Error('fixture'),history=t.io.retainedHistory;
+  t.io.isolatedPublicFixtures=true;
+  t.io.retainedHistory=async()=>{events.push('history');await nextTurn();events.push('history cleanup');return history();};
+  const id=t.f.check.outcomes[0].id;
+  t.io.drivers[id]=async()=>{events.push('fixture cleanup');throw cause;};
+  t.io.restoreCandidateAndObserve=async()=>{events.push('restore');throw Error('restore');};
+  await assert.rejects(collectFixture(t),error=>error===cause);
+  assert.deepEqual(events,['history','fixture cleanup','history cleanup','restore']);
+  assert.deepEqual(safeWriterFailure(cause),{phase:'outcome',outcome:id,candidateRestoreFailed:true});
+});
 test('writer probe diagnostics identify the fixed outcome while preserving the original failure and cleanup',async()=>{
  const t=collectorFixture(),secret='PRIVATE_WRITER_CAUSE_CANARY',cause=Error(secret);
  t.io.drivers['compact-receipt-cross-image-retry']=async()=>{throw markWriterFailure(cause,{phase:'probe-fixture'});};

@@ -6,7 +6,7 @@ function fixture({free = [8 * 1024 ** 3], failRestore = false, mutateOwner = fal
   const owner = 'rehearsal_' + 'a'.repeat(24);
   const names = {postgres: owner + '_db', network: owner + '_net', pgVolume: owner + '_pgdata'};
   const calls = []; let reads = 0, rejectRestore;
-  const command = async args => {
+  const command = async (args, options) => {
     calls.push(args);
     if (args[0] === 'network') return JSON.stringify([{Internal: true, Labels: {'bagofholding.rehearsal': owner}}]);
     if (args[0] === 'volume') return JSON.stringify([{Labels: {'bagofholding.rehearsal': owner}}]);
@@ -15,6 +15,7 @@ function fixture({free = [8 * 1024 ** 3], failRestore = false, mutateOwner = fal
       Mounts: [{Type: 'volume', Name: names.pgVolume, Destination: '/var/lib/postgresql/data'}]}]);
     if (args.includes('df')) return `Filesystem 1024-blocks Used Available Capacity Mounted on\nunit 99999999 1 ${free[Math.min(reads++, free.length - 1)] / 1024} 1% /data`;
     if (args.includes('pg_restore')) {
+      assert.equal(options.timeout, 8 * 60_000);
       assert.ok(args.includes('--single-transaction'));
       if (failRestore) throw Error('restore failure');
       if (free.length === 1) return '';

@@ -4,7 +4,7 @@ import {assertRuntimeWriterPolicy} from './writer-environment.mjs';
 import {assertRetainedWriterHistory} from './writer-retained-history.mjs';
 import {writerPublication} from './writer-browser-consumption.mjs';
 import {retirementWriterBaseline} from './candidate-rehearsal.mjs';
-import {markWriterFailure} from './writer-failure-diagnostics.mjs';
+import {markWriterFailure,safeWriterFailure} from './writer-failure-diagnostics.mjs';
 
 async function writerStep(phase, action) {
   try { return await action(); }
@@ -31,15 +31,36 @@ export async function collectWriterCompatibility(input,io,{runId}) {
   // The final validator below checks all observations/traces again. This guard
   // cannot use fabricated outcome hashes to authorize a bundle.
   await writerStep('ownership',()=>io.assertOwnedImages(binding));
-  let failure;
-  try{
-    if(required.length)check.retainedHistory=await writerStep('retained-history',async()=>assertRetainedWriterHistory(await io.retainedHistory(),input.backupHash));
+  let failure,historyFailed=false;
+  async function history(){
+    try{check.retainedHistory=assertRetainedWriterHistory(await io.retainedHistory(),input.backupHash);}
+    catch(error){historyFailed=true;throw markWriterFailure(error,{phase:'retained-history'});}
+  }
+  async function publicFixtures(){
     for(const id of required){
+      if(historyFailed)return; // The in-flight fixture has already run its own cleanup.
       try{
         const trace=await io.drivers[id](binding);
         validateWriterTrace(trace,id,binding);
         check.traces.push(trace);check.outcomes.push({id,status:'passed',traceHash:evidenceHash(trace)});
       }catch(error){throw markWriterFailure(error,{phase:'outcome',outcome:id});}
+    }
+  }
+  try{
+    if(required.length&&io.isolatedPublicFixtures===true){
+      // Only the hosted adapter owns disjoint databases, networks and volumes.
+      // Never restore the candidate or start teardown while either runner is active.
+      const [retained,fixtures]=await Promise.allSettled([history(),publicFixtures()]);
+      if(retained.status==='rejected'){
+        const detail=fixtures.status==='rejected'?safeWriterFailure(fixtures.reason):null;
+        if(detail?.cleanupFailed||detail?.phase==='probe-cleanup')
+          markWriterFailure(retained.reason,{cleanupFailed:true});
+        throw retained.reason;
+      }
+      if(fixtures.status==='rejected')throw fixtures.reason;
+    }else if(required.length){
+      await history();
+      await publicFixtures();
     }
   }catch(error){failure=error;}
   finally{

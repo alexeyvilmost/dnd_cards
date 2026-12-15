@@ -3,6 +3,14 @@ import assert from 'node:assert/strict';
 import {collectReferences} from './reference-cursor.mjs';
 import {normalizeMediaReference} from './reference-values.mjs';
 const h=x=>'sha256:'+x.repeat(64),fresh=()=>({artifactSet:new Set(),sourceReleaseSet:new Set(),mediaSet:new Set()});
+test('only own properties count, including JSON keys named like prototype methods',()=>{
+ const refs=fresh();
+ const row=JSON.parse('{"hasOwnProperty":[{"artifact_hash":"'+h('c')+'"}],"__proto__":{"avatarUrl":"https://example.invalid/real"}}');
+ Object.setPrototypeOf(row,{artifactHash:h('b')});
+ collectReferences(row,refs);
+ assert.deepEqual([...refs.artifactSet],[h('c')]);
+ assert.deepEqual([...refs.mediaSet],['"https://example.invalid/real"']);
+});
 test('nested arrays, both executable keys and Unicode/inline media preserve exact classification',()=>{
  const refs=fresh(),inline='data:image/svg+xml;utf8,😀Ж'+ 'x'.repeat(20*1024*1024);
  collectReferences({array:[null,1,{artifactHash:h('a'),inner:[{artifact_hash:h('b'),imageUrl:inline}]}],token_url:'https://example.invalid/Ж'},refs);

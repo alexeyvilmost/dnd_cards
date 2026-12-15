@@ -9,6 +9,7 @@ import {probeImageJobs} from './image-job-writer-probe.mjs';
 import {probeExpandedWriterRestore} from './expanded-writer-restore.mjs';
 import {probeWriterPolicySequence} from './writer-policy-sequence.mjs';
 import {markWriterFailure} from './writer-failure-diagnostics.mjs';
+import {assertOwnedCompactAdapter} from './compact-oci-adapter.mjs';
 
 // Public format fixtures and the restored captured user DB are intentionally
 // separate capabilities. No writer driver receives the full-history SQL handle.
@@ -35,7 +36,10 @@ export async function collectHostWriterStage(input,{directory,postgresImage,runI
   phase='collector';
   result=await collectWriterCompatibility(input,{
    observeCandidate:async()=>candidate,observePrevious:async()=>previous,
-   assertOwnedImages:()=>preview.adapter.assertOwned(),retainedHistory,
+   // The hosted fixtures use only compact_* resources, never the rehearsal_*
+   // database, network, artifact volume or SQL handle owned by retainedHistory.
+   isolatedPublicFixtures:true,
+   assertOwnedImages:()=>assertOwnedCompactAdapter(preview.adapter),retainedHistory,
    restoreCandidateAndObserve:async()=>{await preview.adapter.stopApplications();const observed=await start('candidate',writerPolicy(input.manifest));assert.equal(evidenceHash(observed.images),evidenceHash(candidate.images));return observed;},
    drivers:{
     'compact-receipt-cross-image-retry':binding=>one('compact',binding,({compactIO})=>probeCompactReceipts(binding,compactIO)),

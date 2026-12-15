@@ -3,6 +3,7 @@ import {test} from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,rm,readFile,mkdir} from 'node:fs/promises';import path from 'node:path';import os from 'node:os';
 import {checksum} from './backup-manifest.mjs';import {evidenceHash} from './validate-manifest.mjs';
 import {verifiedWriterHistoryClosure,probeRetainedWriterHistory,assertRetainedWriterHistory} from './writer-retained-history.mjs';
+import {createWriterHistoryDocker} from './writer-history-docker.mjs';
 import {unitRetainedHistory} from './writer-policy-unit-fixture.mjs';
 import {pair,refresh} from './writer-policy-unit-fixture.mjs';import {assertReleaseReady} from './validate-manifest.mjs';
 import {recoverHistoricalSourceCertification} from './historical-source-certification.mjs';
@@ -16,6 +17,24 @@ async function fixture(t){
  const adapter={execution:'docker',assertOwned:async()=>{},assertApplicationsStopped:async()=>assert.equal(apps,false),dumpDatabase:async()=>{const file=path.join(directory,'history.dump');await writeFile(file,'unit dump bytes');return {path:file,sha256:await checksum(file),bytes:15,createdAt:'2026-10-05T00:00:00Z'};},restoreDatabase:async dump=>{phase='restored';return {sourceDatabase:'source',restoredDatabase:'restored',sourceRetained:true,markerVerified:true,dumpHash:dump.sha256};},restoreSourceDatabase:async()=>{phase='source';}};
  return {directory,input,adapter,data,snapshot:async()=>structuredClone(data),get phase(){return phase;},start:()=>{apps=true;}};
 }
+test('owned writer dump uses one zstd:1 custom archive and fails closed on a dump error',async t=>{
+ const {directory}=await fixture(t);
+ const owner='rehearsal_'+'a'.repeat(24),label='bagofholding.rehearsal='+owner;
+ const names={postgres:owner+'_db',network:owner+'_net'},Labels={'bagofholding.rehearsal':owner};
+ const dumps=[];
+ const command=async(args,options)=>{
+  if(args[0]==='network')return JSON.stringify([{Internal:true,Labels}]);
+  if(args[0]==='container'&&args[1]==='inspect')return JSON.stringify([{Config:{Labels},State:{Running:true},NetworkSettings:{Networks:{[names.network]:{}}}}]);
+  if(args[0]==='container'&&args[1]==='ls')return '';
+  if(args[2]==='psql')return 'rehearsal';
+  if(args[2]==='pg_dump'){dumps.push({args,options});throw Error('dump refused');}
+  assert.fail('Unexpected writer history command');
+ };
+ const adapter=createWriterHistoryDocker({command,names,owner,label,directory,execution:'docker'});
+ await assert.rejects(adapter.dumpDatabase(),/dump refused/);
+ assert.deepEqual(dumps,[{args:['exec',names.postgres,'pg_dump','--format=custom','--compress=zstd:1','--no-owner','--no-privileges',
+  '-U','rehearsal','-d','rehearsal','--file','/tmp/'+owner+'_history_1.dump'],options:{timeout:300000}}]);
+});
 test('full history proof binds real retained bytes and source, restore, source snapshots',async t=>{
  const f=await fixture(t),proof=await probeRetainedWriterHistory(f.input,f.adapter,{backupDirectory:f.directory,snapshot:f.snapshot});
  assert.equal(proof.closure.backupHash,f.input.backupHash);assert.equal(proof.closure.artifactCount,1);assert.equal(proof.closure.sourceReleaseCount,0);assert.equal(proof.beforeHash,proof.restoredHash);assert.equal(f.phase,'source');

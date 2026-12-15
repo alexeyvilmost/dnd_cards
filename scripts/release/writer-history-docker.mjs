@@ -25,7 +25,7 @@ export function createWriterHistoryDocker({command,resource,names,owner,label,di
  async function dumpDatabase(){
   await assertOwned();await assertApplicationsStopped();
   const name=owner+'_history_'+(++sequence),file=path.join(directory,name+'.dump'),temporary='/tmp/'+name+'.dump';
-  await command(['exec',names.postgres,'pg_dump','--format=custom','--no-owner','--no-privileges','-U','rehearsal','-d',database,'--file',temporary],{timeout:300000});
+  await command(['exec',names.postgres,'pg_dump','--format=custom','--compress=zstd:1','--no-owner','--no-privileges','-U','rehearsal','-d',database,'--file',temporary],{timeout:300000});
   await command(['cp',names.postgres+':'+temporary,file]);await chmod(file,0o600);
   const stat=await lstat(file);assert.ok(stat.isFile()&&!stat.isSymbolicLink()&&stat.size>0);
   const value={path:file,sha256:await checksum(file),bytes:stat.size,createdAt:new Date().toISOString(),sourceDatabase:database};

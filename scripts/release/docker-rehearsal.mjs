@@ -27,6 +27,37 @@ const readJSON=async file=>JSON.parse(await readFile(file,'utf8'));
 // Verify the entire captured corpus on shared hosts within a bounded budget.
 // This changes no replay inputs, executable hashes, outcomes or RNG checks.
 export const historicalReplayMaximumMs=10*60_000;
+// Keep each executable and its ordered combat journals in a single process.
+// The two readers share the pinned image and read the same artifact volume.
+// Partition the one SQL result, never issue a second query at another epoch.
+export async function replayHistoricalGroups(groups,expected,execute){
+  const byArtifact=new Map();
+  for(const records of groups){
+    const hash=records[0]?.artifactHash;
+    if(!/^sha256:[a-f0-9]{64}$/.test(hash)||!records.every(r=>r.artifactHash===hash))throw Error('Invalid historical combat group');
+    if(!byArtifact.has(hash))byArtifact.set(hash,{groups:[],weight:0});
+    const entry=byArtifact.get(hash);
+    entry.groups.push(records);entry.weight+=records.length;
+  }
+  if(!groups.length||expected.some(hash=>!byArtifact.has(hash)))throw Error('Missing historical transitions');
+  const queues=Array.from({length:Math.min(2,byArtifact.size)},()=>({groups:[],expected:[],weight:0}));
+  for(const [hash,entry]of [...byArtifact].sort((a,b)=>b[1].weight-a[1].weight)){
+    const queue=queues.reduce((a,b)=>a.weight<=b.weight?a:b);
+    for(const records of entry.groups)queue.groups.push(records);
+    if(expected.includes(hash))queue.expected.push(hash);
+    queue.weight+=entry.weight;
+  }
+  // Wait for both readers before releasing the container, including on failure.
+  const results=await Promise.allSettled(queues.map(async ({groups,expected})=>{
+    const result=await execute({groups,expected});
+    const commands=groups.reduce((n,rows)=>n+rows.filter(r=>!(r.baseline&&r.baselinePosition==='after')).length,0);
+    if(result.status!=='passed'||!equal(result.artifactHashes,expected)||result.combats!==groups.length||result.commands!==commands)throw Error('Incomplete historical replay');
+    return commands;
+  }));
+  const failed=results.find(r=>r.status==='rejected');
+  if(failed)throw failed.reason;
+  return {status:'passed',artifactHashes:expected,commands:results.reduce((n,r)=>n+r.value,0),combats:groups.length};
+}
 export function rehearsalApplicationState(input,manifest=input.manifest) {
   if(manifest===input.previousManifest)return input.active;
   return {schemaVersion:1,status:'active',manifest,instances:Object.fromEntries(Object.keys(manifest.components).map(key=>[key,{releaseId:manifest.releaseId,releaseCommit:manifest.releaseCommit}]))};
@@ -206,7 +237,8 @@ export function createDockerRehearsal({postgresImage,backupDirectory,directory,e
       if(id==='historical-replay'){
         const groups=await queryJSON("SELECT coalesce(json_agg(records),'[]'::json) FROM (SELECT jsonb_agg(record ORDER BY revision) records FROM roguelike_combat_events GROUP BY run_id,combat_key) q;");
         const replay=`import{replayCombatRecords,GO_JSON_MAP_ENCODING}from'./replay.mjs';import{createRequire}from'node:module';import{readFile}from'node:fs/promises';import{createHash}from'node:crypto';const require=createRequire(import.meta.url);process.stdin.setEncoding('utf8');let raw='';for await(const c of process.stdin)raw+=c;const input=JSON.parse(raw),counts={};for(const records of input.groups){const hash=records[0]?.artifactHash;if(!/^sha256:[a-f0-9]{64}$/.test(hash)||!records.every(r=>r.artifactHash===hash))throw Error('mixed artifact');const file='/artifacts/'+hash.slice(7)+'.cjs';if('sha256:'+createHash('sha256').update(await readFile(file)).digest('hex')!==hash)throw Error('artifact bytes');const result=replayCombatRecords(records,require(file),{sourceEncoding:GO_JSON_MAP_ENCODING});counts[hash]=(counts[hash]??0)+result.commands}for(const hash of input.expected)if(!(counts[hash]>0))throw Error('missing historical transitions');console.log(JSON.stringify({status:'passed',artifactHashes:input.expected,commands:Object.values(counts).reduce((a,b)=>a+b,0),combats:input.groups.length}));`;
-        return JSON.parse(await command(['exec','-i',names.rulesWorker,'node','--input-type=module','-e',replay],{input:JSON.stringify({groups,expected:input.historicalArtifactHashes}),timeout:historicalReplayMaximumMs}));
+        return replayHistoricalGroups(groups,input.historicalArtifactHashes,async batch=>
+          JSON.parse(await command(['exec','-i',names.rulesWorker,'node','--input-type=module','-e',replay],{input:JSON.stringify(batch),timeout:historicalReplayMaximumMs})));
       }
       if(id==='pending-decision'){
         return loadPending();

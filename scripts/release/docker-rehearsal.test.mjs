@@ -3,9 +3,33 @@ import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,readdir,rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {createDockerRehearsal,rehearsalApplicationState} from './docker-rehearsal.mjs';
+import {createDockerRehearsal,rehearsalApplicationState,replayHistoricalGroups} from './docker-rehearsal.mjs';
 import {assertServiceIdentities} from './deploy-state.mjs';
 import {retirementStateUnitFixture} from './retirement-state-unit-fixture.mjs';
+
+test('historical replay keeps ordered combats intact, including extra candidate journals and baseline-only records',async()=>{
+  const [a,b,c]=['a','b','c'].map(x=>'sha256:'+x.repeat(64));
+  const groups=[[{artifactHash:a},{artifactHash:a}],[{artifactHash:b}],[{artifactHash:c,baseline:{},baselinePosition:'after'}],[{artifactHash:a}]];
+  const queues=[];
+  const result=await replayHistoricalGroups(groups,[b,a],async({groups:batch,expected})=>{
+    queues.push(batch);
+    return {status:'passed',artifactHashes:expected,combats:batch.length,commands:batch.flat().filter(r=>!r.baseline).length};
+  });
+  assert.deepEqual(queues,[[groups[0],groups[3]],[groups[1],groups[2]]]);
+  assert.deepEqual(result,{status:'passed',artifactHashes:[b,a],commands:4,combats:4});
+  for(const bad of [{commands:0},{combats:0},{artifactHashes:[]},{status:'failed'}]){
+    await assert.rejects(replayHistoricalGroups([groups[1]],[b],async()=>({...result,artifactHashes:[b],commands:1,combats:1,...bad})),/Incomplete/);
+  }
+  await assert.rejects(replayHistoricalGroups([groups[1]],[a],assert.fail),/Missing/);
+  await assert.rejects(replayHistoricalGroups([[...groups[1],...groups[0]]],[b],assert.fail),/Invalid/);
+  let finished=false;
+  await assert.rejects(replayHistoricalGroups(groups,[a,b],async ({expected})=>{
+    if(expected.includes(a))throw Error('replay diverged');
+    await new Promise(resolve=>setImmediate(resolve));finished=true;
+    return {status:'passed',artifactHashes:[b],commands:1,combats:2};
+  }),/replay diverged/);
+  assert.equal(finished,true);
+});
 
 // Synthetic metadata only; the published-image reader exercise covers actual
 // Docker startup. A selective predecessor keeps the untouched launch identities.

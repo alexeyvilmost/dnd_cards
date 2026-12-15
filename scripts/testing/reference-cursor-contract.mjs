@@ -8,7 +8,7 @@ import {withDockerReadSession} from '../release/docker-read-session.mjs';
 import {cursorInventory} from '../release/reference-cursor.mjs';
 import {checksum} from '../release/backup-manifest.mjs';
 import {evidenceHash} from '../release/validate-manifest.mjs';
-import {historyQuery,parallelHistoryReadSQL} from '../release/history-fingerprint.mjs';
+import {historyQuery,parallelHistoryReadSQL,parallelWriterHistoryReadSQL} from '../release/history-fingerprint.mjs';
 
 // Public synthetic rows only. No supplied DSN/dump, host mount, provider or
 // production configuration can redirect this mandatory transport acceptance.
@@ -50,17 +50,60 @@ export async function checkReferenceCursorTransport(directory){
    CREATE TABLE roguelike_command_receipts(response_version int,response_payload bytea,response_sha256 text,response_length int); INSERT INTO roguelike_command_receipts VALUES(1,NULL,NULL,NULL);
    CREATE TABLE roguelike_runs(context jsonb,combat_catalog_ref text); INSERT INTO roguelike_runs VALUES('{"label":"Вторая сущность","values":[null,"🙂"]}','new-catalog-reference');`);
   const historyTables=[{name:'zero_history',columns:[]},{name:'empty_history',columns:[]},{name:'history_semantics',columns:['payload','note']},{name:'roguelike_command_receipts',columns:['response_version','response_payload','response_sha256','response_length']},{name:'roguelike_runs',columns:['context','combat_catalog_ref']}];
+  await sql(`CREATE TABLE character_runtime_commands(
+    response jsonb,request json,created_at timestamptz,day date,id uuid,tag text,aa text,ab text,
+    nested jsonb[],values_array int[],price numeric,flag boolean,payload bytea,response_version int);
+   INSERT INTO character_runtime_commands VALUES
+    ('{"text":"Ж😀","many":[2,null,false]}','{ "b": 3, "a": 4, "a": 2 }','2026-04-04 10:11:12.12345-04','2026-02-01',
+     '12345678-9abc-4def-8123-456789abcdef','line'||chr(10)||chr(92)||'"','2','1',ARRAY['{"x":true}'::jsonb,NULL],
+     ARRAY[1,NULL,3],13.500,true,decode('00ff','hex'),2),
+    ('null','[]','infinity','-infinity',NULL,NULL,'','','{}','{}','NaN',false,NULL,1);
+   INSERT INTO character_runtime_commands DEFAULT VALUES;
+   INSERT INTO character_runtime_commands SELECT * FROM character_runtime_commands;`);
+  historyTables.push({name:'character_runtime_commands',columns:['response','request','created_at','day','id','tag','aa','ab','nested','values_array','price','flag','payload','response_version']});
+  // The writer proof covers *all* stored fields, including those intentionally
+  // excluded from predecessor comparisons. Keep the prior SQL as the oracle.
+  await sql(`CREATE TABLE schema_migrations(version text); INSERT INTO schema_migrations VALUES('297_public_fixture');
+   CREATE TABLE actions(id int,is_narrative boolean); INSERT INTO actions VALUES(1,false);`);
+  const writerTables=[...historyTables.map(t=>t.name),'schema_migrations','actions'];
+  const writerColumns=new Map(historyTables.map(t=>[t.name,[...t.columns]]));
+  const originalWriterQuery=writerTables.map(name=>`SELECT '${name}' AS name,count(*)::int AS rows,encode(sha256(convert_to(coalesce(string_agg(h,'' ORDER BY h),''),'UTF8')),'hex') AS digest FROM (SELECT encode(sha256(convert_to(to_jsonb(r)::text,'UTF8')),'hex') AS h FROM public."${name}" r) hashed`);
+  const writerSnapshot=async id=>{
+   const prior=JSON.parse(await sql(`SELECT json_agg(x ORDER BY name) FROM (${originalWriterQuery.join(' UNION ALL ')}) x;`));
+   const current=JSON.parse(await sql(parallelWriterHistoryReadSQL(writerTables,writerColumns)));
+   check(current.length===writerTables.length&&JSON.stringify(current)===JSON.stringify(prior),id);
+   return new Map(current.map(row=>[row.name,row.digest]));
+  };
+  const beforeWriter=await writerSnapshot('parallel-writer-identical-digests-duplicates-empty-zero-columns-unicode-and-null');
+  const installed=['298_compact_command_receipts'];
+  const fullHistory=JSON.parse(await sql(historyQuery(historyTables,installed,{project:true})));
+  check(evidenceHash(JSON.parse(await sql(parallelHistoryReadSQL(historyTables,installed))))===evidenceHash(fullHistory),
+   'parallel-receipts-match-to-jsonb-records-with-array-json-jsonb-date-time-numeric-uuid-bytea-and-null');
   const baselineHistory=JSON.parse(await sql(historyQuery(historyTables,[]))),projectedHistory=JSON.parse(await sql(historyQuery(historyTables,[],{project:true})));
   check(evidenceHash(baselineHistory)===evidenceHash(projectedHistory),'zero-column-and-all-excluded-records-preserve-empty-object-multiset');
   check(evidenceHash(JSON.parse(await sql(parallelHistoryReadSQL(historyTables,[]))))===evidenceHash(baselineHistory),'parallel-complete-history-preserves-empty-tables-duplicates-unicode-arrays-nulls-and-excluded-columns');
-  await sql("UPDATE roguelike_runs SET combat_catalog_ref='other-new-reference'; UPDATE roguelike_command_receipts SET response_version=2,response_sha256='new-storage-metadata';");
+  await sql(`UPDATE roguelike_runs SET combat_catalog_ref='other-new-reference';
+   UPDATE roguelike_command_receipts SET response_version=2,response_sha256='new-storage-metadata',response_payload=decode('00ff','hex');
+   UPDATE actions SET is_narrative=true;`);
+  const afterWriter=await writerSnapshot('parallel-writer-identical-digests-after-expanded-column-writes');
+  check(['roguelike_command_receipts','roguelike_runs','actions'].every(name=>afterWriter.get(name)!==beforeWriter.get(name)),
+   'parallel-writer-retains-compact-frozen-and-presentation-fields');
   check(evidenceHash(JSON.parse(await sql(parallelHistoryReadSQL(historyTables,[]))))===evidenceHash(baselineHistory),'both-declared-additive-formats-preserve-complete-predecessor-history');
-  await sql("ALTER TABLE zero_history ADD COLUMN unexpected text; UPDATE zero_history SET unexpected='new-data';");historyTables[0].columns=['unexpected'];
+  await sql(`ALTER TABLE zero_history ADD COLUMN unexpected text; UPDATE zero_history SET unexpected='new-data';
+   ALTER TABLE character_runtime_commands ADD COLUMN extra text DEFAULT 'new-field';`);
+  historyTables[0].columns=['unexpected'];historyTables.at(-1).columns.push('extra');
+  const newColumnWriter=await writerSnapshot('parallel-writer-identical-digests-with-new-column');
+  check(newColumnWriter.get('zero_history')!==afterWriter.get('zero_history'),'parallel-writer-retains-unexpected-columns');
+  check(newColumnWriter.get('character_runtime_commands')!==afterWriter.get('character_runtime_commands'),
+   'parallel-writer-falls-back-to-full-row-when-column-list-changes');
   const changed=JSON.parse(await sql(historyQuery(historyTables,[],{project:true})));
   check(evidenceHash(changed)!==evidenceHash(baselineHistory)&&evidenceHash(changed)===evidenceHash(JSON.parse(await sql(historyQuery(historyTables,[])))),'fresh-columns-retain-unexpected-added-data');
   check(evidenceHash(changed)===evidenceHash(JSON.parse(await sql(parallelHistoryReadSQL(historyTables,[])))),'parallel-complete-history-retains-unexpected-new-column-data');
-  await sql('DROP TABLE zero_history; DROP TABLE empty_history; DROP TABLE history_semantics; DROP TABLE roguelike_command_receipts; DROP TABLE roguelike_runs;');
-  await sql(`CREATE TABLE schema_migrations(version text); INSERT INTO schema_migrations VALUES('297_public_fixture'); CREATE TABLE unknown_json(payload jsonb,other json); INSERT INTO unknown_json VALUES(jsonb_build_object('nested',jsonb_build_array(jsonb_build_object('artifactHash','${artifact('a')}','image_url','https://example.invalid/Ж😀'))),'null');
+  await sql('DROP TABLE zero_history; DROP TABLE empty_history; DROP TABLE history_semantics; DROP TABLE roguelike_command_receipts; DROP TABLE character_runtime_commands; DROP TABLE roguelike_runs; DROP TABLE actions;');
+  await sql(`CREATE TABLE unknown_json(payload jsonb,other json); INSERT INTO unknown_json VALUES(jsonb_build_object('nested',jsonb_build_array(jsonb_build_object('artifactHash','${artifact('a')}','image_url','https://example.invalid/Ж😀'))),'null');
+   INSERT INTO unknown_json VALUES(NULL,'{
+     "artifact_hash":"${artifact('c')}", "artifact_hash":null, "nested":["escaped\\nline",null]
+   }');
    CREATE ROLE inventory_reader LOGIN PASSWORD '${readerPassword}'; GRANT CONNECT ON DATABASE cursor_contract TO inventory_reader; GRANT USAGE ON SCHEMA public TO inventory_reader; GRANT SELECT ON ALL TABLES IN SCHEMA public TO inventory_reader;`);
   const initial=await readDockerInventory({command,...config,dsn});check(initial.artifactHashes.join(',')===artifact('a')&&initial.mediaReferences.length===1,'actual-export-import-complete-inventory');
   const name=`legacy_inspect_${owner}_repeat`,tag=`bagofholding.legacy-inspection=${name}`;

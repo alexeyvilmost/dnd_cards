@@ -1,6 +1,7 @@
 // Owned local format foundation only. This is not CI or production provenance.
 import assert from 'node:assert/strict';import {createHash} from 'node:crypto';import {gunzipSync} from 'node:zlib';
 import {evidenceHash} from './validate-manifest.mjs';import {databaseSchemaLedgerProof} from './database-schema-proof.mjs';import {assertRuntimeWriterPolicy} from './writer-environment.mjs';
+import {parallelWriterHistoryReadSQL} from './history-fingerprint.mjs';
 const off={compactReceipts:false,imageJobs:false,frozenCatalogs:false};
 const families=['roguelike_command_receipts','character_runtime_commands'];
 const sha=bytes=>'sha256:'+createHash('sha256').update(bytes).digest('hex');
@@ -11,8 +12,11 @@ function decoded(row){assert.equal(row.response_version,2);assert.ok(row.respons
 export async function snapshotExpandedDatabase(adapter){
  await adapter.assertOwned();const schema=await databaseSchemaLedgerProof(adapter);
  const tables=JSON.parse(await adapter.query("SELECT coalesce(json_agg(table_name ORDER BY table_name),'[]'::json) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE';"));assert.ok(tables.length>0);
- const projections=tables.map(name=>`SELECT '${name}' AS name,count(*)::int AS rows,encode(sha256(convert_to(coalesce(string_agg(h,'' ORDER BY h),''),'UTF8')),'hex') AS digest FROM (SELECT encode(sha256(convert_to(to_jsonb(r)::text,'UTF8')),'hex') AS h FROM public.${quote(name)} r) hashed`);
- const rows=JSON.parse(await adapter.query(`SELECT json_agg(x ORDER BY name) FROM (${projections.join(' UNION ALL ')}) x;`));assert.equal(rows.length,tables.length);
+ const columns=JSON.parse(await adapter.query(`SELECT coalesce(json_agg(json_build_array(c.relname,
+   (SELECT json_agg(a.attname ORDER BY a.attnum) FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped))),'[]'::json)
+   FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+   WHERE n.nspname='public' AND c.relname IN ('roguelike_command_receipts','character_runtime_commands');`));
+ const rows=JSON.parse(await adapter.query(parallelWriterHistoryReadSQL(tables,new Map(columns))));assert.deepEqual(rows.map(row=>row.name).sort(),[...tables].sort());
  const objects=JSON.parse(await adapter.query(`SELECT json_build_object(
   'tables',(SELECT json_agg(json_build_object('name',c.relname,'kind',c.relkind,'persistence',c.relpersistence,'rls',c.relrowsecurity,'forceRls',c.relforcerowsecurity) ORDER BY c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p')),
   'functions',(SELECT json_agg(pg_get_functiondef(p.oid) ORDER BY p.proname,pg_get_function_identity_arguments(p.oid)) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.prokind IN ('f','p')),

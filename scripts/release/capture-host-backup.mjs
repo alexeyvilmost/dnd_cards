@@ -40,7 +40,7 @@ export function hostDumpCommand(config,output,{uid,gid}){
   if(!Number.isSafeInteger(uid)||uid<0||!Number.isSafeInteger(gid)||gid<0||/[\r\n\0,]/.test(output))throw Error('Native host uid/gid and safe capture path required');
   return ['run','--rm','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges:true','--user',`${uid}:${gid}`,
     '--network',`${config.project}_edge`,'-e','DATABASE_URL','--mount',`type=bind,src=${output},dst=/capture`,
-    '--entrypoint','sh',config.postgresImage,'-ec','umask 077; exec pg_dump "$DATABASE_URL" --format=custom --no-owner --no-privileges --file=/capture/database.dump'];
+    '--entrypoint','sh',config.postgresImage,'-ec','umask 077; exec pg_dump "$DATABASE_URL" --format=custom --compress=zstd:1 --no-owner --no-privileges --file=/capture/database.dump'];
 }
 export function createHostCaptureAdapter(config,{command,argsIdentity}={}){
   const run=command??((args,{env={}}={})=>{try{return execFileSync('docker',args,{env:{...Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.toUpperCase().startsWith('PG'))),...env},encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:2*1024*1024,timeout:20*60_000}).trim();}

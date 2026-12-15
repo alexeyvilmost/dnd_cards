@@ -52,7 +52,9 @@ export async function restoreOwnedDatabase({command, names, owner, database,
   let guardFailure;
   const restoring = command(['exec', '-i', names.postgres, 'pg_restore', '--single-transaction',
     '--exit-on-error', '--no-owner', '--no-privileges', '-U', 'rehearsal', '-d', database],
-    {inputFile, timeout: 300000});
+    // The full writer restore can share the host with an isolated fixture.
+    // The disk watchdog and the original backup expiry remain independent.
+    {inputFile, timeout: 8 * 60_000});
   const monitoring = (async () => {
     while (!stop.signal.aborted) {
       try { await delay(pollMilliseconds, undefined, {signal: stop.signal}); }

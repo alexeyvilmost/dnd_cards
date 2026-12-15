@@ -177,7 +177,16 @@ test('verified SSH response publishes exact active projection beside existing re
   deployment:{schemaVersion:1,status:'succeeded',releaseId:manifest.releaseId,releaseCommit:f.request.sourceCommit,controlCommit:f.request.controlCommit,manifestHash:evidenceHash(manifest)},activeProjection:recordedProjection(manifest,f.request)};
  await deployOverSSH({controlDirectory:f.control,candidateDirectory:f.candidate,outputDirectory,request:f.request,
   endpoint:{host:'host.example',user:'deploy',port:22},privateKey:'UNIT PRIVATE KEY',knownHosts:'host.example ssh-ed25519 unit',token:'unit-read-token',
-  run:async(bin,args,options)=>{if(bin!=='ssh')return execute(bin,args,options);keyFile=args[args.indexOf('-i')+1];if(args.at(-1).includes('ssh-host-release.mjs')){applies++;return JSON.stringify(result);}return '';}});
+  run:async(bin,args,options)=>{
+    if(bin!=='ssh')return execute(bin,args,options);
+    keyFile=args[args.indexOf('-i')+1];
+    if(args.at(-1).includes('ssh-host-release.mjs')){
+      assert.equal(options.timeout,75*60_000);
+      applies++;
+      return JSON.stringify(result);
+    }
+    return '';
+  }});
  assert.equal(applies,1);assert.equal(existsSync(keyFile),false);
  for(const [file,value] of [['manifest.json',manifest],['deployment.json',result.deployment],['active-projection.json',result.activeProjection]])assert.deepEqual(JSON.parse(await readFile(path.join(outputDirectory,file),'utf8')),value);
 });

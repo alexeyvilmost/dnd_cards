@@ -146,7 +146,9 @@ jobs:
     # Public repository: no production-capable self-hosted Actions runner.
     # Dedicated SSH credentials belong to the main-only production environment.
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Keep the runner alive through the host's bounded rehearsal, cleanup
+    # and receipt transfer. The host checks backup age before cutover.
+    timeout-minutes: 85
     permissions:
       contents: read
       actions: read

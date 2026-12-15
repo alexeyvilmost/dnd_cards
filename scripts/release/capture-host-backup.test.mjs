@@ -92,7 +92,7 @@ test('changed active state, corrupt CJS and partial dump never produce capture s
 test('prepared dump command uses pinned image, protected env and consistent pg_dump without DSN in host argv',async t=>{
   const f=await fixture(t),args=hostDumpCommand(f.config,f.output,{uid:1001,gid:1001});
   assert.ok(args.includes('--read-only'));assert.ok(args.includes('fixture_edge'));assert.ok(args.includes(f.config.postgresImage));
-  assert.equal(args.at(-1),'umask 077; exec pg_dump "$DATABASE_URL" --format=custom --no-owner --no-privileges --file=/capture/database.dump');
+  assert.equal(args.at(-1),'umask 077; exec pg_dump "$DATABASE_URL" --format=custom --compress=zstd:1 --no-owner --no-privileges --file=/capture/database.dump');
   assert.ok(!args.join(' ').includes('postgres://'));assert.throws(()=>hostDumpCommand(f.config,f.output,{uid:undefined,gid:1}));
   const expected=f.active.manifest.components.backend,dsn='postgresql://user:password@db/fixture?sslmode=require';
   const container={Config:{Image:expected.imageDigest,Env:[`DATABASE_URL=${dsn}`,'UNRELATED_KEY=private']},Image:'image-id',State:{Running:true,Health:{Status:'healthy'}}};

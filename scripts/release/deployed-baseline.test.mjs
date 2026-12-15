@@ -172,16 +172,47 @@ test('metadata outages, truncation and duplicate pagination never mean initial d
   await assert.rejects(selectLatestDeployedRun(async route => route.includes('/artifacts') ? {total_count: 1, artifacts: []} : f.get(route), {repository, now}), /pagination/);
 });
 
-test('a workflow rerun during job or receipt discovery cannot publish stale baseline metadata', async () => {
+test('the selected run is rechecked individually before and after the receipt', async () => {
+  const f = fixture();
+  let freshReads = 0;
+  await assert.rejects(selectLatestDeployedRun(async route => {
+    const value = await f.get(route);
+    if (route === 'actions/runs/9' && ++freshReads > 1) value.run_attempt++;
+    return value;
+  }, {repository, now}), /changed/);
+});
+
+test('a late rerun on page two, including a skipped job, invalidates the historical snapshot', async () => {
   for (const skipped of [true, false]) {
-    const f = fixture(); if (skipped) f.jobs.set(9, [job(9, 'skipped')]);
-    let freshReads = 0;
+    const f = fixture(Array.from({length: 101}, (_, i) => run(101 - i)));
+    if (skipped) f.jobs.set(1, [job(1, 'skipped')]);
     await assert.rejects(selectLatestDeployedRun(async route => {
       const value = await f.get(route);
-      if (route === 'actions/runs/9' && ++freshReads > 1) value.run_attempt++;
+      if (route.includes('/artifacts?')) f.runs.at(-1).run_attempt++;
       return value;
     }, {repository, now}), /changed/);
   }
+});
+
+test('empty or skipped history must stay empty of deployments until the final check', async () => {
+  for (const runs of [[], [run(9)]]) {
+    const f = fixture(runs);
+    f.jobs.set(9, [job(9, 'skipped')]);
+    let reads = 0;
+    await assert.rejects(selectLatestDeployedRun(async route => {
+      if (route.startsWith('actions/workflows/') && ++reads === 2) f.runs.unshift(run(10));
+      return f.get(route);
+    }, {repository, now}), /changed/);
+  }
+});
+
+test('147 completed runs need one job lookup per run plus bounded history and receipt reads', async () => {
+  const f = fixture(Array.from({length: 147}, (_, i) => run(147 - i)));
+  for (const row of f.runs) if (row.id > 100 || row.id % 2) f.jobs.set(row.id, [job(row.id, 'skipped')]);
+  assert.equal((await f.select()).id, 100);
+  assert.equal(f.requested.filter(route => route.includes('/jobs?')).length, 147);
+  assert.equal(f.requested.filter(route => route.startsWith('actions/workflows/')).length, 4);
+  assert.equal(f.requested.length, 154);
 });
 
 test('an older-created manual rerun completed later is the actual latest deployed baseline', async () => {
@@ -239,8 +270,9 @@ test('independent reads are bounded at four and settle before returning on succe
       if (route.startsWith('actions/workflows/')) return f.get(route);
       active++; maximum = Math.max(maximum, active); reads++;
       try {
-        await new Promise(resolve => setTimeout(resolve, route === 'actions/runs/9' ? 1 : 3));
-        if (rejected && route === 'actions/runs/9') throw Error('Owned read failure');
+        const firstJob = route.startsWith('actions/runs/9/jobs?');
+        await new Promise(resolve => setTimeout(resolve, firstJob ? 1 : 3));
+        if (rejected && firstJob) throw Error('Owned read failure');
         return await f.get(route);
       } finally { active--; }
     };
@@ -248,7 +280,7 @@ test('independent reads are bounded at four and settle before returning on succe
     else assert.equal((await selectLatestDeployedRun(get, {repository, now})).id, 9);
     assert.equal(active, 0);
     assert.equal(maximum, 4);
-    assert.ok(reads >= 7, 'all independent rows in the failed batch were observed');
+    assert.ok(reads >= 4, 'all independent jobs in the failed batch were observed');
     if (rejected) assert.ok(!f.requested.some(route => route.includes('/artifacts')));
   }
 });
@@ -263,7 +295,7 @@ test('null and undefined rejections settle the owned batch and cannot select a b
       active++;
       try {
         await new Promise(resolve => setTimeout(resolve, 2));
-        if (route === 'actions/runs/9') throw reason;
+        if (route.startsWith('actions/runs/9/jobs?')) throw reason;
         return await f.get(route);
       } finally { active--; }
     };
