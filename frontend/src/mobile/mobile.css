@@ -275,12 +275,10 @@
   text-decoration: none;
 }
 
+.m-suggestion-shell { background: var(--site-bg, #101513); }
+
 .m-suggestion {
-  position: fixed;
-  z-index: 200;
-  left: 10px;
-  right: 10px;
-  bottom: calc(10px + var(--m-safe-bottom));
+  position: relative;
   max-width: 620px;
   margin: 0 auto;
   padding: 11px 10px;
@@ -309,11 +307,11 @@
 .m-suggestion-copy span { color: var(--m-muted); font-size: 0.73rem; }
 .m-suggestion .m-button { min-height: 38px; padding-inline: 12px; }
 .m-suggestion-close {
-  position: absolute;
-  top: -8px;
-  right: -7px;
-  width: 27px;
-  height: 27px;
+  position: static;
+  order: 3;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
   border: 1px solid var(--m-line);

@@ -4,42 +4,33 @@ Frontend приложение для сервиса создания карто�
 
 ## Требования
 
-- Node.js 20+
-- npm или yarn
+- Node.js 22.13.0 или новее
+- npm
 
 ## Установка и запуск
 
 ### 1. Установка зависимостей
 
 ```bash
-npm install
-# или
-yarn install
+npm ci
 ```
 
 ### 2. Настройка переменных окружения
 
-По умолчанию frontend обращается к production API через same-origin
-`https://bagofholding.ru/api`.
-
-Для локальной разработки создайте файл `.env` в корне frontend папки:
+В режиме разработки frontend по умолчанию обращается к локальному API на
+`http://localhost:8080`. Если локальный backend запущен на другом порту,
+задайте его адрес в `frontend/.env.development.local`:
 
 ```env
-VITE_API_URL=http://localhost:8080
+VITE_API_URL=http://localhost:8082
 ```
 
-**Быстрое переключение:**
-- **Production (Timecloud)**: оставьте `VITE_API_URL` пустым для same-origin `/api`
-- **Localhost**: установите `VITE_API_URL=http://localhost:8080` в `.env`
-
-Также можно изменить прокси в `vite.config.ts` для dev-сервера (см. комментарии в файле).
+В production-сборке пустой `VITE_API_URL` направляет запросы к `/api` на том же домене.
 
 ### 3. Запуск в режиме разработки
 
 ```bash
 npm run dev
-# или
-yarn dev
 ```
 
 Приложение будет доступно по адресу `http://localhost:3000`
@@ -48,8 +39,6 @@ yarn dev
 
 ```bash
 npm run build
-# или
-yarn build
 ```
 
 ## Структура проекта

@@ -35,6 +35,8 @@ jobs:
     outputs:
       suite: ${{ steps.policy.outputs.suite }}
       shards: ${{ steps.policy.outputs.shards }}
+      # Use the actual outcome, not the conclusion after continue-on-error.
+      binding_status: ${{ steps.binding.outcome }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,11 +56,14 @@ jobs:
         run: node scripts/release/convergence-cli.mjs ci-guard infra/deployment-policy.json outputs/testing/reconcile-validation.json
       - id: deployed
         name: Discover actual last deployment with read-only metadata
+        continue-on-error: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.FRONTEND_SELECTIVE_ENABLED == 'true' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           FRONTEND_SELECTIVE_ENABLED: ${{ vars.FRONTEND_SELECTIVE_ENABLED }}
         run: node scripts/release/ui-ci.mjs discover outputs/testing/deployed-run.json >> "$GITHUB_OUTPUT"
-      - if: steps.deployed.outputs.artifact_id != ''
+      - id: anchor
+        if: steps.deployed.outcome == 'success' && steps.deployed.outputs.artifact_id != ''
+        continue-on-error: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.FRONTEND_SELECTIVE_ENABLED == 'true' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           artifact-ids: ${{ steps.deployed.outputs.artifact_id }}
@@ -66,10 +71,21 @@ jobs:
           path: outputs/testing/deployed
           merge-multiple: true
           github-token: ${{ github.token }}
-      - name: Bind safe original full anchor to the current candidate
+      - id: binding
+        name: Bind safe original full anchor to the current candidate
+        if: steps.deployed.outcome == 'success' && (steps.deployed.outputs.artifact_id == '' || steps.anchor.outcome == 'success')
+        continue-on-error: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.FRONTEND_SELECTIVE_ENABLED == 'true' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/release/ui-ci.mjs plan . infra/release-build-config.json outputs/testing/deployed-run.json outputs/testing/deployed outputs/testing/frontend-planning.json
+      - name: Run full checks without release eligibility
+        if: steps.binding.outcome != 'success'
+        env:
+          FRONTEND_SELECTIVE_ENABLED: ${{ vars.FRONTEND_SELECTIVE_ENABLED }}
+          DISCOVERY_OUTCOME: ${{ steps.deployed.outcome }}
+          DOWNLOAD_OUTCOME: ${{ steps.anchor.outcome }}
+          BINDING_OUTCOME: ${{ steps.binding.outcome }}
+        run: node scripts/release/ui-ci.mjs verification-only outputs/testing/frontend-planning.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: frontend-verification-planning
@@ -104,7 +120,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: |
+            frontend/package-lock.json
+            campaigns/package-lock.json
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25.x'
@@ -112,6 +130,10 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci --ignore-scripts
+      - name: Install campaigns test dependencies
+        if: matrix.shard == 'unit'
+        working-directory: campaigns
+        run: npm ci --ignore-scripts --include=dev
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: frontend-verification-planning
@@ -184,6 +206,14 @@ jobs:
         run: |
           mapfile -t reports < <(find outputs/testing/shards -name report.json -type f | sort)
           node scripts/testing/aggregate-shards.mjs outputs/testing/ci "${reports[@]}"
+      - name: Require successful planning before issuing release evidence
+        env:
+          BINDING_STATUS: ${{ needs.plan.outputs.binding_status }}
+        run: |
+          if [ "$BINDING_STATUS" != success ]; then
+            echo "::error::Full checks passed, but deployment evidence was unavailable or invalid. Repair the evidence and run fresh CI before release."
+            exit 1
+          fi
       - name: Publish the complete release-eligible report
         uses: actions/upload-artifact@v4
         with:

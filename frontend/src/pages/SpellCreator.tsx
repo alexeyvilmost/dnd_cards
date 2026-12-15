@@ -79,6 +79,7 @@ const SpellCreator = () => {
   const { register, handleSubmit, watch, setValue, reset, formState: { errors } } =
     useForm<ScalarForm>({
       defaultValues: {
+        description: '',
         level: 0,
         component_verbal: true,
         component_somatic: true,
@@ -331,7 +332,13 @@ const SpellCreator = () => {
           {/* Форма */}
           <div className="flex-1 min-w-0">
           <div className="site-surface site-creator-form p-3 sm:p-4 md:p-6">
-              <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+                <form onSubmit={handleSubmit(onSubmit, (invalid) => {
+                  if (invalid.description) {
+                    setActiveSection('text');
+                    setError('Добавьте описание заклинания перед сохранением.');
+                  }
+                })} className="space-y-6">
+                  <input type="hidden" {...register('description', { validate: value => Boolean(value?.trim()) || 'Описание обязательно' })} />
         <EntityReferences type="spell" id={editId} draft={{ ...previewSpell, mechanics }} />
                 {/* ── Основное ── */}
                 {activeSection === 'main' && (
@@ -586,14 +593,14 @@ const SpellCreator = () => {
                   <div className="space-y-4">
                     <h2 className="text-lg font-medium text-gray-900">Описание</h2>
                     <div>
-                      <label className={labelCls}>Описание *</label>
+                      <label htmlFor="spell-description" className={labelCls}>Описание *</label>
                       <FormattedTextarea
+                        id="spell-description"
                         value={fd.description || ''}
                         onChange={(v) => setValue('description', v)}
                         rows={5}
                         placeholder="Что делает заклинание. **жирный** для выделения."
                       />
-                      <input type="hidden" {...register('description', { required: 'Описание обязательно' })} />
                       {errors.description && <p className="text-red-500 text-sm mt-1">{errors.description.message}</p>}
                     </div>
                     <div>

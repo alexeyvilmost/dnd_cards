@@ -4,8 +4,8 @@ Backend API для сервиса создания карточек D&D на Gol
 
 ## Требования
 
-- Go 1.21+
-- PostgreSQL 12+
+- Go 1.25
+- PostgreSQL 17 (локальные проверки)
 - OpenAI API ключ (опционально)
 
 ## Установка и запуск
@@ -13,14 +13,12 @@ Backend API для сервиса создания карточек D&D на Gol
 ### 1. Установка зависимостей
 
 ```bash
-go mod tidy
+go mod download
 ```
 
 ### 2. Настройка базы данных
 
-1. Создайте базу данных PostgreSQL
-2. Выполните SQL скрипт из `../database/schema.sql`
-3. Скопируйте `env.example` в `.env` и настройте параметры
+Для ручного запуска используйте отдельную локальную БД с актуальным каталогом или восстановите снимок в локальную БД. При старте API применяет миграции. Порядок запуска API, worker и интерфейса описан в [руководстве разработчика](../docs/roguelike-local-development.md). Для автоматических проверок [тестовый стек](../scripts/testing/README.md) сам создаёт временную БД.
 
 ### 3. Настройка переменных окружения
 
@@ -28,9 +26,9 @@ go mod tidy
 cp env.example .env
 ```
 
-Отредактируйте `.env` файл:
+Замените `user` и `password` данными локальной БД в файле `.env`.
 ```env
-DATABASE_URL=host=localhost user=postgres password=postgres dbname=dnd_cards port=5432 sslmode=disable
+DATABASE_URL=postgresql://user:password@127.0.0.1:5432/dnd_cards?sslmode=disable
 PORT=8080
 OPENAI_API_KEY=your_openai_api_key_here
 JWT_SECRET=replace_with_at_least_32_random_characters

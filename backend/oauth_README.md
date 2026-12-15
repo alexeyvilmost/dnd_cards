@@ -97,8 +97,9 @@ and completing a login.
   password hash that disables password login. Existing password accounts and
   the other provider create separate accounts; account linking is not exposed.
   Soft-deleted accounts cannot sign in or be recreated through that identity.
-- OAuth routes use the existing auth rate limiter, no-store responses, and
-  no-referrer headers. Provider errors are reduced to fixed UI messages.
+- The login page can read the provider list on every refresh. Password login,
+  OAuth start, callback and exchange retain the auth rate limiter. All OAuth
+  responses keep the no-store and no-referrer headers. Provider errors are reduced to fixed UI messages.
   Sensitive OAuth SQL parameters are excluded from application SQL logs, and
   OAuth paths are excluded from Gin's global query-string access logger.
 

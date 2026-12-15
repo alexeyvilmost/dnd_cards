@@ -26,6 +26,34 @@ test('CI carries fresh downloaded planning into every lane and uses independent 
  assert.ok(w.jobs.plan.steps.find(s=>s.id==='policy').env.FRONTEND_PLANNING_FILE);
  assert.match(w.jobs.contracts.steps.find(s=>s.name==='Run the shared suite runner').run,/--frontend-planning outputs\/testing\/frontend-planning.json/);
 });
+test('only deployment evidence may fail before extended checks and a failed binding cannot publish',()=>{
+ const {plan,contracts,aggregate}=workflow('ci').jobs;
+ const ids=plan.steps.filter(step=>step['continue-on-error']).map(step=>step.id);
+ assert.deepEqual(ids,['deployed','anchor','binding']);
+ for(const step of plan.steps.filter(step=>ids.includes(step.id))){
+  assert.equal(step['continue-on-error'],"${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.FRONTEND_SELECTIVE_ENABLED == 'true' }}");
+ }
+ const anchor=plan.steps.find(step=>step.id==='anchor'),binding=plan.steps.find(step=>step.id==='binding');
+ assert.equal(anchor.if,"steps.deployed.outcome == 'success' && steps.deployed.outputs.artifact_id != ''");
+ assert.equal(binding.if,"steps.deployed.outcome == 'success' && (steps.deployed.outputs.artifact_id == '' || steps.anchor.outcome == 'success')");
+ const fallback=plan.steps.find(step=>step.run?.includes('ui-ci.mjs verification-only'));
+ assert.equal(fallback.if,"steps.binding.outcome != 'success'");
+ assert.equal(fallback.env.DISCOVERY_OUTCOME,'${{ steps.deployed.outcome }}');
+ assert.equal(fallback.env.DOWNLOAD_OUTCOME,'${{ steps.anchor.outcome }}');
+ assert.equal(fallback.env.BINDING_OUTCOME,'${{ steps.binding.outcome }}');
+ const upload=plan.steps.find(step=>step.with?.name==='frontend-verification-planning');
+ assert.ok(plan.steps.indexOf(fallback)>plan.steps.indexOf(binding)&&plan.steps.indexOf(fallback)<plan.steps.indexOf(upload));
+ assert.ok(fallback.run.endsWith(upload.with.path));
+ assert.match(contracts.steps.find(step=>step.run?.includes('scripts/testing/run.mjs')).run,/extended .*--race/);
+ assert.equal(plan.outputs.binding_status,'${{ steps.binding.outcome }}');
+ const check=aggregate.steps.findIndex(step=>step.run?.includes('aggregate-shards.mjs'));
+ const gate=aggregate.steps.at(-2),publish=aggregate.steps.at(-1);
+ assert.ok(check>=0&&check<aggregate.steps.indexOf(gate));
+ assert.equal(gate.env.BINDING_STATUS,'${{ needs.plan.outputs.binding_status }}');
+ assert.match(gate.run,/"\$BINDING_STATUS" != success [\s\S]*exit 1/);
+ assert.equal(gate.if,undefined);assert.equal(gate['continue-on-error'],undefined);
+ assert.equal(publish.with.name,'local-suite-results');assert.equal(publish.if,undefined);
+});
 test('failed mixed verification preserves only its bounded report and cannot publish a release candidate',()=>{
  const steps=workflow('release').jobs.publish.steps,failed=steps.find(step=>step.with?.name==='frontend-mixed-failure'),candidate=steps.find(step=>step.with?.name==='release-candidate');
  assert.equal(failed.if,"failure() && steps.mixed.outputs.required == 'true'");assert.equal(failed.with.path,'artifacts/frontend-mixed/frontend-mixed-report.json');assert.match(failed.uses,/^actions\/upload-artifact@[a-f0-9]{40}$/);assert.equal(candidate.if,undefined);assert.ok(steps.indexOf(failed)<steps.indexOf(candidate));

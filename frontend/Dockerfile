@@ -21,6 +21,7 @@ COPY frontend/scripts/check-dice-box-assets.mjs ./scripts/check-dice-box-assets.
 COPY frontend/scripts/pwa-shell.mjs ./scripts/pwa-shell.mjs
 COPY frontend/scripts/media-variants.mjs ./scripts/media-variants.mjs
 COPY frontend/scripts/compile-layer.mjs ./scripts/compile-layer.mjs
+COPY frontend/scripts/campaign-pdf-assets.mjs frontend/scripts/local-origin.mjs ./scripts/
 COPY frontend/utils ./utils
 COPY frontend/charges/charges.json ./charges/charges.json
 COPY backend/animationpresentation/catalog.json /app/backend/animationpresentation/catalog.json

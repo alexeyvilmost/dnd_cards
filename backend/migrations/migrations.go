@@ -1558,6 +1558,7 @@ CREATE INDEX IF NOT EXISTS idx_roguelike_combat_replay ON roguelike_combat_event
 			return fmt.Errorf("Deleted identities and historical references must be retained")
 		}},
 		{Version: "307_catalog_presentation", Description: "Add presentation metadata columns and retained catalog application preimages without altering existing rows", Up: addCatalogPresentation307, Down: func(db *sql.DB) error { return fmt.Errorf("Presentation rollback requires retained source preimages") }},
+		{Version: "308_handouts", Description: "Persist printable handouts with ownership and revision protection", Up: addHandouts308, Down: func(db *sql.DB) error { return fmt.Errorf("Handout documents must be retained") }},
 	}
 }
 

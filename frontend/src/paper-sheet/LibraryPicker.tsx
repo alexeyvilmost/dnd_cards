@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { cardsApi, spellsApi, actionsApi, featsApi, effectsApi } from '../api/client';
@@ -29,11 +29,15 @@ function libraryError(cause: unknown): string {
   return message || 'Не удалось загрузить библиотеку. Попробуйте ещё раз.';
 }
 
-export function LibraryPicker({ initialType = 'card', allowedTypes = PAPER_ENTITY_TYPES, onSelect, onClose }: {
+export function LibraryPicker({ initialType = 'card', allowedTypes = PAPER_ENTITY_TYPES, onSelect, onClose, renderResult, className = '', heading = 'Добавить из библиотеки', description = 'Выберите запись для листа.' }: {
   initialType?: LibraryType;
   allowedTypes?: readonly LibraryType[];
   onSelect: (entity: PaperLibraryEntity) => void;
   onClose: () => void;
+  renderResult?: (entity: PaperLibraryEntity, select: () => void) => ReactNode;
+  className?: string;
+  heading?: string;
+  description?: string;
 }) {
   const availableTabs = TABS.filter(tab => allowedTypes.includes(tab.type));
   const allowedKey = availableTabs.map(tab => tab.type).join(',');
@@ -132,15 +136,15 @@ export function LibraryPicker({ initialType = 'card', allowedTypes = PAPER_ENTIT
   };
 
   return createPortal(<div className="ps-library-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <div ref={panel} className="ps-library-picker" role="dialog" aria-modal="true" aria-labelledby={`${id}-heading`} tabIndex={-1}>
-      <header className="ps-library-header"><div><h2 id={`${id}-heading`}>Добавить из библиотеки</h2><p>Выберите запись для листа.</p></div><button type="button" className="ps-library-close" onClick={onClose} aria-label="Закрыть библиотеку"><X size={20} /></button></header>
+    <div ref={panel} className={`ps-library-picker ${className}`} role="dialog" aria-modal="true" aria-labelledby={`${id}-heading`} tabIndex={-1}>
+      <header className="ps-library-header"><div><h2 id={`${id}-heading`}>{heading}</h2><p>{description}</p></div><button type="button" className="ps-library-close" onClick={onClose} aria-label="Закрыть библиотеку"><X size={20} /></button></header>
       <div className="ps-library-tabs" role="tablist" aria-label="Тип сущности">
         {availableTabs.map((tab, index) => <button key={tab.type} ref={element => { tabs.current[index] = element; }} id={`${id}-${tab.type}-tab`} type="button" role="tab" aria-selected={type === tab.type} aria-controls={`${id}-results`} tabIndex={type === tab.type ? 0 : -1} onKeyDown={event => tabKeydown(event, index)} onClick={() => changeTab(tab.type)}>{tab.label}</button>)}
       </div>
       <label className="ps-library-search"><Search size={18} aria-hidden="true" /><input ref={search} type="search" autoComplete="off" aria-label="Поиск в библиотеке" disabled={!type} placeholder={availableTabs.find(tab => tab.type === type)?.placeholder} value={query} onChange={event => { setQuery(event.target.value); changePage(1); }} /></label>
       <div id={`${id}-results`} className="ps-library-results" role="tabpanel" aria-labelledby={type ? `${id}-${type}-tab` : `${id}-heading`} aria-busy={loading}>
         {!type ? <p className="ps-library-state" role="status">Для этого поля нет доступных типов записей.</p> : loading ? <p className="ps-library-state" role="status">Загрузка…</p> : error ? <div className="ps-library-state ps-library-error"><p role="alert">{error}</p><button type="button" onClick={() => setRetry(value => value + 1)}>Повторить</button></div> : results.length === 0 ? <p className="ps-library-state" role="status">{query.trim() ? 'Ничего не найдено. Попробуйте другое название.' : 'В этом разделе пока нет записей.'}</p> : <ul>
-          {results.filter(entity => entity.type === type).map(entity => <li key={`${entity.type}:${entity.id}`}><HoverCard allowPin={false} className="ps-library-result-preview" content={<EntityRefPreview type={entity.type} id={entity.id} />}><button type="button" className="ps-library-result" onClick={() => { if (allowedTypes.includes(entity.type)) onSelect(entity); }}><strong>{entity.name}</strong><span aria-hidden="true">＋</span></button></HoverCard></li>)}
+          {results.filter(entity => entity.type === type).map(entity => <li key={`${entity.type}:${entity.id}`}>{renderResult ? renderResult(entity,()=>{if(allowedTypes.includes(entity.type))onSelect(entity);}) : <HoverCard allowPin={false} className="ps-library-result-preview" content={<EntityRefPreview type={entity.type} id={entity.id} />}><button type="button" className="ps-library-result" onClick={() => { if (allowedTypes.includes(entity.type)) onSelect(entity); }}><strong>{entity.name}</strong><span aria-hidden="true">＋</span></button></HoverCard>}</li>)}
         </ul>}
       </div>
       <footer className="ps-library-footer"><span role="status">{!loading && !error ? `Найдено: ${total}` : ' '}</span><nav aria-label="Страницы библиотеки"><button type="button" aria-label="Предыдущая страница библиотеки" disabled={!type || loading || !!error || page <= 1} onClick={() => changePage(page - 1)}><ChevronLeft size={18} /></button><span>Страница {page}{!loading && !error ? ` из ${pages}` : ''}</span><button type="button" aria-label="Следующая страница библиотеки" disabled={!type || loading || !!error || page >= pages} onClick={() => changePage(page + 1)}><ChevronRight size={18} /></button></nav></footer>

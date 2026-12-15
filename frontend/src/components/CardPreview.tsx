@@ -127,7 +127,7 @@ const CardPreview = ({ card, className = '', disableHover = false, onClick }: Ca
         // Расширенный формат для карт с большим описанием
         <>
           {/* Основной контент - горизонтальная компоновка */}
-          <div className="flex flex-1">
+          <div className="flex flex-1 min-h-0">
             {/* Левая половина - заголовок, изображение, свойства и бонусы */}
             <div className="w-1/2 min-w-0 flex flex-col">
               {/* Заголовок только над левой половиной */}
@@ -184,11 +184,11 @@ const CardPreview = ({ card, className = '', disableHover = false, onClick }: Ca
             </div>
 
             {/* Правая половина - только описание */}
-            {hasDescription && <div className="w-1/2 min-w-0 p-2 bg-gray-50 border-l border-gray-200 flex flex-col min-h-[280px]">
+            {hasDescription && <div className="w-1/2 min-w-0 min-h-0 p-2 bg-gray-50 border-l border-gray-200 flex flex-col">
               {/* Описание и детальное описание */}
-              <div className="flex-1 overflow-hidden flex flex-col justify-start pt-2 space-y-2">
+              <div data-card-description-region className="flex-1 min-h-0 overflow-hidden flex flex-col justify-start pt-2 space-y-2">
                 {/* Основное описание */}
-                <p 
+                <p data-card-capture-text
                   className={`text-gray-700 leading-tight font-fantasy whitespace-pre-wrap`} 
                   style={{
                     fontSize: getCardDescriptionFontSize(card),
@@ -202,7 +202,7 @@ const CardPreview = ({ card, className = '', disableHover = false, onClick }: Ca
             </div>}
           </div>
 
-          <CardBottomPanel card={card} variant="absolute" />
+          <CardBottomPanel card={card} variant="flow" />
         </>
       ) : (
         // Стандартный формат
@@ -243,8 +243,8 @@ const CardPreview = ({ card, className = '', disableHover = false, onClick }: Ca
           </div>
 
           {/* Описание */}
-          {hasDescription && <div className="px-1 pt-2 pb-8 bg-gray-50 flex-1 relative overflow-hidden flex flex-col justify-start">
-            <p 
+          {hasDescription && <div data-card-description-region className="px-1 pt-2 pb-8 bg-gray-50 flex-1 relative overflow-hidden flex flex-col justify-start">
+            <p data-card-capture-text
               className={`text-gray-700 leading-tight font-fantasy whitespace-pre-wrap`}
               style={{
                 fontSize: getCardDescriptionFontSize(card),

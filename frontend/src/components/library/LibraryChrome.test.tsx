@@ -49,11 +49,11 @@ describe('shared library chrome', () => {
   }
   async function tick(ms = LIBRARY_SEARCH_DELAY) { await act(async () => { vi.advanceTimersByTime(ms); }); }
 
-  it('shares the original 13 sections, accessible icon-only navigation and persistent collapse across routes', async () => {
+  it('shares all sections, accessible icon-only navigation and persistent collapse across routes', async () => {
     await act(async () => root.render(<MemoryRouter initialEntries={['/library']}><HistoryProbe />
       <Routes><Route path="/library" element={<LibrarySidebar key="cards" active="cards" />} /><Route path="/monsters" element={<LibrarySidebar key="monsters" active="monsters" />} /></Routes>
     </MemoryRouter>));
-    expect(container.querySelectorAll('nav button')).toHaveLength(13);
+    expect(container.querySelectorAll('nav button')).toHaveLength(LIBRARY_CATALOG.length);
     expect(button('Свернуть разделы библиотеки').getAttribute('aria-expanded')).toBe('true');
     expect(button('Свернуть разделы библиотеки').textContent).toBe('Свернуть');
     await click('Свернуть разделы библиотеки');
@@ -79,12 +79,14 @@ describe('shared library chrome', () => {
     expect(button('Развернуть разделы библиотеки').getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('routes all non-monster sections to /library and keeps category changes in the existing page handler', async () => {
+  it('routes separate libraries directly and keeps catalog category changes in the existing page handler', async () => {
     const change = vi.fn();
-    await act(async () => root.render(<MemoryRouter><LibrarySidebar active="cards" onSelectContent={change} /></MemoryRouter>));
+    await act(async () => root.render(<MemoryRouter><HistoryProbe /><LibrarySidebar active="cards" onSelectContent={change} /></MemoryRouter>));
     await click('Заклинания');
+    await click('Раздатки');
+    expect(container.querySelector('[data-location]')?.textContent).toBe('/handouts');
     expect(change).toHaveBeenCalledExactlyOnceWith('spells');
-    for (const { id } of LIBRARY_CATALOG) expect(librarySectionPath(id)).toMatch(id === 'monsters' ? /^\/monsters$/ : /^\/library(?:\?|$)/);
+    for (const { id } of LIBRARY_CATALOG) expect(librarySectionPath(id)).toMatch(id === 'handouts' ? /^\/handouts$/ : id === 'monsters' ? /^\/monsters$/ : /^\/library(?:\?|$)/);
   });
 
   it('offers all sections in the mobile selector and keeps the shared route and content handlers', async () => {
@@ -98,6 +100,9 @@ describe('shared library chrome', () => {
     expect(change).toHaveBeenLastCalledWith('actions');
     await act(async () => { select.value = 'monsters'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(container.querySelector('[data-location]')?.textContent).toBe('/monsters');
+    await act(async () => { select.value = 'handouts'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(container.querySelector('[data-location]')?.textContent).toBe('/handouts');
+    expect(change).toHaveBeenCalledExactlyOnceWith('actions');
   });
 
   it('debounces a burst, retains filters and restores input with back/forward history', async () => {
@@ -139,7 +144,7 @@ describe('shared library chrome', () => {
     for (const item of LIBRARY_CATALOG) {
       const hero = container.querySelector<HTMLElement>(`[data-library-section="${item.id}"]`)!;
       expect(hero.querySelector('h1')?.textContent).toBe(item.label);
-      expect(libraryHeroArt[item.id]).toBe(`/images/library/${item.id}.jpg`);
+      expect(libraryHeroArt[item.id]).toBe(`/images/library/${item.id==='handouts'?'cards':item.id}.jpg`);
       expect(hero.style.getPropertyValue('--library-hero-art')).toContain(libraryHeroArt[item.id]);
     }
     expect(container.querySelector('a')?.getAttribute('href')).toBe('/monster-forge');

@@ -1,7 +1,8 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { BookOpen, Dices, LogOut, User, Users, ChevronDown, Menu, X, MoreHorizontal, ScrollText, type LucideIcon } from 'lucide-react';
+import { BookOpen, Dices, LogOut, User, Users, ChevronDown, Menu, X, MoreHorizontal, ScrollText, Compass, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { campaignsEnabled } from '../campaigns/availability';
 import { useSiteSettings } from '../settings';
 import { WORKSPACE_EXPANDED_KEY, WorkspaceNavigationContext } from './WorkspaceNavigation';
 import './WorkspaceNavigation.css';
@@ -20,6 +21,18 @@ const Layout = ({ children, landing = false, workspace = false }: LayoutProps) =
   const { user, logout } = useAuth();
   const { showAdditionalSections } = useSiteSettings();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const mobileMenuButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsMobileMenuOpen(false);
+        mobileMenuButton.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isMobileMenuOpen]);
   const [expanded, setExpanded] = useState(() => { try { return sessionStorage.getItem(WORKSPACE_EXPANDED_KEY) === 'true'; } catch { return false; } });
   const navigation = useRef<HTMLElement>(null);
   const [navigationHeight, setNavigationHeight] = useState(64);
@@ -46,6 +59,7 @@ const Layout = ({ children, landing = false, workspace = false }: LayoutProps) =
   const navItems: NavItem[] = [
     { path: '/library', label: 'Библиотека', icon: BookOpen },
     { path: '/characters-forge', label: 'Персонажи', icon: Users },
+    ...(campaignsEnabled() ? [{ path: '/campaigns', label: 'Кампании', icon: Compass }] : []),
     { path: '/roguelike', label: 'Забег', icon: Dices },
     {
       label: 'Ещё', icon: MoreHorizontal,
@@ -72,9 +86,10 @@ const Layout = ({ children, landing = false, workspace = false }: LayoutProps) =
   ];
 
   const isActive = (path?: string) => !!path && (location.pathname === path
-    || (path === '/library' && location.pathname === '/monsters')
+    || (path === '/library' && (location.pathname === '/monsters' || /^\/handouts(?:\/|$)/.test(location.pathname)))
     || (path === '/characters-forge' && /^\/(?:characters-v3|character-forge|paper-sheet)(?:\/|$)/.test(location.pathname))
-    || (path === '/roguelike' && location.pathname.startsWith('/roguelike/')));
+    || (path === '/roguelike' && location.pathname.startsWith('/roguelike/'))
+    || (path === '/campaigns' && location.pathname.startsWith('/campaigns/')));
 
   const paperActive = paperLayout || (location.pathname === '/characters-forge' && new URLSearchParams(location.search).get('tab') === 'paper');
   return (
@@ -105,6 +120,7 @@ const Layout = ({ children, landing = false, workspace = false }: LayoutProps) =
 
             {/* Кнопка мобильного меню */}
             <button
+              ref={mobileMenuButton}
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
               className="min-[1100px]:hidden p-2 rounded-md text-gray-600 hover:text-gray-900 hover:bg-gray-100 transition-colors"
               aria-label="Меню"
@@ -179,7 +195,7 @@ const Layout = ({ children, landing = false, workspace = false }: LayoutProps) =
 
         {/* Мобильное меню */}
         {isMobileMenuOpen && (
-          <div id="site-mobile-navigation" className="min-[1100px]:hidden border-t border-gray-200 bg-white">
+          <div id="site-mobile-navigation" className="min-[1100px]:hidden max-h-[calc(100dvh-68px)] overflow-y-auto border-t border-gray-200 bg-white">
             <div className="px-4 py-3 space-y-1">
               {navItems.map((item) => {
                 const Icon = item.icon;

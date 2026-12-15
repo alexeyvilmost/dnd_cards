@@ -1,11 +1,9 @@
 # Legacy-движок листа и унифицированная система эффектов
 
-> Этот документ описывает legacy executor существующих character sheets.
-> Сертифицированный micro-MVP использует `frontend/src/rules-core` →
-> `PersistentRulesSession` → domain events/replay → IndexedDB; его актуальная
-> архитектура описана в `docs/rules-engine-migration-plan.md`. Серверный command
-> worker пока не реализован, поэтому сетевой encounter всё ещё использует
-> legacy relay и не является server-authoritative rules runtime.
+> Здесь описана прежняя реализация листа персонажа. Примеры относятся к этой
+> ревизии. Сейчас Go API вызывает rules-worker для авторитетных боевых команд.
+> Границы ответственности описаны в [контракте движка](../rules-runtime-boundary.md),
+> требования к новым сущностям — в [правилах механик](../data-driven-rules.md).
 >
 > Обязательная effects-first граница авторинга зафиксирована в
 > [`effects-first-authoring-invariants.md`](./effects-first-authoring-invariants.md),

@@ -6,4 +6,5 @@ backend/migrations/frozen_catalogs_299.go text eol=lf
 backend/migrations/image_jobs_300.go text eol=lf
 backend/migrations/catalog_presentation_schema_307.sql text eol=lf
 backend/migrations/catalog_presentation_schema_307.go text eol=lf
+backend/migrations/handouts_308.go text eol=lf
 backend/migrations/presentation_catalog_307_manifest.json text eol=lf

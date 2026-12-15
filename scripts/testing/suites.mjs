@@ -109,7 +109,7 @@ export function verifyPlaywrightResult(report, files, repo=repositoryRoot) {
 export function catalogTests(manifest, repo = repositoryRoot) {
   const names = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024}).split('\0');
   const core = new Map(manifest.groups.flatMap(group => (group.files ?? []).map(file => [file, group])));
-  return [...new Set(names)].filter(file => /^(frontend|backend|scripts)\//.test(file) && (/(?:\.test\.[cm]?[jt]sx?|\.spec\.[jt]sx?|_test\.go)$/.test(file) || /(?:^|\/)test_[^/]+\.py$/.test(file)))
+  return [...new Set(names)].filter(file => /^(frontend|backend|scripts|campaigns)\//.test(file) && (/(?:\.test\.[cm]?[jt]sx?|\.spec\.[jt]sx?|_test\.go)$/.test(file) || /(?:^|\/)test_[^/]+\.py$/.test(file)))
     .filter(file => existsSync(path.join(repo, file))).sort().map(file => {
       const group = core.get(file), legacy = manifest.legacy_manual.find(row => row.patterns.some(pattern => matches(file, pattern)));
       const runner = file.endsWith('_test.go') ? 'go' : file.endsWith('.py') ? 'python' : /(?:^|\/)e2e(?:-[a-z]+)?\//.test(file) ? 'playwright' : file.endsWith('.mjs') ? 'node' : 'vitest';

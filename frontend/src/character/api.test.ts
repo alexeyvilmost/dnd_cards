@@ -167,6 +167,14 @@ describe('charactersV3Api access handling', () => {
     await expect(charactersV3Api.list()).rejects.toBe(networkError);
   });
 
+  it('explains unavailable equipment without reporting a permission denial', async () => {
+    rejectAllRequests(new ApiRequestError('недоступен', 403, 'item_not_available'));
+    await expect(charactersV3Api.create(savePayload)).rejects.toMatchObject({
+      code: 'item_not_available',
+      message: expect.stringContaining('предметов недоступен'),
+    });
+  });
+
   it('uses the expected list/get/create/update/delete/runtime/events routes', async () => {
     const get = vi.spyOn(apiClient, 'get')
       .mockResolvedValueOnce({ data: [character] } as never)

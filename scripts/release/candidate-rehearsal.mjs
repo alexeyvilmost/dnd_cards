@@ -8,7 +8,7 @@ import {validateActive} from './deploy-state.mjs';
 import {databaseMigrationSet,migrationBaselineMatches,migrationScenarios} from './migration-transition.mjs';
 import {isLegacyBaseline,baselineDocument,baselineArtifact} from './legacy-baseline.mjs';
 import {migrationRehearsalRequest,validateMigrationRehearsal} from './migration-rehearsal.mjs';
-import {verifyDeploymentBackup,verifyBackup,backupFile,checksum,captureMaximumStartAgeMs} from './backup-manifest.mjs';
+import {verifyDeploymentBackup,readVerifiedDeploymentBackup,verifyBackupFile,backupFile,captureMaximumStartAgeMs} from './backup-manifest.mjs';
 import {verifyCandidateProvenance} from './deployment-handoff.mjs';
 import {writerPublication} from './writer-browser-consumption.mjs';
 import {safeDockerFailure} from './rehearsal-command.mjs';
@@ -43,18 +43,28 @@ export function rehearsalInput(candidate,active,backup) {
     candidateHash:evidenceHash(candidate),activeHash:evidenceHash(active),backupHash:evidenceHash(backup),compositionFingerprint:compositionFingerprint(manifest),
     ...(Object.hasOwn(manifest,'writerPolicy')?{publishedCandidate:candidate}:{})};
 }
-export async function collectRehearsal(input,adapter,{runId=randomUUID(),onReport=async()=>{}}={}) {
+async function measure(durationsMs,stage,operation) {
+  const start=performance.now();
+  try{return await operation();}
+  finally{durationsMs[stage]=Math.round(performance.now()-start);}
+}
+export async function collectRehearsal(input,adapter,{runId=randomUUID(),onReport=async()=>{},durationsMs={}}={}) {
   const report={schemaVersion:1,kind:input.localOnly===true?'local-candidate-rehearsal':'candidate-rehearsal',...(input.localOnly===true?{deployable:false,ciProvenance:null}:{}),execution:adapter.execution,status:'running',runId,
     candidateHash:input.candidateHash,activeHash:input.activeHash,backupHash:input.backupHash,
     compositionFingerprint:input.compositionFingerprint,releaseId:input.manifest.releaseId,startedAt:new Date().toISOString(),checks:[]};
   let failure,stage='start';
   try {
-    const started=await adapter.start(input,runId);
+    const started=await measure(durationsMs,stage,()=>adapter.start(input,runId));
     if(!migrationBaselineMatches(input.active,input.manifest.migrationSet)){
       validateMigrationRehearsal(input,started?.additiveMigrations);
       report.additiveMigrations=started.additiveMigrations;
     }else if(started?.additiveMigrations)throw Error('Unexpected additive migration receipt');
-    for(const id of stagesForManifest(input.manifest)){stage=id;const result=await adapter.check(id,input);if(!result||result.status!=='passed')throw Error(`Candidate rehearsal stage failed: ${id}`);report.checks.push({id,...result});}
+    for(const id of stagesForManifest(input.manifest)){
+      stage=id;
+      const result=await measure(durationsMs,id,()=>adapter.check(id,input));
+      if(!result||result.status!=='passed')throw Error(`Candidate rehearsal stage failed: ${id}`);
+      report.checks.push({id,...result});
+    }
     const image=report.checks.find(row=>row.id==='image-contract');
     assertInputWriterPublication(input,report.checks.find(row=>row.id==='writer-compatibility'));
     assertWriterRehearsalBoundary(input.manifest,Object.fromEntries(report.checks.map(row=>[row.id,row])));
@@ -75,7 +85,7 @@ export async function collectRehearsal(input,adapter,{runId=randomUUID(),onRepor
       cleanup:m.cleanup?.status==='trials-cleared'&&m.cleanup.remaining===0?'trials-cleared':'incomplete'};}
   }
   finally {
-    try{report.cleanup=await adapter.cleanup();if(report.cleanup?.status!=='stopped'||report.cleanup.errors?.length)throw Error('Cleanup not proven');}
+    try{report.cleanup=await measure(durationsMs,'cleanup',()=>adapter.cleanup());if(report.cleanup?.status!=='stopped'||report.cleanup.errors?.length)throw Error('Cleanup not proven');}
     catch{report.cleanup={status:'failed',errors:['owned-resource-cleanup-incomplete']};failure??=Error('Candidate cleanup incomplete');}
     report.status=failure?'failed':'passed';report.completedAt=new Date().toISOString();await onReport(report);
   }
@@ -135,26 +145,33 @@ export async function main(args) {
     ||!/^([a-z0-9][a-z0-9._:/-]*)@sha256:[a-f0-9]{64}$/.test(config.postgresImage??''))throw Error('Reviewed rehearsal host config required');
   const active=validateActive(await read(config.activeStateFile)),backupDirectory=config.backupDirectory??config.captureDirectory;
   let backup,capture;
-  if(config.backupDirectory){await verifyDeploymentBackup(backupDirectory,baselineDocument(active));backup=await verifyBackup(backupDirectory);}
+  if(config.backupDirectory){backup=(await readVerifiedDeploymentBackup(backupDirectory,baselineDocument(active))).manifest;}
   else{
     capture=await read(backupFile(backupDirectory,'capture.json'));
     if(capture.schemaVersion!==1||capture.kind!=='candidate-capture'||capture.status!=='captured'||capture.activeHash!==evidenceHash(active)
       ||capture.releaseManifestHash!==evidenceHash(baselineDocument(active))||!Number.isFinite(Date.parse(capture.createdAt))||Date.parse(capture.createdAt)>Date.now()
       ||Date.now()-Date.parse(capture.createdAt)>captureMaximumStartAgeMs||!Array.isArray(capture.files)||new Set(capture.files.map(row=>row.path)).size!==capture.files.length)throw Error('Fresh matching captured generation required');
-    for(const file of capture.files){const bytes=await readFile(backupFile(backupDirectory,file.path));if(bytes.length!==file.bytes||await checksum(backupFile(backupDirectory,file.path))!==file.sha256)throw Error('Captured file changed');}
+    for(const file of capture.files)await verifyBackupFile(backupDirectory,file);
     const releases=capture.files.filter(row=>row.category==='release-manifest');if(releases.length!==1||evidenceHash(await read(backupFile(backupDirectory,releases[0].path)))!==evidenceHash(baselineDocument(active)))throw Error('Captured release differs');
   }
   const output=path.resolve(outputDirectory);await mkdir(output,{mode:0o700});
   const {createDockerRehearsal}=await import('./docker-rehearsal.mjs');
   const adapter=createDockerRehearsal({postgresImage:config.postgresImage,backupDirectory,directory:output});
+  const durationsMs={};
   try{
-    if(capture)backup=await adapter.prepareCapture(capture,active);
+    if(capture)backup=await measure(durationsMs,'restore-capture',()=>adapter.prepareCapture(capture,active));
     const input=rehearsalInput(candidate,active,backup);
     if(verifiedReleaseRun)input.verifiedReleaseRun=verifiedReleaseRun;
     await writeFile(path.join(output,'input.json'),JSON.stringify(input,null,2)+'\n',{flag:'wx',mode:0o600});
-    await collectRehearsal(input,adapter,{onReport:report=>persistRehearsalResult({output,backupDirectory,input,report,capture})});
+    await collectRehearsal(input,adapter,{durationsMs,onReport:report=>measure(durationsMs,'persist-report',()=>persistRehearsalResult({output,backupDirectory,input,report,capture}))});
     await writeFile(path.join(output,'verified-backup.json'),JSON.stringify({backupDirectory})+'\n',{flag:'wx',mode:0o600});
-  }finally{await adapter.cleanup();}
+  }finally{
+    try{await adapter.cleanup();}
+    finally{
+      await writeFile(path.join(output,'timings.json'),JSON.stringify({durationsMs},null,2)+'\n',{flag:'wx',mode:0o600})
+        .catch(()=>process.stderr.write('Rehearsal timing diagnostics unavailable.\n'));
+    }
+  }
   process.stdout.write('Candidate Docker rehearsal passed; immutable receipt saved.\n');
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main(process.argv.slice(2)).catch(()=>{process.stderr.write('Candidate rehearsal refused or failed; no deployable bundle produced.\n');process.exitCode=1;});

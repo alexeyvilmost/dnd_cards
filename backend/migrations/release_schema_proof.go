@@ -31,6 +31,7 @@ func proofTables() []proofTable {
 		{"effects", []string{"is_technical"}, []string{}, false, false, nil},
 		{"entity_presentation_307_audit", nil, nil, true, true, nil},
 		{"entity_presentation_307_receipt", nil, nil, true, true, nil},
+		{"handouts", nil, nil, true, true, nil},
 	}
 }
 
@@ -52,6 +53,7 @@ func verifyAdditiveSchema(ctx context.Context, tx *sql.Tx) ([]byte, error) {
 		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, "CREATE SCHEMA "+schema+"; SET LOCAL search_path="+schema+",pg_catalog;"+
+		"CREATE TABLE users(id uuid PRIMARY KEY);"+
 		"CREATE TABLE roguelike_command_receipts(response jsonb); CREATE TABLE character_runtime_commands(response jsonb); CREATE TABLE roguelike_runs(user_id uuid); CREATE TABLE characters_v3(id uuid); CREATE TABLE actions(id uuid,mechanics jsonb,support jsonb); CREATE TABLE effects(id uuid,mechanics jsonb,support jsonb); CREATE TABLE spells(id uuid,mechanics jsonb,support jsonb);"); err != nil {
 		return nil, errors.New("cannot create transactional schema proof")
 	}

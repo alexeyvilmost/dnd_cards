@@ -11,6 +11,19 @@ import {readRetirementBaselineArtifact} from './retirement-baseline.mjs';
 import {createGithubMetadataReader} from './github-metadata.mjs';
 const read=file=>JSON.parse(readFileSync(file,'utf8'));
 const save=(file,value)=>{mkdirSync(path.dirname(file),{recursive:true});writeFileSync(file,JSON.stringify(value,null,2)+'\n',{flag:'wx'});};
+const selectivePush=env=>env.FRONTEND_SELECTIVE_ENABLED==='true'&&env.GITHUB_EVENT_NAME==='push'&&env.GITHUB_REF==='refs/heads/main';
+// Only CI scheduling can use this disposition. The release planner calls
+// loadPublishedUIPlanning directly and must still reject untrusted evidence.
+export function verificationOnlyPlanning(env){
+  if(!selectivePush(env))throw Error('Verification-only fallback requires a selective push to main');
+  const {DISCOVERY_OUTCOME:discovery,DOWNLOAD_OUTCOME:download,BINDING_OUTCOME:binding}=env;
+  let reason;
+  if(discovery==='failure'&&download==='skipped'&&binding==='skipped')reason='deployment-discovery-failed';
+  else if(discovery==='success'&&download==='failure'&&binding==='skipped')reason='deployment-download-failed';
+  else if(discovery==='success'&&['success','skipped'].includes(download)&&binding==='failure')reason='deployment-binding-failed';
+  else throw Error('Expected an explicit failure of deployment evidence processing');
+  return {eligibility:{kind:'full',requiredTier:'extended',reason},releaseBlocked:true};
+}
 export function githubReader(repository,token,transport){
   return createGithubMetadataReader({repository,token,allowCommitHead:true,operation:'workflow-github-metadata'},transport);
 }
@@ -42,9 +55,14 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
   const [command,...args]=process.argv.slice(2),repository=process.env.GITHUB_REPOSITORY;
   if(command==='discover'){
     const [output]=args;if(args.length!==1)throw Error('Expected discovery output');
-    const allowed=process.env.FRONTEND_SELECTIVE_ENABLED==='true'&&process.env.GITHUB_EVENT_NAME==='push'&&process.env.GITHUB_REF==='refs/heads/main';
+    const allowed=selectivePush(process.env);
     const run=allowed?await selectLatestDeployedRun(githubReader(repository,process.env.GITHUB_TOKEN),{repository}):null;save(output,{schemaVersion:1,enabled:allowed,run});
     process.stdout.write(`artifact_id=${run?.artifactId??''}\nrun_id=${run?.id??''}\n`);
+  }else if(command==='verification-only'){
+    const [output]=args;if(args.length!==1)throw Error('Expected verification-only planning output');
+    const planning=verificationOnlyPlanning(process.env);
+    save(output,planning);
+    process.stdout.write(`::warning::${planning.eligibility.reason}. Running extended checks only. Release publication is blocked.\n`);
   }else if(command==='plan'){
     const [repo,configFile,discoveryFile,baselineDirectory,output]=args;if(args.length!==5)throw Error('Expected source, config, discovery, downloaded baseline and output');
     const discovery=read(discoveryFile),candidate=execFileSync('git',['rev-parse','HEAD'],{cwd:repo,encoding:'utf8'}).trim();

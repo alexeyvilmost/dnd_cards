@@ -1,4 +1,6 @@
 ---
-description: Не делай коммиты и пуш в git, если это не указано явно в запросе
-alwaysApply: false
+description: Правила разработки, локальной проверки и выкладки
+alwaysApply: true
 ---
+
+Применяй правила из [AGENTS.md](../../AGENTS.md). Коммит, push и production-выкладку выполняй только по явному запросу.

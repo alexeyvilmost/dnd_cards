@@ -23,6 +23,9 @@
       "always": true,
       "files": [
         "scripts/release/plan-components.test.mjs",
+        "scripts/release/status.test.mjs",
+        "scripts/start-local.test.mjs",
+        "scripts/testing/migration-registry.test.mjs",
         "scripts/testing/guards.test.mjs",
         "scripts/testing/catalog-snapshot.test.mjs",
         "scripts/testing/historical-catalog-source.test.mjs",
@@ -154,6 +157,17 @@
       "cost": "measure-on-run"
     },
     {
+      "id": "campaigns-service",
+      "runner": "node",
+      "tier": "core",
+      "owner": "campaigns",
+      "always_for_code": true,
+      "files": ["campaigns/test/service.test.mjs"],
+      "contract": "Campaign permissions, public projection, private media, database upgrades and idempotent rolls",
+      "network": "local-fixtures-only",
+      "cost": "measure-on-run"
+    },
+    {
       "id": "ui-auth",
       "runner": "vitest",
       "tier": "core",
@@ -161,6 +175,7 @@
       "always_for_code": true,
       "files": [
         "frontend/src/contexts/AuthContext.test.tsx",
+        "frontend/src/components/library/LibraryChrome.test.tsx",
         "frontend/src/api/authPolicy.test.ts",
         "frontend/src/components/nativeTooltipPolicy.test.ts"
       ],
@@ -278,6 +293,8 @@
       "package": ".",
       "prefixes": [
         "TestStrictAuth",
+        "TestOAuth",
+        "TestHandout",
         "TestJWTIssuance",
         "TestAuthTokenLifetime",
         "TestOwnedItem",
@@ -363,6 +380,7 @@
       "package": "./migrations",
       "prefixes": [
         "TestManualContentReview",
+        "TestHandoutMigration308",
         "TestReleaseAdditive",
         "TestCatalogPresentation307",
         "TestCatalogPresentationCommand"
@@ -384,6 +402,7 @@
       ],
       "files": [
         "frontend/e2e-local/main-flows.spec.ts",
+        "frontend/e2e-local/spell-description.spec.ts",
         "frontend/e2e-local/forge.spec.ts",
         "frontend/e2e-local/combat.spec.ts",
         "frontend/e2e-local/access.spec.ts"

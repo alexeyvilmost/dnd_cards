@@ -1,0 +1,9 @@
+**
+!campaigns/package.json
+!campaigns/package-lock.json
+!campaigns/build.mjs
+!campaigns/src/**
+!frontend/src/engine/**
+!frontend/src/campaigns/appearanceCatalog.json
+**/*.test.ts
+**/*.test.mjs

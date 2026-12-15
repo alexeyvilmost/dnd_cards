@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { createShellPrecacheTransform } from './scripts/pwa-shell.mjs'
 import { prepareMediaVariantsFromEnvironment } from './scripts/media-variants.mjs'
+import { campaignPdfAssets } from './scripts/campaign-pdf-assets.mjs'
+import { localOriginRedirect } from './scripts/local-origin.mjs'
 
 const mediaVariants = prepareMediaVariantsFromEnvironment()
 let shellDirectory = fileURLToPath(new URL('./dist', import.meta.url))
@@ -12,8 +14,10 @@ let shellDirectory = fileURLToPath(new URL('./dist', import.meta.url))
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [
+    {name:'local-auth-origin',apply:'serve',configureServer(server){server.middlewares.use(localOriginRedirect(process.env.DEV_CANONICAL_ORIGIN))}},
     {name:'pwa-shell-output-directory',configResolved(config){shellDirectory=path.resolve(config.root,config.build.outDir)}},
     react(),
+    campaignPdfAssets(),
     ...(mediaVariants.plugin ? [mediaVariants.plugin] : []),
     VitePWA({
       // Engine code and its certified release identity are one atomic client
@@ -55,7 +59,7 @@ export default defineConfig({
       workbox: {
         cleanupOutdatedCaches: true,
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//, /^\/proxy\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/campaigns-api\//, /^\/proxy\//],
         // Keep install small: app entry + Russian/Latin UI fonts. Route chunks
         // are cached only after the user opens them, so authoring, Mermaid,
         // export and 3D assets do not compete with login or the library.
@@ -107,6 +111,10 @@ export default defineConfig({
       'bagofholding.ru',
     ],
     proxy: {
+      '/campaigns-api': {
+        target: process.env.DEV_CAMPAIGNS_PROXY_TARGET || 'http://127.0.0.1:8091',
+        changeOrigin: true,
+      },
       '/api': {
         target: process.env.DEV_API_PROXY_TARGET || 'http://127.0.0.1:8080',
         changeOrigin: true,

@@ -87,6 +87,9 @@ async function characterV3Request<T>(
     return await request();
   } catch (error) {
     const status = requestStatus(error);
+    if (error instanceof ApiRequestError && status === 403 && error.code === 'item_not_available') {
+      throw new ApiRequestError('Один из выбранных предметов недоступен этому персонажу. Проверьте снаряжение и выберите доступный предмет.', status, error.code, error.field, error.requestId);
+    }
     if (status !== 401 && status !== 403) throw error;
     const accessError = new CharacterV3AccessError(
       status === 401

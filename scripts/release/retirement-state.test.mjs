@@ -3,12 +3,48 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {databaseStateFromRetirementInspection,stateWithDatabase,migrationTransition,databaseMigrationSet,requiresOldReaders} from './migration-transition.mjs';
+import {databaseStateFromRetirementInspection,stateWithDatabase,migrationTransition,databaseMigrationSet,requiresOldReaders,migrationScenarios,databaseStateFromResult} from './migration-transition.mjs';
+import {evidenceHash,compositionFingerprint,handoutsMigrationIdentity,lifecycleMigrationIdentity,presentationMigrationIdentity} from './validate-manifest.mjs';
+import {migrationRehearsalRequest} from './migration-rehearsal.mjs';
 import {validateActive,createDeploymentStore} from './deploy-state.mjs';
 import {validatePublicActive} from './active-projection.mjs';
 import {assertRetirementInspectionResult,retirementMigrationId} from './retirement-state.mjs';
 import {retirementStateUnitFixture,retirementUnitHash as h} from './retirement-state-unit-fixture.mjs';
 function ready(){const f=retirementStateUnitFixture();f.database=databaseStateFromRetirementInspection(f,f.inspection);f.retired=stateWithDatabase(f.active,f.database);return f;}
+for(const retained of [true,false])test('handouts preserve the previously adopted retirement and require exact rehearsal, retained proof '+retained,()=>{
+ const f=ready(),previous=structuredClone(f.retired);
+ const baseline=[...previous.database.baselineMigrationSet,lifecycleMigrationIdentity,presentationMigrationIdentity];
+ const installed=[...baseline,previous.database.migrationSet.at(-1)];
+ previous.manifest.migrationSet=installed;
+ if(retained){
+  previous.database.baselineMigrationSet=baseline;previous.database.migrationSet=installed;previous.database.request.expectedCurrent=installed;
+ }else delete previous.database;
+ validatePublicActive(previous);
+ const target=[...installed,handoutsMigrationIdentity],candidate={...f.executorManifest,migrationSet:target};
+ const request=migrationRehearsalRequest({active:previous,manifest:candidate});
+ assert.equal(request.kind,'handouts-after-retirement');
+ assert.equal(request.retirementProofHash,previous.database?.schemaProofHash);
+ assert.deepEqual(request.expectedCurrent,installed);
+ assert.throws(()=>migrationRehearsalRequest({active:f.retired,manifest:candidate}));
+ assert.throws(()=>migrationRehearsalRequest({active:previous,manifest:{...candidate,migrationSet:target.filter(row=>row.id!==retirementMigrationId)}}));
+ const report={status:'passed',baseline:installed,target,candidateSourceCommit:request.candidateSourceCommit,candidateInputFingerprint:request.candidateInputFingerprint,
+  backwardCompatible:true,rollbackWriters:'off',scenarios:migrationScenarios,checks:[{id:'atomic-ddl-ledger',status:'passed',schemaProofHash:h('7')}],retirementProofHash:request.retirementProofHash};
+ const bundle={reports:{additiveMigrations:report},migrationApproval:{schemaVersion:1,mode:'additive-298-300',baseline:installed,target,compositionFingerprint:compositionFingerprint(candidate),reportHash:evidenceHash(report)}};
+ const migration=migrationTransition(candidate,bundle,previous);assert.deepEqual(migration.request,request);
+ const result={schemaVersion:1,status:'verified',build:{provenance:'baked',sourceCommit:request.candidateSourceCommit,inputFingerprint:request.candidateInputFingerprint},
+  result:{status:'verified',releaseId:candidate.releaseId,schemaProofHash:h('7'),observedVersions:target.map(x=>x.id).sort(),applied:['308_handouts'],rollbackReadersSafe:true}};
+ const plan={migration,previous,desired:{manifest:candidate}},database=databaseStateFromResult(plan,result);
+ assert.deepEqual(database.retirementBaseline,previous.database);
+ const rollback=stateWithDatabase(previous,database),active=stateWithDatabase({...previous,manifest:candidate},database);
+ assert.equal(requiresOldReaders(rollback),true);assert.equal(requiresOldReaders(active),false);
+ validatePublicActive(rollback);validatePublicActive(active);
+ for(const change of [{schemaProofHash:h('9')},{applied:[retirementMigrationId]},{rollbackReadersSafe:false}])
+  assert.throws(()=>databaseStateFromResult(plan,{...result,result:{...result.result,...change}}));
+ for(const mutate of [s=>delete s.database.request.kind,s=>s.database.request.retirementProofHash=h('0'),s=>s.database.request.extra='private',
+  ...(retained?[s=>delete s.database.retirementBaseline,s=>s.database.retirementBaseline.request.extra='private']:[])]){
+  const changed=structuredClone(active);mutate(changed);assert.throws(()=>validatePublicActive(changed));
+ }
+});
 test('recorded retirement retains prior identities, exact request and baked executor while leaving application manifest unchanged',()=>{
  const f=ready();assert.equal(validateActive(f.retired),f.retired);assert.equal(validatePublicActive(f.retired),f.retired);
  assert.deepEqual(f.database.baselineMigrationSet,f.active.database.migrationSet);assert.deepEqual(f.retired.manifest,f.active.manifest);assert.deepEqual(f.database.request,f.request);

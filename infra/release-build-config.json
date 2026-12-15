@@ -16,7 +16,7 @@
     "imageJobs": true,
     "frozenCatalogs": false
   },
-  "contentManifestHash": "sha256:be7eedd05a874b0f841dae32e002522ac402fc34bc3b1e3810e7188a987438a6",
+  "contentManifestHash": "sha256:93abe2a9de1164add1a67d3d94ae6919ce17e92e11e14c290fcd3017071c47f2",
   "migrationSet": [
     {
       "id": "001_create_image_library",
@@ -1551,6 +1551,10 @@
     {
       "id": "302_retire_legacy_characters",
       "checksum": "sha256:3778107970711143adfc39ec964a8aa0081269020963d29bfded0ea367aa5dff"
+    },
+    {
+      "id": "308_handouts",
+      "checksum": "sha256:cf70aaf377ef96972419a4c2cc74230e7071ea37fd1dacb3363375eb6087aa2d"
     }
   ]
 }

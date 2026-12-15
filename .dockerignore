@@ -23,6 +23,9 @@
 !frontend/scripts/check-dice-box-assets.mjs
 !frontend/scripts/pwa-shell.mjs
 !frontend/scripts/media-variants.mjs
+!frontend/scripts/compile-layer.mjs
+!frontend/scripts/campaign-pdf-assets.mjs
+!frontend/scripts/local-origin.mjs
 !backend/animationpresentation/catalog.json
 !backend/audiopresentation/catalog.json
 !LICENSE*

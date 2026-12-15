@@ -17,11 +17,15 @@ import ContentEditorGate from './components/ContentEditorGate';
 import NotFound from './pages/NotFound';
 import MobileSuggestion from './mobile/MobileSuggestion';
 import CharacterV3AccessNotice from './components/CharacterV3AccessNotice';
+import { campaignsEnabled } from './campaigns/availability';
 
 // Ленивая загрузка страниц (code-splitting по роутам) — уменьшает основной чанк.
 const Settings = lazy(() => import('./pages/Settings'));
+const CampaignsPage = lazy(() => import('./campaigns/CampaignsPage'));
 const AccountPage = lazy(() => import('./pages/AccountPage'));
 const CardLibrary = lazy(() => import('./pages/CardLibrary'));
+const HandoutLibrary = lazy(() => import('./handouts/HandoutLibrary'));
+const HandoutBuilder = lazy(() => import('./handouts/HandoutBuilder'));
 const HomePage = lazy(() => import('./pages/HomePage'));
 const CardCreator = lazy(() => import('./pages/CardCreator'));
 const CardExport = lazy(() => import('./pages/CardExport'));
@@ -63,8 +67,6 @@ const ResourceCreator = lazy(() => import('./pages/ResourceCreator'));
 const VariableCreator = lazy(() => import('./pages/VariableCreator'));
 const ConceptCreator = lazy(() => import('./pages/ConceptCreator'));
 const ImageStudio = lazy(() => import('./pages/ImageStudio'));
-const MechanicsGuide = lazy(() => import('./pages/MechanicsGuide'));
-const EngineGuide = lazy(() => import('./pages/EngineGuide'));
 const EncounterList = lazy(() => import('./pages/EncounterList'));
 const EncounterBoard = lazy(() => import('./pages/EncounterBoard'));
 const MobileCharactersPage = lazy(() => import('./mobile/MobileCharactersPage'));
@@ -139,6 +141,7 @@ function AppContent() {
         <EntityDetailProvider>
         <ErrorBoundary resetKey={location.pathname}>
         <Suspense fallback={<div style={{ padding: '60px 24px', textAlign: 'center', color: '#a59886' }}>Загрузка…</div>}>
+        <MobileSuggestion />
         <Routes>
         {/* Публичные маршруты */}
         <Route path="/login" element={<Login />} />
@@ -172,20 +175,14 @@ function AppContent() {
         {/* Защищенные маршруты */}
         <Route path="/" element={<HomePage />} />
         <Route path="/library" element={<Layout><CardLibrary /></Layout>} />
-        <Route path="/docs/mechanics" element={
-          <ProtectedRoute>
-            <Layout>
-              <MechanicsGuide />
-            </Layout>
-          </ProtectedRoute>
-        } />
-        <Route path="/docs/engine" element={
-          <ProtectedRoute>
-            <Layout>
-              <EngineGuide />
-            </Layout>
-          </ProtectedRoute>
-        } />
+        <Route path="/handouts" element={<Layout><HandoutLibrary /></Layout>} />
+        <Route path="/handouts/new" element={<Layout><HandoutBuilder /></Layout>} />
+        <Route path="/handouts/:id" element={<Layout><HandoutBuilder /></Layout>} />
+        {campaignsEnabled() && <>
+          <Route path="/campaigns" element={<Layout workspace><CampaignsPage /></Layout>} />
+          <Route path="/campaigns/share/:token" element={<Layout workspace><CampaignsPage /></Layout>} />
+          <Route path="/campaigns/:campaignId" element={<ProtectedRoute><Layout workspace><CampaignsPage /></Layout></ProtectedRoute>} />
+        </>}
         <Route path="/encounters" element={
           <ProtectedRoute>
             <Layout>
@@ -469,7 +466,6 @@ function AppContent() {
         {/* Любой неизвестный URL — страница «не найдено» (иначе белый экран) */}
         <Route path="*" element={<NotFound />} />
       </Routes>
-        <MobileSuggestion />
         </Suspense>
         </ErrorBoundary>
         </EntityDetailProvider>

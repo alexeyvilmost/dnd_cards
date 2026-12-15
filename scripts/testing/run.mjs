@@ -16,6 +16,7 @@ import {shardPlan,assignShard,assertShardCoverage} from './shards.mjs';
 import {suiteWorkload} from './workload.mjs';
 import {assertFrontendEligibility} from '../release/ui-release-policy.mjs';
 import {safeNodeFailureDiagnostics} from './node-failure-diagnostics.mjs';
+import {runWindowsContracts} from './windows-contracts.mjs';
 import {safeVitestFailureDiagnostics} from './vitest-failure-diagnostics.mjs';
 import {supplementVitestFailureDiagnostics} from './vitest-suite-error-reporter.mjs';
 import {withBrowserFailureDiagnostics} from './browser-failure-diagnostics.mjs';
@@ -97,11 +98,11 @@ export async function runSuite(argv,{frontendPlanning}={}) {
       const diff=execFileSync('git',['diff','HEAD','--binary'],{cwd:repositoryRoot,maxBuffer:64*1024*1024,stdio:['ignore','pipe','pipe']});
       // Keep only the hash of tracked content; untracked source hashes below do
       // not read env files, user output, arbitrary artwork or local snapshots.
-      const extra=plan.changed_files.filter(file => /^(?:frontend|backend|scripts|tests|infra)\//.test(file)
+      const extra=plan.changed_files.filter(file => /^(?:frontend|backend|campaigns|scripts|tests|infra)\//.test(file)
         && /\.(?:[cm]?[jt]sx?|go|json|ya?ml|sql|ps1|sh)$/.test(file) && !/(?:^|\/)(?:node_modules|dist|output|outputs|tmp|\.env)(?:\/|$)/.test(file)
         && existsSync(path.join(repositoryRoot,file))).map(file=>({file,sha256:hash(readFileSync(path.join(repositoryRoot,file)))}));
       report.worktree={tracked_diff_sha256:hash(diff),source_files:extra};
-      report.lockfiles=Object.fromEntries(['frontend/package-lock.json','backend/go.sum'].map(file=>[file,hash(readFileSync(path.join(repositoryRoot,file)))]));
+      report.lockfiles=Object.fromEntries(['frontend/package-lock.json','campaigns/package-lock.json','backend/go.sum'].map(file=>[file,hash(readFileSync(path.join(repositoryRoot,file)))]));
       return {status:'passed'};
     });
     let {nodeFiles,vitestFiles,goGroups,scripts,browserGroups,gates,fixtureFiles}=suiteWorkload({selection,catalog,manifest,suite:args.suite,select:args.select,frontendPlanning});
@@ -119,8 +120,23 @@ export async function runSuite(argv,{frontendPlanning}={}) {
     const done=ids=>{if(args.shard)completed.push(...ids);};
     const needsStack=scripts.length>0||browserGroups.length>0||gates.length>0||fixtureFiles.length>0||nodeFiles.some(file=>file.startsWith('frontend/worker/')||file.endsWith('.integration.test.mjs'));
     // Run infrastructure tests before paying the cost of a production build.
-    const preflight=nodeFiles.filter(file=>!file.startsWith('frontend/worker/')&&!file.endsWith('.integration.test.mjs'));
-    if (preflight.length) {await check('node-contracts',()=>invokeNodeTests('node-contracts',preflight));done(preflight.map(file=>`node:${file}`));}
+    const early=nodeFiles.filter(file=>!file.startsWith('frontend/worker/')&&!file.endsWith('.integration.test.mjs'));
+    const preflight=early.filter(file=>!file.startsWith('campaigns/'));
+    const campaigns=early.filter(file=>file.startsWith('campaigns/'));
+    if (preflight.length) {
+      const runNative = files => invokeNodeTests('node-contracts',files);
+      await check('node-contracts',()=>args.mode==='local' && process.platform==='win32'
+        ? runWindowsContracts(preflight,{invoke,runNative}) : runNative(preflight));
+      done(preflight.map(file=>`node:${file}`));
+    }
+    if (campaigns.length) {
+      // Only this service needs tsx to load the shared TypeScript rules engine.
+      const cwd=path.join(repositoryRoot,'campaigns');
+      const files=campaigns.map(file=>path.relative(cwd,path.join(repositoryRoot,file)));
+      await check('campaigns-service',async()=>verifyNodeResult(await invoke('campaigns-service',process.execPath,
+        ['--import=tsx','--test','--test-reporter=tap',...files],{cwd,timeout:180_000})));
+      done(campaigns.map(file=>`node:${file}`));
+    }
     if (needsStack||goGroups.length) {
       await check('isolated-stack',async()=>{
         stack=await startTestStack({dbOnly:!needsStack,profile:'integration',isolatedBuild:Boolean(args.shard),reuseBuild:args['reuse-ui-build']===true,go:args.go,pgBin:args['pg-bin'],equipmentIntent:args.suite==='extended',initiativeOptions:args.suite==='extended',workerMirrors:args.suite==='extended',catalogBatch:args.suite==='extended',preparationCache:args.suite==='extended',performance:args.suite==='extended'});
@@ -131,9 +147,9 @@ export async function runSuite(argv,{frontendPlanning}={}) {
         // profiles are deliberately absent from this allowlist.
         for (const name of ['ACCOUNT_ADMIN_268_TEST_DSN','ANIMATION_TEST_DATABASE_URL','AUDIO_TEST_DATABASE_URL',
           'EFFECT_CLASSIFICATION_TEST_DATABASE_URL','ENTITY_REFERENCE_TEST_DATABASE_URL','ITEM_SOURCE_262_TEST_DSN',
-          'OWNED_ITEM_265_TEST_DSN','PAPER_DOCUMENT_266_TEST_DSN','ROGUELIKE_MIGRATION_TEST_DSN']) stack.env[name]=stack.database.dsn;
+          'OWNED_ITEM_265_TEST_DSN','PAPER_DOCUMENT_266_TEST_DSN','HANDOUT_TEST_DSN','ROGUELIKE_MIGRATION_TEST_DSN']) stack.env[name]=stack.database.dsn;
         report.fixture={run_id:stack.registry.runId,profile:stack.registry.fixture,artifact_hash:stack.registry.artifactHash,ui_build:stack.registry.uiBuild};
-        return {run_id:stack.registry.runId,mode:needsStack?'integration':'database-only'};
+        return {run_id:stack.registry.runId,mode:needsStack?'integration':'database-only',migrations:stack.registry.migrations};
       });
     }
     if (vitestFiles.length) await check('vitest',async()=>{
@@ -153,7 +169,7 @@ export async function runSuite(argv,{frontendPlanning}={}) {
       }
     });
     done(vitestFiles.map(file=>`vitest:${file}`));
-    const remainingNode=nodeFiles.filter(file=>!preflight.includes(file));
+    const remainingNode=nodeFiles.filter(file=>!early.includes(file));
     if (remainingNode.length) await check('worker-and-database-node',async()=>{
       if (!needsStack&&remainingNode.some(file=>file.startsWith('frontend/worker/'))) await invoke('worker-build',process.execPath,['frontend/worker/build.mjs']);
       return invokeNodeTests('worker-and-database-node',remainingNode,{env:stack?.env??environment});

@@ -1,0 +1,14 @@
+export type FileKind = 'folder' | 'page' | 'template' | 'map' | 'board' | 'asset';
+export const KIND_LABEL: Record<FileKind, string> = { folder: 'Папка', page: 'Страница', template: 'Шаблон', map: 'Карта', board: 'Дашборд', asset: 'Файл' };
+export interface Campaign { id: string; name: string; description: string; revision?: number; updated_at?: string }
+export interface MapPin { id: string; name: string; icon?: string | null; color?: string; text: string; x: number; y: number; target: string | null; hidden: boolean }
+export interface BoardNode { id: string; kind?: 'card' | 'pin'; icon?: string | null; name: string; text: string; x: number; y: number; target: string | null; image: string | null; hidden: boolean; color: string }
+export interface BoardEdge { id: string; from: string; to: string; arrow: boolean; label: string }
+export interface FileContent { markdown?: string; pins?: MapPin[]; nodes?: BoardNode[]; edges?: BoardEdge[] }
+export interface CampaignFile {
+  id: string; campaign_id: string; parent_id: string | null; kind: FileKind; name: string; icon?: string | null; hidden: boolean;
+  revision: number; content: FileContent; mime?: string; width?: number; height?: number; size?: number; updated_at: string;
+}
+export type FileSummary = Omit<CampaignFile, 'content'>;
+export interface CampaignView { campaign: Campaign; files: FileSummary[]; file_id?: string }
+export interface RollResult { total: number; dice: { sides: number; result: number }[]; text: string; command_id: string; created_at: string }

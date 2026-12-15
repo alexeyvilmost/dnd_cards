@@ -177,6 +177,7 @@ func main() {
 	api.Use(JSONBodyLimitMiddleware(2 << 20))
 	api.Use(EntityReferenceResponseMiddleware(db))
 	registerPaperDocumentRoutes(r, authService, db)
+	registerHandoutRoutes(r, authService, db)
 	{
 		// Публичные маршруты (без авторизации)
 		authRateLimit := NewFixedWindowRateLimiter(20, 10*time.Minute)

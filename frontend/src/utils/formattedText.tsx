@@ -297,6 +297,24 @@ const renderParsedNodes = (
   });
 };
 
+// Preserve formatting that spans paragraph boundaries when a print layout needs
+// a smaller paragraph gap than a full empty line. The parser remains shared.
+function formattedParagraphs(nodes: ParsedNode[]): ParsedNode[][] {
+  const paragraphs: ParsedNode[][] = [[]];
+  const append = (parts: ParsedNode[][]) => parts.forEach((part, index) => {
+    if (index > 0) paragraphs.push([]);
+    paragraphs[paragraphs.length - 1].push(...part);
+  });
+  for (const node of nodes) {
+    if (node.type === 'text') {
+      append(node.content.split(/\r?\n(?:[\t ]*\r?\n)+/).map(content => content ? [{ type: 'text', content }] : []));
+    } else if ('children' in node) {
+      append(formattedParagraphs(node.children).map(children => children.length ? [{ ...node, children }] : []));
+    } else paragraphs[paragraphs.length - 1].push(node);
+  }
+  return paragraphs;
+}
+
 interface FormattedTextProps {
   text: string;
   className?: string;
@@ -307,6 +325,8 @@ interface FormattedTextProps {
   onOpenRef?: (type: EntityRefType, id: string) => void;
   /** Use the readable physical-damage palette on dark entity surfaces. */
   onDark?: boolean;
+  /** Optional print paragraph rhythm; absent keeps the site's normal newlines. */
+  paragraphGap?: string;
 }
 
 export const FormattedText: React.FC<FormattedTextProps> = ({
@@ -317,6 +337,7 @@ export const FormattedText: React.FC<FormattedTextProps> = ({
   emptyText = 'Нет описания',
   onOpenRef,
   onDark = false,
+  paragraphGap,
 }) => {
   // По умолчанию клик по ссылке открывает деталь через глобальный хост (если он смонтирован).
   const { openEntity, disableHoverPreviews = false } = useEntityDetail();
@@ -330,7 +351,10 @@ export const FormattedText: React.FC<FormattedTextProps> = ({
 
   return (
     <span className={className} style={style}>
-      {renderParsedNodes(nodes, 'formatted', useInlineStyles, effectiveOpenRef, disableHoverPreviews, onDark)}
+      {paragraphGap === undefined ? renderParsedNodes(nodes, 'formatted', useInlineStyles, effectiveOpenRef, disableHoverPreviews, onDark)
+        : formattedParagraphs(nodes).map((part,index,parts) => <span className="ft-paragraph" key={index} style={{display:'block',marginBlockEnd:index<parts.length-1?paragraphGap:0}}>
+          {renderParsedNodes(part, `paragraph-${index}`, useInlineStyles, effectiveOpenRef, disableHoverPreviews, onDark)}
+        </span>)}
     </span>
   );
 };

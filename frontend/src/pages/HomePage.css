@@ -1,6 +1,6 @@
 .site-layout.site-layout-landing{background:#101513;color:#efe6d3;background-image:radial-gradient(ellipse at 18% 0%,#27332865,transparent 55%)}
 .site-layout-landing>header{background:#111914ed;border-color:#c9ac682b;box-shadow:none;backdrop-filter:blur(14px)}
-.site-layout-landing>header>div>div{height:68px}
+.site-layout-landing>header>div:first-child>div:first-child{height:68px}
 .site-layout-landing .site-brand{font-family:Georgia,serif;font-weight:500;color:#e6d2a4;letter-spacing:.025em}
 .site-layout-landing header nav> a,.site-layout-landing header nav>div>button,.site-layout-landing header>div>div>button,.site-layout-landing header>div>div>a:not(.site-brand){color:#c6c7b7}
 .site-layout-landing header nav> a:hover,.site-layout-landing header nav>div>button:hover{background:#d7bb7620;color:#f1dfb3}
@@ -13,7 +13,7 @@
 .home-intro p{font-size:15px;line-height:1.75;color:#a9b0a5;margin:0}
 .home-seal{position:absolute;right:35px;top:28px;width:108px;height:108px;display:grid;place-items:center;transform:rotate(12deg);border:1px solid #b79b5540;color:#ad955754;border-radius:24px;box-shadow:0 0 0 12px #cdb26a05}
 .home-seal svg{width:66px;height:66px}
-.home-tiles{display:grid;grid-template-columns:1.15fr 1fr;gap:22px}
+.home-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
 .home-tile{position:relative;isolation:isolate;overflow:hidden;min-height:370px;border:1px solid #bfa6714a;border-radius:13px;color:#f5eddb;text-decoration:none;background:#17201a;box-shadow:0 15px 40px #0003;transition:border-color .3s,box-shadow .3s;display:flex;align-items:flex-end}
 .home-tile-art{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 43%;z-index:-3;transition:transform .65s ease}
 .home-tile:hover{border-color:#d6b974a3;box-shadow:0 15px 50px #0006}
@@ -43,7 +43,7 @@
 @media(max-width:800px){.landing-main{padding:0 22px}.home-hub{padding-top:35px}.home-tiles{gap:15px}.home-tile-content{padding:24px}.home-tile h2{font-size:27px}.home-tile{min-height:350px}.home-tile-kicker{font-size:8px}.home-seal{right:5px;width:75px;height:75px}.home-seal svg{width:45px;height:45px}.home-tile-library,.home-tile-paper{min-height:420px}}
 @media(max-width:580px){.landing-main{padding:0 16px}.home-intro{padding-right:0;margin-bottom:28px}.home-intro h1{font-size:37px}.home-intro p{font-size:13px}.home-seal{display:none}.home-tiles{grid-template-columns:1fr}.home-tile{min-height:335px}.home-tile-library{min-height:380px}.home-tile-art{object-position:center 38%}.home-tile-content{padding:25px}.home-tile h2{font-size:30px}.home-footer{flex-wrap:wrap;gap:12px}.home-footer>span:nth-child(2){order:3;width:100%}.home-eyebrow{font-size:9px}}
 @media(prefers-reduced-motion:reduce){.home-tile,.home-tile-art,.home-tile-arrow{transition:none}}
-.home-tiles{grid-template-columns:1fr 1fr}
+@media(min-width:1001px){.home-tiles-with-campaigns{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .home-tile-interactive,.home-tile-runs{min-height:400px}
 .home-tile-library{grid-column:1/-1;min-height:370px;align-items:center;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}
 .home-tile-library>.home-tile-content{padding:42px;max-width:440px}
@@ -55,6 +55,6 @@
 .home-library-link svg{flex:none;opacity:.45}
 .home-library-link:hover{background:#6554374d;border-color:#ccb06a90;color:#fff1cc}
 .home-library-link:hover svg{opacity:1}
-@media(max-width:1000px){.home-tile-library{grid-template-columns:1fr;min-height:0}.home-tile-library>.home-tile-content{max-width:none;padding:30px 32px 8px}.home-tile-library h2 a{max-width:300px}.home-library-links{padding:22px 32px 32px}}
+@media(max-width:1000px){.home-tiles-with-campaigns .home-tile-runs{grid-column:1/-1}.home-tile-library{grid-template-columns:1fr;min-height:0}.home-tile-library>.home-tile-content{max-width:none;padding:30px 32px 8px}.home-tile-library h2 a{max-width:300px}.home-library-links{padding:22px 32px 32px}}
 @media(max-width:580px){.home-tiles{grid-template-columns:1fr}.home-tile-library>.home-tile-content{padding:26px 24px 12px}.home-library-links{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:12px 24px 26px}.home-library-link{padding:11px 10px;font-size:12px}}
 @media(prefers-reduced-motion:reduce){.home-library-link{transition:none}}

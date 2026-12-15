@@ -31,6 +31,25 @@ export async function waitForCardImages(container: HTMLElement): Promise<void> {
 /** ~400+ DPI при захвате карты 198×280 px (реальный размер 52.5×74.25 mm). */
 export const CARD_EXPORT_PIXEL_RATIO = 5;
 
+/** Fit only a print capture, preserving the configured font whenever it fits.
+ * The region clips at its padding box, so measure the actual visible bottom
+ * rather than subtracting decorative bottom padding a second time. */
+export function fitCardCaptureText(node: HTMLElement): void {
+  for (const text of node.querySelectorAll<HTMLElement>('[data-card-capture-text]')) {
+    const region = text.closest<HTMLElement>('[data-card-description-region]');
+    if (!region) continue;
+    let fontSize = parseFloat(getComputedStyle(text).fontSize);
+    const minimum = Math.min(7, fontSize);
+    const fits = () => text.scrollHeight <= region.getBoundingClientRect().bottom - text.getBoundingClientRect().top + 0.5
+      && text.scrollWidth <= text.clientWidth + 1;
+    while (!fits() && fontSize > minimum) {
+      fontSize = Math.max(minimum, fontSize - 0.25);
+      text.style.fontSize = `${fontSize}px`;
+    }
+    if (!fits()) throw new Error('Описание карточки не помещается в печатный формат. Уменьшите текст или выберите расширенную карточку.');
+  }
+}
+
 export async function getCardCaptureOptions(node: HTMLElement): Promise<Options> {
   await waitForCardFonts();
   await waitForCardImages(node);

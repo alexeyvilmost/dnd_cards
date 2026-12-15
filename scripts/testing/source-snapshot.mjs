@@ -11,7 +11,7 @@ export function assertCleanCICheckout(repo = repositoryRoot) {
   return {clean_checkout:true};
 }
 export function isVerificationInput(file) {
-  return (/^(?:frontend|backend|scripts|tests|infra|officials|\.github)\//.test(file)
+  return (/^(?:frontend|backend|campaigns|scripts|tests|infra|officials|\.github)\//.test(file)
     || /^(?:\.dockerignore|\.gitignore|\.gitattributes|docker-compose[^/]*\.ya?ml|package(?:-lock)?\.json)$/.test(file))
     && !/(?:^|\/)(?:node_modules|dist|outputs?|tmp|playwright-report|test-results|\.env(?:\.[^/]*)?)(?:\/|$)/.test(file)
     // rules-core/coverage contains source modules and historical contracts.

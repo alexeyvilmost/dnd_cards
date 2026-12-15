@@ -326,6 +326,11 @@
       "bytes": 8504
     },
     {
+      "path": "backend/handouts.go",
+      "sha256": "sha256:db1a504b22faba53a81c235bc8dcff792ec8835e5d0cec7f29cb7690a17eda82",
+      "bytes": 12145
+    },
+    {
       "path": "backend/image_controller.go",
       "sha256": "sha256:b865be521dbeb37cacb54df7a75bf550ad9433e2e8a5302c0e622e6882f2e1cc",
       "bytes": 25169
@@ -397,8 +402,8 @@
     },
     {
       "path": "backend/main.go",
-      "sha256": "sha256:2ad2171a04a8712403a4db5894c14a2bc87ec8e82ce52f0a0581de1b0bf621b6",
-      "bytes": 26892
+      "sha256": "sha256:caf1776662a6c10463d07cd811e7455470cbe9509117f2a0e238c4f19a0655ca",
+      "bytes": 26935
     },
     {
       "path": "backend/middleware.go",
@@ -926,6 +931,11 @@
       "bytes": 5409
     },
     {
+      "path": "backend/migrations/handouts_308.go",
+      "sha256": "sha256:cf70aaf377ef96972419a4c2cc74230e7071ea37fd1dacb3363375eb6087aa2d",
+      "bytes": 843
+    },
+    {
       "path": "backend/migrations/harden_canonical_transport.go",
       "sha256": "sha256:03e175bf57ce9bb322473e26f29228e072fc7e347e9bbe83a5da489140ebc7ce",
       "bytes": 10818
@@ -1087,8 +1097,8 @@
     },
     {
       "path": "backend/migrations/migrations.go",
-      "sha256": "sha256:81872256f8352e4156e4a02447b752711dedcab540cedcc387a8473543c56b51",
-      "bytes": 231354
+      "sha256": "sha256:daf97e087ac747fb9b19f59b349ebe2eb36308e996d5576dd7700aba166df3e1",
+      "bytes": 231575
     },
     {
       "path": "backend/migrations/monster_weapon_loadouts_247.go",
@@ -1217,13 +1227,13 @@
     },
     {
       "path": "backend/migrations/release_additive.go",
-      "sha256": "sha256:bbb3c3bf2994e5484f61a9e3388032f90ff603b3b046919d197c4d692e1e50ab",
-      "bytes": 15973
+      "sha256": "sha256:c3823279cd4ae9256bb10109f22ae72b2344cf8afdbb0d91461c2c6a50a80127",
+      "bytes": 17830
     },
     {
       "path": "backend/migrations/release_retirement.go",
-      "sha256": "sha256:4b005eda783bb7db1f24aa773c60d0a4170ba91a68d4bb7640d87cabaead5149",
-      "bytes": 10890
+      "sha256": "sha256:4f50240b37301c3608d4f32e97fbc170770b613eec31593ce5798f7b83c4cd8c",
+      "bytes": 11797
     },
     {
       "path": "backend/migrations/release_retirement_execute.go",
@@ -1232,8 +1242,8 @@
     },
     {
       "path": "backend/migrations/release_schema_proof.go",
-      "sha256": "sha256:08208deef7e9a6fd99aa4a49d4b0c78f04bda09abf4ef7f4587e9e387d445a80",
-      "bytes": 8685
+      "sha256": "sha256:31975df2769f1b80970cefeaaad49b1adbe58879766fd1b1aafe45feec85bc7c",
+      "bytes": 8774
     },
     {
       "path": "backend/migrations/repair_active_action_targeting.go",
@@ -1742,8 +1752,8 @@
     },
     {
       "path": "backend/oauth_controller.go",
-      "sha256": "sha256:6f7e87143808d805f6aed8f7ed698ce4e2fd2ea7363f47f8d33ba092f22f4a47",
-      "bytes": 6002
+      "sha256": "sha256:b00a3d506257bc34c7dbd3a86fb224b7ff839941f67d6eeec504975bbe5f587a",
+      "bytes": 6013
     },
     {
       "path": "backend/oauth_provider.go",
@@ -2086,6 +2096,11 @@
       "bytes": 4405
     },
     {
+      "path": "frontend/src/campaigns/appearanceCatalog.json",
+      "sha256": "sha256:12cd077ab0f640ec53ede081095f6a9eefdc7893f710a58fce59ee16d529b802",
+      "bytes": 1359
+    },
+    {
       "path": "frontend/src/canon/data/certified_mutable_metadata_fields.v1.json",
       "sha256": "sha256:6e69203a9c419c28a26e30b7f71644eb88f10e507277f7d4aa467f73b058c56b",
       "bytes": 612
@@ -2124,16 +2139,6 @@
       "path": "frontend/src/character/sheetCombatCertification.generated.json",
       "sha256": "sha256:2d0223520018d285250e88182d4e82df4c89cd80a3a0836e1ef580439d012c86",
       "bytes": 257511
-    },
-    {
-      "path": "frontend/src/content/engine-guide.md",
-      "sha256": "sha256:7fd49149a4aeb5dfaf3437e1f0dfe71648735f6f3da022d2f9489022889ad6b5",
-      "bytes": 81365
-    },
-    {
-      "path": "frontend/src/docs/mechanics-guide.md",
-      "sha256": "sha256:d5ca92afabe50b8640d0d4d439c90ebeed41cef3650b4e779691950d788744a4",
-      "bytes": 37827
     },
     {
       "path": "frontend/src/engine/data/combatPassivePresentation.json",

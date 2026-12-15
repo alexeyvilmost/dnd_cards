@@ -1,0 +1,24 @@
+{
+  "name": "bag-of-holding-campaigns",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.15"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node dist/server.mjs",
+    "dev": "npm run build && npm start",
+    "test": "node --import=tsx --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "express": "5.3.0",
+    "multer": "2.4.0",
+    "sharp": "0.35.5"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "tsx": "4.23.15"
+  }
+}

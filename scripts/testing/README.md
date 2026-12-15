@@ -1,6 +1,8 @@
 # Изолированный локальный тестовый стенд
 
-Из корня репозитория, при установленных зависимостях frontend, Go и PostgreSQL 17:
+Из корня репозитория при установленных зависимостях frontend и campaigns, Go и PostgreSQL 17.
+Для первого запуска выполните `npm --prefix frontend ci --ignore-scripts` и `npm --prefix campaigns ci --ignore-scripts --include=dev`.
+Проверки кампаний работают с временной SQLite и локальным HTTP в процессе теста, без доступа к рабочему тому Docker.
 
 ```text
 node scripts/testing/stack.mjs --profile integration -- node scripts/testing/check-api.mjs
@@ -9,6 +11,20 @@ node scripts/testing/stack.mjs --profile integration -- node scripts/testing/che
 Команда создаёт новый PostgreSQL cluster/database, собирает backend, worker и production frontend, проверяет readiness, запускает сценарий и убирает только свои процессы и БД. Логи и несекретный registry остаются в `outputs/testing/runs/test_<id>/`. Полный body API, пароли, JWT и DSN в registry не записываются. `--reuse-ui-build` явно разрешает уже собранный frontend; его hash и факт повторного использования попадают в registry. `--performance` включает opt-in метрики API/worker для OBS-01.
 
 На Windows поддержаны установленные инструменты в `%LOCALAPPDATA%/dnd-cards-dev/tools`; на других системах — инструменты из PATH. При необходимости задайте `TEST_PG_BIN` (каталог PostgreSQL) и `TEST_GO` (полный путь к Go). Они не являются адресами подключений. Запуск `initdb` от root на Linux не поддерживается PostgreSQL: нужен обычный пользователь. Сервисы и PostgreSQL слушают `127.0.0.1` на выделенных свободных портах. Пароли генерируются на один запуск; приложение запускается из каталога запуска с очищенным окружением, поэтому рабочий `.env` не читается.
+
+## Проверки core на Windows
+
+Запустите Docker Desktop в режиме Linux containers, затем выполните из корня проекта:
+
+```powershell
+node scripts/testing/run.mjs --suite core
+```
+
+Для проверок прав доступа Linux в `first-adoption-recovery-host.test.mjs` и `reviewed-deployment-refusal.test.mjs` runner использует локальный Docker через `docker_engine`. Нужны системный `tar.exe`, зависимости frontend и образ Node из `infra/release-build-config.json`. При первом запуске Docker загрузит отсутствующий образ по digest. Если выбранные группы не содержат этих файлов, для них этот контейнер не запускается.
+
+В контейнер через стандартный ввод поступают только исходники зависимостей тестов и их фикстуры. Рабочее дерево не монтируется, сеть отключена, временные файлы лежат в памяти. Остальные проверки выполняются как обычно. Нативный и Linux-отчёты TAP проверяются отдельно. Ошибка запуска Docker, пропуск или отсутствие тестов останавливают прогон.
+
+В каталоге запуска `outputs/testing/suites/<id>/` смотрите `node-contracts.log` для Windows и `node-contracts-linux.log` для Linux. Итог `node-contracts` в `report.json` учитывает оба запуска, а `result.linux` содержит список файлов, образ и число проверок в контейнере.
 
 ## Явные профили данных
 

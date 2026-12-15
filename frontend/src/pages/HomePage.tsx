@@ -1,6 +1,8 @@
-import { ArrowUpRight, BookOpen, Dices, Users } from 'lucide-react';
+import { ArrowUpRight, BookOpen, Compass, Dices, Users } from 'lucide-react';
+import { useEffect } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import Layout from '../components/Layout';
+import { campaignsEnabled } from '../campaigns/availability';
 import './HomePage.css';
 
 // Preserve links to the former root catalog without redirecting a plain home URL.
@@ -24,6 +26,8 @@ const librarySections = [
 
 export default function HomePage() {
   const location = useLocation();
+  const withCampaigns = campaignsEnabled();
+  useEffect(() => { document.title = 'Bag of Holding — всё для приключения'; }, []);
   if ([...new URLSearchParams(location.search).keys()].some(key => catalogParams.has(key))) {
     return <Navigate replace to={`/library${location.search}${location.hash}`} />;
   }
@@ -33,7 +37,7 @@ export default function HomePage() {
       <p>Найдите нужное заклинание, создайте героя<br className="home-desktop-break" /> и отправляйтесь навстречу неизвестному.</p>
       <span className="home-seal" aria-hidden="true"><Dices strokeWidth={1} /></span>
     </div>
-    <div className="home-tiles">
+    <div className={withCampaigns ? 'home-tiles home-tiles-with-campaigns' : 'home-tiles'}>
       <section className="home-tile home-tile-library" aria-labelledby="home-library-title">
         <img className="home-tile-art" src="/images/home/library.jpg" alt="" loading="eager" />
         <div className="home-tile-shade" />
@@ -58,6 +62,11 @@ export default function HomePage() {
           </div>
         </div>
       </section>
+      {withCampaigns && <Link to="/campaigns" className="home-tile home-tile-campaigns">
+        <img className="home-tile-art" src="/images/home/campaigns.jpg" alt="" loading="lazy" />
+        <div className="home-tile-shade" /><span className="home-tile-arrow"><ArrowUpRight /></span>
+        <div className="home-tile-content"><span className="home-tile-kicker"><Compass size={17} /> ВАШ МИР ЗА ШИРМОЙ</span><h2>Кампании</h2><p>Карты с пинами, истории и тайны.<br />Подготовьте мир к следующей встрече.</p><span className="home-tile-footnote">Вики мира · Доски связей · Секреты мастера</span></div>
+      </Link>}
       <Link to="/roguelike" className="home-tile home-tile-runs">
         <img className="home-tile-art" src="/images/home/runs.jpg" alt="" loading="lazy" />
         <div className="home-tile-shade" /><span className="home-tile-arrow"><ArrowUpRight /></span>

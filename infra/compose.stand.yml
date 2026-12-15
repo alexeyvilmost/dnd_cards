@@ -1,0 +1,166 @@
+name: dnd-cards-stand
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: stand
+      POSTGRES_PASSWORD: ${STAND_DB_PASSWORD:?Set STAND_DB_PASSWORD in infra/.env.local}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U stand -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks: [app]
+
+  worker-artifacts-init:
+    image: alpine:3.22
+    command: [sh, -c, "chown 1000:1000 /artifacts"]
+    volumes:
+      - rules_artifacts:/artifacts
+    networks: [app]
+
+  rules-worker:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.rules-worker
+    environment:
+      PORT: "8090"
+      RELEASE_COMMIT: ${STAND_SOURCE_COMMIT:?Set STAND_SOURCE_COMMIT in infra/.env.local}
+      RELEASE_ID: stand
+      RULES_WORKER_TOKEN: ${STAND_WORKER_TOKEN:?Set STAND_WORKER_TOKEN in infra/.env.local}
+      RULES_ARTIFACTS_DIR: /artifacts
+    volumes:
+      - rules_artifacts:/artifacts
+    depends_on:
+      worker-artifacts-init: {condition: service_completed_successfully}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:8090/health').then(async response => {
+            const body = await response.json();
+            if (!response.ok || body.status !== 'ok' || body.component !== 'rulesWorker' ||
+                !body.artifactHash || body.releaseCommit !== process.env.RELEASE_COMMIT) process.exit(1);
+          }).catch(() => process.exit(1))
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    networks: [app]
+
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    environment:
+      PORT: "8080"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: stand
+      DB_PASSWORD: ${STAND_DB_PASSWORD:?Set STAND_DB_PASSWORD in infra/.env.local}
+      DB_NAME: dnd_cards
+      DB_SSLMODE: disable
+      CORS_ALLOWED_ORIGINS: http://${STAND_BIND_IP:-192.168.1.3}:3000
+      JWT_SECRET: ${STAND_JWT_SECRET:?Set STAND_JWT_SECRET in infra/.env.local}
+      RULES_WORKER_URL: http://rules-worker:8090
+      RULES_WORKER_TOKEN: ${STAND_WORKER_TOKEN:?Set STAND_WORKER_TOKEN in infra/.env.local}
+      RELEASE_COMMIT: ${STAND_SOURCE_COMMIT:?Set STAND_SOURCE_COMMIT in infra/.env.local}
+      RELEASE_ID: stand
+      OPENAI_API_KEY: ${STAND_OPENAI_API_KEY:-}
+    depends_on:
+      postgres: {condition: service_healthy}
+      rules-worker: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/api/health]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+    restart: unless-stopped
+    networks: [app]
+
+  campaigns:
+    build:
+      context: ..
+      dockerfile: campaigns/Dockerfile
+    environment:
+      PORT: "8090"
+      HOST: 0.0.0.0
+      BAG_API_URL: http://backend:8080
+      CAMPAIGNS_DATA_DIR: /data
+    volumes:
+      - campaigns_data:/data
+    depends_on:
+      backend: {condition: service_healthy}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:8090/campaigns-api/health').then(async response => {
+            const body = await response.json();
+            if (!response.ok || body.status !== 'ok' || body.service !== 'campaigns') process.exit(1);
+          }).catch(() => process.exit(1))
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    networks: [app]
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_URL: ""
+    environment:
+      PORT: "3000"
+      CAMPAIGNS_ENABLED: "1"
+      RELEASE_COMMIT: ${STAND_SOURCE_COMMIT:?Set STAND_SOURCE_COMMIT in infra/.env.local}
+      RELEASE_ID: stand
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:3000/health]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    networks: [app]
+
+  gateway:
+    image: nginx:alpine
+    ports:
+      - "${STAND_BIND_IP:-192.168.1.3}:3000:8080"
+    volumes:
+      - ./nginx.stand.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      backend: {condition: service_healthy}
+      campaigns: {condition: service_healthy}
+      frontend: {condition: service_healthy}
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          wget -qO- http://127.0.0.1:8080/health | grep -qx 'ok' &&
+          wget -qO- http://127.0.0.1:8080/api/health | grep -q '"component":"backend"' &&
+          wget -qO- http://127.0.0.1:8080/campaigns-api/health | grep -q '"service":"campaigns"'
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    networks: [app]
+
+networks:
+  app:
+
+volumes:
+  database:
+  campaigns_data:
+  rules_artifacts:

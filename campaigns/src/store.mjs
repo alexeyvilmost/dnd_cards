@@ -1,0 +1,55 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+export function openStore(directory) {
+  mkdirSync(directory, { recursive: true });
+  const db = new DatabaseSync(join(directory, 'campaigns.sqlite'), { timeout: 5000 });
+  db.exec(`
+    PRAGMA journal_mode=WAL;
+    PRAGMA foreign_keys=ON;
+    CREATE TABLE IF NOT EXISTS campaigns (
+      id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+      revision INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS campaigns_owner ON campaigns(owner);
+    CREATE TABLE IF NOT EXISTS files (
+      id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL REFERENCES campaigns(id), parent_id TEXT,
+      kind TEXT NOT NULL CHECK(kind IN ('folder','page','template','map','board','asset')),
+      name TEXT NOT NULL, hidden INTEGER NOT NULL DEFAULT 0, content TEXT NOT NULL DEFAULT '{}',
+      blob TEXT, mime TEXT, size INTEGER NOT NULL DEFAULT 0, width INTEGER, height INTEGER,
+      revision INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS files_campaign ON files(campaign_id, deleted);
+    CREATE TABLE IF NOT EXISTS shares (
+      token_hash TEXT PRIMARY KEY, campaign_id TEXT NOT NULL REFERENCES campaigns(id), file_id TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS versions (
+      file_id TEXT NOT NULL REFERENCES files(id), revision INTEGER NOT NULL, snapshot TEXT NOT NULL,
+      created_at TEXT NOT NULL, PRIMARY KEY(file_id, revision)
+    );
+    CREATE TABLE IF NOT EXISTS rolls (
+      command_id TEXT NOT NULL, actor TEXT NOT NULL, file_id TEXT NOT NULL REFERENCES files(id),
+      formula TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT NOT NULL,
+      PRIMARY KEY(command_id, actor)
+    );
+  `);
+  // Add presentation metadata without modifying content, revisions or snapshots.
+  if (!db.prepare('PRAGMA table_info(files)').all().some(column => column.name === 'icon')) db.exec('ALTER TABLE files ADD COLUMN icon TEXT');
+  db.exec('PRAGMA user_version=2');
+  return db;
+}
+
+export function transaction(db, operation) {
+  db.exec('BEGIN IMMEDIATE');
+  try { const result = operation(); db.exec('COMMIT'); return result; }
+  catch (error) { db.exec('ROLLBACK'); throw error; }
+}
+
+export function unpack(row) {
+  if (!row) return null;
+  const { blob: _blob, deleted: _deleted, ...file } = row;
+  return { ...file, hidden: !!row.hidden, content: JSON.parse(row.content) };
+}

@@ -31,6 +31,8 @@ const cases = [
   ['root dockerignore', '.dockerignore', manifest.components],
   ['unknown source', 'shared/new-runtime.ts', manifest.components],
   ['doc', 'docs/example.md', []],
+  ['repository instructions', 'AGENT.md', []],
+  ['deployment guide', 'DEPLOYMENT.md', []],
   ['shipped raw doc', 'frontend/src/docs/mechanics.md', ['frontend', 'worker']],
   ['local output', 'output/art/image.png', []],
 ];

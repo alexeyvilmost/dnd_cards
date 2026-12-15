@@ -35,7 +35,7 @@ export default function LibrarySidebar({ active, onSelectContent }: {
   const selectSection = (id: string) => {
     const section = LIBRARY_CATALOG.find(item => item.id === id)?.id;
     if (!section || section === active) return;
-    if (section !== 'monsters' && onSelectContent) onSelectContent(section);
+    if (section !== 'monsters' && section !== 'handouts' && onSelectContent) onSelectContent(section);
     else navigate(librarySectionPath(section));
   };
   return <aside className="library-sidebar" data-collapsed={collapsed}>

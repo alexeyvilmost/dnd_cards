@@ -139,8 +139,7 @@ test('release source fingerprint covers canonical data and every non-TypeScript 
   const requiredInputs = [
     'officials/canon/prod-snapshot/index.json',
     'frontend/src/pages/CharacterForge.css',
-    'frontend/src/content/engine-guide.md',
-    'frontend/src/docs/mechanics-guide.md',
+    'frontend/public/fonts/open-sans/open-sans-cyrillic-400-normal.woff2',
     'frontend/src/utils/fixtures/ttg-skeleton.html',
     'frontend/nginx.conf.template',
     'frontend/start.sh',

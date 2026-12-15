@@ -68,7 +68,7 @@ export function writerPolicyFields(previous,config) {
   return previous && Object.hasOwn(previous,'writerPolicy') || Object.hasOwn(config,'writerPolicy')
     ? {writerPolicy:writerPolicy(config)} : {};
 }
-// Only the reviewed nullable lifecycle expansion keeps the existing writer
+// Only the reviewed standalone expansions keep the existing writer
 // formats unchanged. This allows building a candidate, never authorizes cutover:
 // planDeployment still requires the exact-image migration approval and all
 // cross-image writer, retained-history, pending/retry and rollback outcomes.
@@ -91,6 +91,15 @@ export function presentationWriterExpansion(candidate,previous) {
   && baseline.every(row=>target.some(other=>json(other)===json(row)))
   && target.some(row=>json(row)===json(presentationMigrationIdentity));
 }
+export const handoutsMigrationIdentity = Object.freeze({id:'308_handouts',checksum:'sha256:cf70aaf377ef96972419a4c2cc74230e7071ea37fd1dacb3363375eb6087aa2d'});
+export function handoutsWriterExpansion(candidate,previous) {
+  if(!candidate||!previous||json(writerPolicy(candidate))!==json(writerPolicy(previous)))return false;
+  const baseline=previous.migrationSet;
+  return Array.isArray(baseline)&&!baseline.some(row=>row.id===handoutsMigrationIdentity.id)
+    && ['298_compact_command_receipts','299_frozen_combat_catalogs','300_image_jobs'].every(id=>baseline.some(row=>row.id===id&&hashPattern.test(row.checksum)))
+    && [lifecycleMigrationIdentity,presentationMigrationIdentity].every(identity=>baseline.some(row=>json(row)===json(identity)))
+    && json(candidate.migrationSet)===json([...baseline,handoutsMigrationIdentity]);
+}
 export function validateWriterTransition(candidate, previous, retirementActive) {
   const policy=writerPolicy(candidate);
   if(previous)writerPolicy(previous);
@@ -98,7 +107,7 @@ export function validateWriterTransition(candidate, previous, retirementActive) 
   if(policy.compactReceipts || policy.imageJobs) {
     if(!previous || candidate.previousReleaseId!==previous.releaseId) throw Error('Enabled writers require a verified manifest predecessor; legacy adoption is forbidden');
     for(const key of ['apiProtocolVersion','workerProtocolVersion','supportedWorldSchemaVersions']) if(json(candidate[key])!==json(previous[key])) throw Error('Enabled writer policy requires the same schema and migration identities');
-    if(json(candidate.migrationSet)!==json(previous.migrationSet)&&!lifecycleWriterExpansion(candidate,previous)&&!presentationWriterExpansion(candidate,previous)){
+    if(json(candidate.migrationSet)!==json(previous.migrationSet)&&!lifecycleWriterExpansion(candidate,previous)&&!presentationWriterExpansion(candidate,previous)&&!handoutsWriterExpansion(candidate,previous)){
       if(!retirementActive||json(retirementActive.manifest)!==json(previous))throw Error('Enabled writer policy requires the same schema and migration identities');
       const database=validateRetirementDatabaseState(retirementActive);
       if(json(database.baselineMigrationSet)!==json(previous.migrationSet)||json(database.migrationSet)!==json(candidate.migrationSet))throw Error('Writer transition must declare exactly the already recorded retirement');
@@ -119,10 +128,11 @@ export function validateManifest(manifest) {
   }
   return manifest;
 }
-export const additiveMigrationIDs=new Set(['298_compact_command_receipts','299_frozen_combat_catalogs','300_image_jobs','301_character_lifecycle','307_catalog_presentation']);
+export const additiveMigrationIDs=new Set(['298_compact_command_receipts','299_frozen_combat_catalogs','300_image_jobs','301_character_lifecycle','307_catalog_presentation',handoutsMigrationIdentity.id]);
 export function validateMigrationSet(rows){
   checkSchema(rows,{type:'array',items:{$ref:'#/$defs/migrationIdentity'}});
   if(new Set(rows.map(row=>row.id)).size!==rows.length)throw Error('Duplicate migration ID');
+  if(rows.some(row=>row.id===handoutsMigrationIdentity.id&&json(row)!==json(handoutsMigrationIdentity)))throw Error('Exact handouts migration identity required');
   const observed=rows.filter(row=>row.kind==='observed-id-only');
   if(new Set(observed.map(row=>row.observationHash)).size>1||observed.some(row=>additiveMigrationIDs.has(row.id)))throw Error('Observed migration identities must bind one historical observation; additive source checksums required');
   return rows;

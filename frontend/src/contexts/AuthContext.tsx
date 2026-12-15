@@ -9,6 +9,7 @@ import {
 } from '../api/authSession';
 import type { User, AuthRequest, RegisterRequest } from '../types';
 import { completeOAuth, hasOAuthCallback } from '../auth/oauth';
+import { campaignsEnabled } from '../campaigns/availability';
 
 interface AuthContextType {
   user: User | null;
@@ -124,6 +125,11 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   };
 
   const logout = () => {
+    // Media elements use a separate HttpOnly session in the campaigns service.
+    // Clear it alongside the shared account; an unavailable service must not block logout.
+    if (campaignsEnabled()) {
+      void fetch('/campaigns-api/session', { method: 'DELETE', credentials: 'same-origin' }).catch(() => {});
+    }
     setOAuthError(null);
     setOAuthReturnPath(null);
     clearApiCache();

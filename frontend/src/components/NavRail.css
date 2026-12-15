@@ -276,6 +276,8 @@
   }
   .navrail--dock-bottom .navrail-track::-webkit-scrollbar { display: none; }
   .navrail--dock-bottom .navrail-item { scroll-snap-align: center; }
+  .forge-rail.navrail--dock-bottom .navrail-item { flex: 0 0 106px; }
+  .forge-rail.navrail--dock-bottom .navrail-label { white-space: normal; overflow-wrap: anywhere; }
 
   /* Хост-контейнер с нижним таб-баром: резервируем место, чтобы фиксированный
      бар не перекрывал последние элементы (конструкторы, библиотека). */

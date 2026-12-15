@@ -17,6 +17,11 @@ export function backupFile(root, relative) {
   if (!result.startsWith(path.resolve(root) + path.sep) || realpathSync(result) !== result || !lstatSync(result).isFile()) throw Error('Backup file must be an owned regular file');
   return result;
 }
+export async function verifyBackupFile(directory, file) {
+  const absolute = backupFile(directory, file.path);
+  if (!hashPattern.test(file.sha256) || !Number.isSafeInteger(file.bytes) || file.bytes <= 0
+    || lstatSync(absolute).size !== file.bytes || await checksum(absolute) !== file.sha256) throw Error('Backup file missing, empty or corrupt');
+}
 export async function verifyBackup(directory) {
   const manifest = JSON.parse(readFileSync(backupFile(directory, 'backup.json'), 'utf8'));
   if (manifest.schemaVersion !== 1 || manifest.kind !== 'release-backup' || manifest.status !== 'captured'
@@ -24,18 +29,14 @@ export async function verifyBackup(directory) {
     || manifest.artifactInventoryComplete !== true || !Array.isArray(manifest.referencedArtifactHashes)
     || manifest.referencedArtifactHashes.some(value => !hashPattern.test(value))
     || new Set(manifest.files.map(file => file.path)).size !== manifest.files.length) throw Error('Incomplete backup manifest');
-  for (const file of manifest.files) {
-    const absolute = backupFile(directory, file.path);
-    if (!hashPattern.test(file.sha256) || !Number.isSafeInteger(file.bytes) || file.bytes <= 0
-      || lstatSync(absolute).size !== file.bytes || await checksum(absolute) !== file.sha256) throw Error('Backup file missing, empty or corrupt');
-  }
+  for (const file of manifest.files) await verifyBackupFile(directory, file);
   if (manifest.files.filter(file => file.category === 'database').length !== 1) throw Error('One database snapshot required');
   for (const hash of manifest.referencedArtifactHashes) if (!manifest.files.some(file => file.category === 'rules-artifact' && file.sha256 === hash)) throw Error('Referenced executable artifact missing');
   if (!manifest.files.some(file => file.category === 'media-manifest')) throw Error('Media reference inventory required');
   await verifyBackupSourceReleases(directory,manifest.sourceReleaseReferences??[],manifest.sourceReleases??[],manifest.files);
   return manifest;
 }
-export async function verifyDeploymentBackup(directory, releaseManifest, {now, maximumAgeMs = deploymentBackupMaximumAgeMs} = {}) {
+export async function readVerifiedDeploymentBackup(directory, releaseManifest, {now, maximumAgeMs = deploymentBackupMaximumAgeMs} = {}) {
   if (!Number.isSafeInteger(maximumAgeMs) || maximumAgeMs <= 0 || maximumAgeMs > deploymentBackupMaximumAgeMs
     || now !== undefined && !Number.isSafeInteger(now)) throw Error('Bounded backup verification clock and age required');
   const manifest = await verifyBackup(directory);
@@ -44,7 +45,10 @@ export async function verifyDeploymentBackup(directory, releaseManifest, {now, m
   const verifiedAt = now === undefined ? Date.now() : now;
   if (manifest.releaseManifestHash !== evidenceHash(releaseManifest) || verifiedAt - Date.parse(manifest.createdAt) > maximumAgeMs
     || !Number.isFinite(Date.parse(manifest.createdAt)) || Date.parse(manifest.createdAt) > verifiedAt) throw Error('Fresh backup of active release required');
-  return verifyOriginalRestoreProof(directory, releaseManifest, manifest);
+  return {manifest, proof: verifyOriginalRestoreProof(directory, releaseManifest, manifest)};
+}
+export async function verifyDeploymentBackup(directory, releaseManifest, options) {
+  return (await readVerifiedDeploymentBackup(directory, releaseManifest, options)).proof;
 }
 function verifyOriginalRestoreProof(directory, releaseManifest, manifest) {
   const report = JSON.parse(readFileSync(backupFile(directory, 'restore-report.json'), 'utf8'));

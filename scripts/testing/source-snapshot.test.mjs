@@ -5,6 +5,12 @@ import {execFileSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {captureSourceSnapshot, verifySourceSnapshot, isVerificationInput, assertCleanCICheckout} from './source-snapshot.mjs';
+test('campaign service, its lockfile and tests participate in source stability', () => {
+  for (const file of ['src/server.mjs','package-lock.json','test/service.test.mjs']) {
+    assert.equal(isVerificationInput('campaigns/'+file),true);
+  }
+  assert.equal(isVerificationInput('campaigns/node_modules/tsx/package.json'),false);
+});
 
 test('source receipt detects changed, removed and newly added inputs, excluding generated output', () => {
   const directory=mkdtempSync(path.join(tmpdir(),'source-receipt-'));

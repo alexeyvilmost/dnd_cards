@@ -11,10 +11,31 @@ import {retirementStateUnitFixture} from './retirement-state-unit-fixture.mjs';
 import {retirementDatabaseStateFromInspection} from './retirement-state.mjs';
 import {writerCompatibilityRequirements} from './validate-manifest.mjs';
 import {retirementWriterBaseline} from './candidate-rehearsal.mjs';
-import {presentationWriterExpansion,presentationMigrationIdentity} from './validate-manifest.mjs';
+import {presentationWriterExpansion,presentationMigrationIdentity,handoutsWriterExpansion,handoutsMigrationIdentity,validateMigrationSet} from './validate-manifest.mjs';
 import {assertMigrationWriterPolicy} from './writer-environment.mjs';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+
+test('only the exact handouts source can expand an adopted writer baseline without changing formats',()=>{
+ const source=readFileSync(new URL('../../backend/migrations/handouts_308.go',import.meta.url),'utf8').replaceAll('\r\n','\n');
+ const config=JSON.parse(readFileSync(new URL('../../infra/release-build-config.json',import.meta.url),'utf8'));
+ assert.equal(handoutsMigrationIdentity.checksum,'sha256:'+createHash('sha256').update(source).digest('hex'));
+ assert.deepEqual(config.migrationSet.find(row=>row.id==='308_handouts'),handoutsMigrationIdentity);
+ const f=pair(on,on),previous=structuredClone(f.active.manifest),candidate=structuredClone(f.candidate);
+ previous.migrationSet=config.migrationSet.filter(row=>row.id!=='308_handouts');
+ candidate.migrationSet=[...previous.migrationSet,{...handoutsMigrationIdentity}];
+ assert.ok(handoutsWriterExpansion(candidate,previous));
+ assert.deepEqual(validateWriterTransition(candidate,previous),on);
+ const plan={previous:{manifest:previous},desired:{manifest:candidate},migration:{mode:'additive-298-300',approvalHash:hash('a'),added:[handoutsMigrationIdentity],baseline:previous.migrationSet,target:candidate.migrationSet}};
+ const env=['DB_COMPACT_RECEIPTS=1','DB_FROZEN_CATALOGS=0','IMAGE_JOBS_ENABLED=1'];
+ assertMigrationWriterPolicy(env,plan);
+ const bad=structuredClone(plan);bad.migration.added[0].checksum=hash('f');assert.throws(()=>assertMigrationWriterPolicy(env,bad));
+ for(const mutate of [m=>m.migrationSet.at(-1).checksum=hash('f'),m=>m.migrationSet.splice(-2,1),m=>m.migrationSet.push({id:'309_unreviewed',checksum:hash('f')}),m=>m.writerPolicy.imageJobs=false]){
+  const changed=structuredClone(candidate);mutate(changed);assert.throws(()=>validateWriterTransition(changed,previous));
+ }
+ assert.throws(()=>validateMigrationSet([{...handoutsMigrationIdentity,checksum:hash('f')}]));
+ assert.throws(()=>validateMigrationSet([{id:'308_handouts',kind:'observed-id-only',observationHash:hash('f')}]));
+});
 
 test('presentation expansion binds complete standalone DDL and retains writer proofs and history',()=>{
  const sql=readFileSync(new URL('../../backend/migrations/catalog_presentation_schema_307.sql',import.meta.url),'utf8').replaceAll('\r\n','\n');

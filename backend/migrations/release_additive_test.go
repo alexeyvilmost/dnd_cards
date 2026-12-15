@@ -17,6 +17,7 @@ func releaseFixture(t *testing.T) (*sql.DB, ReleaseMigrationRequest) {
 func releaseFixtureOn(t *testing.T, db *sql.DB) (*sql.DB, ReleaseMigrationRequest) {
 	t.Helper()
 	_, err := db.Exec(`CREATE TABLE schema_migrations(version varchar(255) PRIMARY KEY,description text,executed_at timestamptz DEFAULT NOW());
+	CREATE TABLE users(id uuid PRIMARY KEY);
 	CREATE TABLE roguelike_command_receipts(id integer PRIMARY KEY,response jsonb NOT NULL);
 	CREATE TABLE character_runtime_commands(id integer PRIMARY KEY,response jsonb NOT NULL);
 	CREATE TABLE roguelike_runs(id integer PRIMARY KEY,user_id uuid NOT NULL);
@@ -184,6 +185,9 @@ func TestReleaseAdditiveInspectIsReadOnlyAndRejectsTamperedProof(t *testing.T) {
 		"row_security":            `ALTER TABLE image_jobs ENABLE ROW LEVEL SECURITY`,
 		"unexpected_trigger":      `CREATE TRIGGER unexpected BEFORE UPDATE ON image_jobs FOR EACH ROW EXECUTE FUNCTION reject_frozen_catalog_mutation()`,
 		"constraint":              `ALTER TABLE image_jobs DROP CONSTRAINT image_jobs_state_check; ALTER TABLE image_jobs ADD CONSTRAINT image_jobs_state_check CHECK(state<>'')`,
+		"handout_fk":              `ALTER TABLE handouts DROP CONSTRAINT handouts_owner_id_fkey`,
+		"handout_column":          `ALTER TABLE handouts ALTER COLUMN revision SET DEFAULT 2`,
+		"handout_index":           `DROP INDEX handouts_public_updated`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			db, request := releaseFixture(t)

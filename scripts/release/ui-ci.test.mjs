@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';import path from 'node:path';
-import {loadPublishedUIPlanning,githubReader} from './ui-ci.mjs';import {githubMetadataDiagnostic} from './github-metadata.mjs';import {prepareDispatchedBuild} from './ui-release-plan.mjs';
+import {loadPublishedUIPlanning,githubReader,verificationOnlyPlanning} from './ui-ci.mjs';import {githubMetadataDiagnostic} from './github-metadata.mjs';import {prepareDispatchedBuild} from './ui-release-plan.mjs';
+import {selectCISuite} from '../testing/ci-policy.mjs';
 import {selectLatestDeployedRun} from './deployed-baseline.mjs';import {assembleCandidateManifest} from './ci-release.mjs';
 import {createUIProofProjection} from './ui-proof-projection.mjs';import {runtimeCompatibilityHash} from './ui-release-policy.mjs';import {safeExecutionEnvironment} from './ui-execution-profile.mjs';
 import {evidenceHash} from './validate-manifest.mjs';import {fixture,recordsFor,publishedFor} from './ui-planning-unit-fixture.mjs';import {uiFixture} from './ui-release-unit-fixture.mjs';
@@ -8,6 +9,31 @@ import {retirementStateUnitFixture} from './retirement-state-unit-fixture.mjs';
 import {retirementDatabaseStateFromInspection} from './retirement-state.mjs';
 import {projectRetirementObservation,retirementBaselineReceipt} from './retirement-projection.mjs';
 import {createDeploymentStore} from './deploy-state.mjs';
+const selectiveMain={FRONTEND_SELECTIVE_ENABLED:'true',GITHUB_EVENT_NAME:'push',GITHUB_REF:'refs/heads/main'};
+test('only failed deployment evidence can schedule verification without release eligibility',()=>{
+ for(const [discovery,download,binding,reason] of [
+  ['failure','skipped','skipped','deployment-discovery-failed'],
+  ['success','failure','skipped','deployment-download-failed'],
+  ['success','success','failure','deployment-binding-failed'],
+  ['success','skipped','failure','deployment-binding-failed'],
+ ]){
+  const planning=verificationOnlyPlanning({...selectiveMain,DISCOVERY_OUTCOME:discovery,DOWNLOAD_OUTCOME:download,BINDING_OUTCOME:binding});
+  assert.deepEqual(planning,{eligibility:{kind:'full',requiredTier:'extended',reason},releaseBlocked:true});
+  assert.equal(selectCISuite({},{eventName:'push',frontendPlanning:planning.eligibility.kind==='frontend-only'?planning:undefined}),'extended');
+ }
+ const failure={...selectiveMain,DISCOVERY_OUTCOME:'failure',DOWNLOAD_OUTCOME:'skipped',BINDING_OUTCOME:'skipped'};
+ for(const override of [{GITHUB_EVENT_NAME:'workflow_dispatch'},{GITHUB_EVENT_NAME:'pull_request'},{GITHUB_REF:'refs/heads/another'},
+  {FRONTEND_SELECTIVE_ENABLED:'false'},{DISCOVERY_OUTCOME:'cancelled'},{DISCOVERY_OUTCOME:undefined},
+  {DISCOVERY_OUTCOME:'success',DOWNLOAD_OUTCOME:'success',BINDING_OUTCOME:'success'},{BINDING_OUTCOME:'success'}]){
+  assert.throws(()=>verificationOnlyPlanning({...failure,...override}),/requires a selective push|explicit failure/);
+ }
+});
+test('an unsuccessful latest deployment remains fatal to actual release planning',async t=>{
+ const f=await setup(t);
+ f.raw.conclusion='failure';f.job.conclusion='failure';
+ await assert.rejects(selectLatestDeployedRun(f.get,{repository:f.options().repository}),/recovery is required/);
+ await assert.rejects(prepareDispatchedBuild({...f.options(),suiteReport:{suite:'extended'}},{get:f.get}),/recovery is required/);
+});
 async function setup(t,{suiteManifest={groups:[],legacy_manual:[]},files={}}={}){
  const f=fixture(t);mkdirSync(path.join(f.repo,'tests'));writeFileSync(path.join(f.repo,'tests/suites.json'),JSON.stringify(suiteManifest));
  for(const [file,text] of Object.entries(files)){mkdirSync(path.dirname(path.join(f.repo,file)),{recursive:true});writeFileSync(path.join(f.repo,file),text);}

@@ -34,9 +34,11 @@ export function validatePublicActive(active){
     // validateActive already applies the exact retirement state/request field
     // schema, including nested preimages; no private extras are projected away.
     if(d.status==='verified-character-retirement')return active;
-    exact(d,['schemaVersion','status','migrationSet','schemaProofHash','approvalHash','request','executorImageDigest']);
+    const afterRetirement=r.kind==='handouts-after-retirement';
+    const retained=afterRetirement&&r.retirementProofHash!==undefined;
+    exact(d,['schemaVersion','status','migrationSet','schemaProofHash','approvalHash','request','executorImageDigest',...(retained?['retirementBaseline']:[])]);
     const common=['schemaVersion','releaseId','target','candidateSourceCommit','candidateInputFingerprint'];
-    exact(r,[...common,...(r?.schemaVersion===2?['kind','baselineObservationHash','expectedCurrentIds']:['expectedCurrent'])]);
+    exact(r,[...common,...(r?.schemaVersion===2?['kind','baselineObservationHash','expectedCurrentIds']:['expectedCurrent']),...(afterRetirement?['kind']:[]),...(retained?['retirementProofHash']:[])]);
     if(!release.test(r.releaseId??''))throw Error('Invalid recorded database release identity');
     validateMigrationSet(d.migrationSet);validateMigrationSet(r.target);
     if(r.schemaVersion===1)validateMigrationSet(r.expectedCurrent);

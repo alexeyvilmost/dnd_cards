@@ -95,7 +95,9 @@ export function EntityDetailShell({
 
           {entity && <EntityTags type={entity.type} id={entity.id}/>}
 
-          {entity && pageType && <div className="edm-actions"><Link className="edm-btn" to={`/entity/${pageType}/${encodeURIComponent(entity.id)}`} onClick={onClose}>На полную страницу</Link></div>}
+          {entity && pageType && <div className="edm-actions"><Link className="edm-btn" to={`/entity/${pageType}/${encodeURIComponent(entity.id)}`} onClick={onClose}>На полную страницу</Link>
+            {['spells','actions','effects'].includes(pageType)&&<Link className="edm-btn" to={`/handouts/new?source=${pageType}&id=${encodeURIComponent(entity.id)}`} onClick={onClose}>В раздатку</Link>}
+          </div>}
 
           {!readOnly && entity && canEdit(entity) && actions && <div className="edm-actions">{actions}</div>}
         </div>

@@ -1,11 +1,10 @@
-import {evidenceHash,compositionFingerprint,validateMigrationSet,assertObservedMigrationBinding} from './validate-manifest.mjs';
+import {evidenceHash,compositionFingerprint,validateMigrationSet,assertObservedMigrationBinding,additiveMigrationIDs as allowed,handoutsWriterExpansion,handoutsMigrationIdentity} from './validate-manifest.mjs';
 import {isLegacyBaseline,validateLegacyBaseline,legacyMigrationBaseline} from './legacy-baseline.mjs';
-import {validateRetirementDatabaseState,retirementDatabaseStateFromInspection} from './retirement-state.mjs';
+import {validateRetirementDatabaseState,retirementDatabaseStateFromInspection,retirementSQLHash} from './retirement-state.mjs';
 import {retirementInspectionFromExecution} from './retirement-execution-result.mjs';
 const equal=(a,b)=>evidenceHash(a)===evidenceHash(b);
 const hash=value=>typeof value==='string'&&/^sha256:[a-f0-9]{64}$/.test(value);
 const image=value=>typeof value==='string'&&/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/.test(value);
-const allowed=new Set(['298_compact_command_receipts','299_frozen_combat_catalogs','300_image_jobs','301_character_lifecycle','307_catalog_presentation']);
 export const retiredObservedMigrationIds=Object.freeze(['011_add_detailed_description_formatting','096_register_micro_mvp_rules_release','097_repair_micro_mvp_rules_release_identity','098_repair_magic_initiate_2024']);
 export const characterRetirementMigrationId='302_retire_legacy_characters';
 // Executable registration and historical ledger retention are separate sets.
@@ -25,13 +24,24 @@ export function assertExecutableMigrationRegistry(metadata,target,baseline){
 export const migrationScenarios=['atomic-ddl-ledger','crash-before-ledger','repeat-after-commit','same-connection-lock','unknown-migration-rejected','schema-proof','old-readers-after-expansion'];
 function validSet(rows){try{validateMigrationSet(rows);return true;}catch{return false;}}
 export function databaseMigrationSet(active){return active.database?.migrationSet??(isLegacyBaseline(active)?validateLegacyBaseline(active).migrationIds.map(id=>({id})):active.manifest.migrationSet);}
-export function migrationRequestBaseline(active){return isLegacyBaseline(active)&&!active.database?legacyMigrationBaseline(active):{schemaVersion:1,expectedCurrent:databaseMigrationSet(active)};}
+function installedRetirement(rows){
+  return rows.some(row=>equal(row,{id:characterRetirementMigrationId,checksum:retirementSQLHash}));
+}
+export function migrationRequestBaseline(active,candidate){
+  const expectedCurrent=databaseMigrationSet(active);
+  if(expectedCurrent.some(row=>row.id===characterRetirementMigrationId)){
+    if(isLegacyBaseline(active)||!installedRetirement(expectedCurrent)||!equal(active.manifest.migrationSet,expectedCurrent)
+      ||!handoutsWriterExpansion(candidate,active.manifest))throw Error('Only handouts may follow an exactly adopted retirement');
+    const saved=active.database?validateRetirementDatabaseState(active):null;
+    return {schemaVersion:1,kind:'handouts-after-retirement',expectedCurrent,...(saved?{retirementProofHash:saved.schemaProofHash}:{})};
+  }
+  return isLegacyBaseline(active)&&!active.database?legacyMigrationBaseline(active):{schemaVersion:1,expectedCurrent};
+}
 export function assertLegacyMigrationBinding(active,target){if(isLegacyBaseline(active)&&!active.database)assertObservedMigrationBinding(target,active.migrationIds,active.observationHash);}
 export function migrationBaselineMatches(active,target){assertLegacyMigrationBinding(active,target);return isLegacyBaseline(active)&&!active.database?equal(active.migrationIds,[...target.map(row=>row.id)].sort()):equal(databaseMigrationSet(active),target);}
 export function validateDatabaseState(active) {
   const data=active.database;if(!data)return;
   if(data.status==='verified-character-retirement'){if(isLegacyBaseline(active))throw Error('Retirement requires an adopted manifest baseline');return validateRetirementDatabaseState(active);}
-  if(data.migrationSet?.some(row=>row.id===characterRetirementMigrationId))throw Error('Installed retirement requires its separate recorded observation format');
   if(data.schemaVersion!==1||data.status!=='verified-additive'||!validSet(data.migrationSet)||!hash(data.schemaProofHash)||!hash(data.approvalHash)||!image(data.executorImageDigest)
     ||![1,2].includes(data.request?.schemaVersion)||!equal(data.request.target,data.migrationSet)
     ||!/^([a-f0-9]{40})$/.test(data.request.candidateSourceCommit)||!hash(data.request.candidateInputFingerprint))throw Error('Invalid persisted observed database state');
@@ -42,13 +52,23 @@ export function validateDatabaseState(active) {
     if(isLegacyBaseline(active)&&(data.request.baselineObservationHash!==active.observationHash||!equal(data.request.expectedCurrentIds,active.migrationIds)))throw Error('Expanded database belongs to another legacy observation');
     assertObservedMigrationBinding(data.migrationSet,data.request.expectedCurrentIds,data.request.baselineObservationHash);
   }else if(!validSet(data.request.expectedCurrent))throw Error('Invalid persisted migration baseline');
+  if(data.migrationSet.some(row=>row.id===characterRetirementMigrationId)){
+    const baseline=data.request.expectedCurrent;
+    if(isLegacyBaseline(active)||observedLegacy||data.request.kind!=='handouts-after-retirement'||!installedRetirement(baseline)
+      ||!handoutsWriterExpansion({migrationSet:data.migrationSet},{migrationSet:baseline})
+      ||!equal(active.manifest.migrationSet,baseline)&&!equal(active.manifest.migrationSet,data.migrationSet))throw Error('Installed retirement requires its separate recorded observation format');
+    if(data.retirementBaseline!==undefined||data.request.retirementProofHash!==undefined){
+      const saved=validateRetirementDatabaseState({manifest:{migrationSet:baseline},database:data.retirementBaseline});
+      if(!equal(saved.migrationSet,baseline)||data.request.retirementProofHash!==saved.schemaProofHash)throw Error('Retirement proof differs from installed predecessor');
+    }
+  }else if(data.retirementBaseline!==undefined||data.request.retirementProofHash!==undefined||data.request.kind==='handouts-after-retirement')throw Error('Unexpected retirement binding');
   for(const row of isLegacyBaseline(active)?active.migrationIds.map(id=>({id})):active.manifest.migrationSet)if(!data.migrationSet.some(item=>isLegacyBaseline(active)?item.id===row.id:equal(item,row)))throw Error('Application expects a migration absent from observed database');
   for(const row of data.migrationSet)if(!(observedLegacy?data.request.expectedCurrentIds.includes(row.id):data.request.expectedCurrent.some(item=>equal(item,row)))&&!allowed.has(row.id))throw Error('Persisted database expansion contains an unapproved migration');
 }
 export function migrationTransition(candidate,bundle,active) {
   const baseline=databaseMigrationSet(active),target=candidate.migrationSet;
   if(migrationBaselineMatches(active,target))return {mode:'no-schema-change',baseline,target};
-  if(active.database?.status==='verified-character-retirement')throw Error('Ordinary releases must retain the complete installed retirement migration set');
+  const request=migrationRequestBaseline(active,candidate);
   const legacy=isLegacyBaseline(active)&&!active.database;
   const matches=(a,b)=>legacy?a.id===b.id:equal(a,b);
   for(const row of baseline)if(!target.some(item=>matches(item,row)))throw Error('Migration change removes or edits an applied migration');
@@ -62,7 +82,9 @@ export function migrationTransition(candidate,bundle,active) {
     ||report.backwardCompatible!==true||report.rollbackWriters!=='off'||!Array.isArray(report.scenarios)
     ||migrationScenarios.some(scenario=>!report.scenarios.includes(scenario)))throw Error('Matching additive migration rehearsal and backward compatibility approval required');
   if(legacy&&(approval.baselineObservationHash!==active.observationHash||report.baselineObservationHash!==active.observationHash))throw Error('Legacy migration approval belongs to another observation');
-  return {mode:'additive-298-300',baseline,target,added,approvalHash:evidenceHash(approval),request:{...migrationRequestBaseline(active),releaseId:candidate.releaseId,
+  const check=report.checks?.find(row=>row.id==='atomic-ddl-ledger'),proof=check?.schemaProofHash;
+  if(request.kind==='handouts-after-retirement'&&(check?.status!=='passed'||!hash(proof)||report.retirementProofHash!==request.retirementProofHash))throw Error('Exact post-retirement schema rehearsal required');
+  return {mode:'additive-298-300',baseline,target,added,approvalHash:evidenceHash(approval),...(request.kind==='handouts-after-retirement'?{expectedSchemaProofHash:proof}:{}),request:{...request,releaseId:candidate.releaseId,
     target,candidateSourceCommit:candidate.components.backend.sourceCommit,candidateInputFingerprint:candidate.components.backend.inputFingerprint}};
 }
 export function databaseStateFromResult(plan,receipt) {
@@ -72,7 +94,11 @@ export function databaseStateFromResult(plan,receipt) {
     ||!equal(receipt.result.observedVersions,[...transition.target.map(row=>row.id)].sort())
     ||receipt.build?.sourceCommit!==transition.request.candidateSourceCommit||receipt.build?.inputFingerprint!==transition.request.candidateInputFingerprint||receipt.build?.provenance!=='baked')throw Error('Migration observation is incomplete or belongs to another candidate');
   if(transition.request.schemaVersion===2&&receipt.result.baselineObservationHash!==transition.request.baselineObservationHash)throw Error('Migration observation differs from legacy baseline');
+  if(transition.request.kind==='handouts-after-retirement'&&(receipt.result.schemaProofHash!==transition.expectedSchemaProofHash
+    ||receipt.result.rollbackReadersSafe!==true||!Array.isArray(receipt.result.applied)
+    ||receipt.result.applied.length&&!equal(receipt.result.applied,[handoutsMigrationIdentity.id])))throw Error('Post-retirement schema differs from exact rehearsal');
   return {schemaVersion:1,status:'verified-additive',migrationSet:transition.target,schemaProofHash:receipt.result.schemaProofHash,
+    ...(transition.request.retirementProofHash?{retirementBaseline:structuredClone(plan.previous.database)}:{}),
     approvalHash:transition.approvalHash,request:transition.request,executorImageDigest:plan.desired.manifest.components.backend.imageDigest};
 }
 export function stateWithDatabase(active,database){const state={...active,database};validateDatabaseState(state);return state;}

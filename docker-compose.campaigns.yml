@@ -1,0 +1,20 @@
+# Separate service and private volume; uses Bag of Holding only for identity.
+# Local standalone: docker compose -f docker-compose.campaigns.yml up --build -d
+services:
+  campaigns:
+    build:
+      context: .
+      dockerfile: campaigns/Dockerfile
+    environment:
+      PORT: 8090
+      BAG_API_URL: ${CAMPAIGNS_BAG_API_URL:-http://host.docker.internal:8082}
+      CAMPAIGNS_DATA_DIR: /data
+      COOKIE_SECURE: "false"
+    ports:
+      - "127.0.0.1:8091:8090"
+    volumes:
+      - campaigns_data:/data
+    restart: unless-stopped
+    init: true
+volumes:
+  campaigns_data:

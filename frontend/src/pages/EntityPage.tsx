@@ -248,6 +248,7 @@ export default function EntityPage({ fixedType }: { fixedType?: EntityKind }) {
       <header className="entity-page__head">
         <Link to={libraryPath(kind)} className="entity-page__back">← {LABELS[kind]}</Link>
         <div className="entity-page__head-row"><div><h1>{name}</h1>{Boolean(shown.name_en) && <p>{String(shown.name_en)}</p>}</div>
+          {['spells','actions','effects'].includes(kind)&&<Link className="entity-page__primary" to={`/handouts/new?source=${kind}&id=${encodeURIComponent(id)}`}>В раздатку</Link>}
           {canManage && <div className="entity-page__actions">
             {editing ? <><button type="button" onClick={() => { setDraft(entity); setComplexText({}); setEditing(false); setError(null); }} disabled={busy}>Отмена</button><button type="button" className="entity-page__primary" onClick={save} disabled={busy}>Сохранить</button></>
               : <button type="button" onClick={() => setEditing(true)}>Редактировать</button>}

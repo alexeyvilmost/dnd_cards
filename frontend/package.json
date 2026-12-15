@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13.0"
   },
   "overrides": {
     "vite": "6.4.3"
@@ -90,13 +90,12 @@
     "html-to-image": "^1.11.13",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.294.0",
-    "mermaid": "^11.16.0",
+    "pdfjs-dist": "6.4.299",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-hook-form": "^7.48.2",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.2",
-    "rehype-slug": "^6.0.0",
     "remark-gfm": "^4.0.1",
     "three": "0.186.1"
   },

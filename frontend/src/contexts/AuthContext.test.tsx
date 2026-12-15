@@ -32,6 +32,7 @@ function AuthProbe() {
   const auth = useAuth();
   return (
     <output
+      onClick={auth.logout}
       data-testid="auth-state"
       data-loading={String(auth.isLoading)}
       data-authenticated={String(auth.isAuthenticated)}
@@ -60,6 +61,8 @@ describe('AuthProvider server-validated session lifecycle', () => {
       root = null;
     }
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    delete document.documentElement.dataset.campaigns;
     localStorage.clear();
     document.body.replaceChildren();
   });
@@ -81,6 +84,20 @@ describe('AuthProvider server-validated session lifecycle', () => {
       await Promise.resolve();
     });
   };
+
+  it.each(['0', '1'])('clears only configured media sessions on logout (campaigns %s)', async flag => {
+    vi.stubEnv('DEV', false);
+    document.documentElement.dataset.campaigns = flag;
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, {status: 204}));
+    localStorage.setItem('auth_token', 'valid-token');
+    vi.spyOn(authApi, 'getProfile').mockResolvedValue(serverUser);
+    await mount();
+    await vi.waitFor(() => expect(probe().dataset.authenticated).toBe('true'));
+    await act(async () => probe().click());
+    expect(probe().dataset.authenticated).toBe('false');
+    if (flag === '1') expect(fetch).toHaveBeenCalledWith('/campaigns-api/session', {method:'DELETE', credentials:'same-origin'});
+    else expect(fetch).not.toHaveBeenCalled();
+  });
 
   it('keeps saved auth unauthenticated until profile validation and persists the server identity', async () => {
     localStorage.setItem('auth_token', 'valid-token');

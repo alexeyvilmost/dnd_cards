@@ -11,7 +11,7 @@ export default function MobileSuggestion() {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
-    if (location.pathname.startsWith('/m')) {
+    if (location.pathname.startsWith('/m') || /^\/(?:character-forge|characters-v3)(?:\/|$)/.test(location.pathname)) {
       setVisible(false);
       return;
     }
@@ -28,6 +28,7 @@ export default function MobileSuggestion() {
   };
 
   return (
+    <div className="m-suggestion-shell">
     <aside className="m-suggestion" aria-label="Предложение мобильной версии">
       <button type="button" className="m-suggestion-close" onClick={dismiss} aria-label="Не сейчас">
         <X size={18} />
@@ -45,5 +46,6 @@ export default function MobileSuggestion() {
         Открыть
       </button>
     </aside>
+    </div>
   );
 }

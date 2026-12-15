@@ -1,7 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { parseFormattedText, stripFormattingMarkers } from './formattedText';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { FormattedText, parseFormattedText, stripFormattingMarkers } from './formattedText';
 
 type AnyNode = { type: string; [k: string]: unknown };
+
+describe('formattedText: print paragraphs',()=>{
+  it('preserves nested formatting across paragraphs, colors, icons and readable links',()=>{
+    const html=renderToStaticMarkup(createElement(FormattedText,{
+      text:'**Первый\n\n[fire]*Второй*[/fire]** :fire: [[Щит|spell:shield]]',useInlineStyles:true,paragraphGap:'1mm',
+    }));
+    expect(html.match(/ft-paragraph/g)).toHaveLength(2);
+    expect(html.match(/font-weight:bold/g)).toHaveLength(2);
+    expect(html).toContain('font-style:italic');expect(html).toContain('Второй');
+    expect(html).toContain('href="/entity/spells/shield"');expect(html).toContain('alt="Огонь"');
+    expect(html).not.toContain('**');expect(html).not.toContain('[fire]');
+  });
+  it('retains the existing newline rendering unless paragraph rhythm is requested',()=>{
+    const html=renderToStaticMarkup(createElement(FormattedText,{text:'**Первый\n\nВторой**',useInlineStyles:true}));
+    expect(html).not.toContain('ft-paragraph');expect(html).toContain('Первый\n\nВторой');
+  });
+});
 
 describe('formattedText: ссылки [[label|type:id]]', () => {
   it('парсит ссылку в узел link (label/refType/refId), текст вокруг сохранён', () => {

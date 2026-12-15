@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -56,16 +57,23 @@ func TestOAuthDisabledProviderAPI(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ac := &oauthController{auth: NewAuthService(nil), config: oauthConfig{Providers: map[string]oauthProvider{"google": {ID: "google", Name: "Google"}, "yandex": {ID: "yandex", Name: "Яндекс"}}}}
 	r := gin.New()
-	ac.routes(r.Group("/api"), func(c *gin.Context) { c.Next() })
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest("GET", oauthPath+"/providers", nil))
-	if w.Code != 200 || strings.Count(w.Body.String(), `"enabled":false`) != 2 || w.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("unexpected disabled response: %d %s", w.Code, w.Body.String())
+	ac.routes(r.Group("/api"), NewFixedWindowRateLimiter(1, time.Minute).Handler())
+	for range 3 {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", oauthPath+"/providers", nil))
+		if w.Code != 200 || strings.Count(w.Body.String(), `"enabled":false`) != 2 || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("unexpected disabled response: %d %s", w.Code, w.Body.String())
+		}
 	}
-	w = httptest.NewRecorder()
+	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("GET", oauthPath+"/google/start", nil))
 	if w.Code != 503 || w.Header().Get("Location") != "" {
 		t.Fatal("unconfigured start redirected")
+	}
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("GET", oauthPath+"/google/start", nil))
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("OAuth start should remain rate-limited, got %d", w.Code)
 	}
 }
 

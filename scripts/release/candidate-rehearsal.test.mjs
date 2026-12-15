@@ -74,7 +74,11 @@ test('every stage failure invokes cleanup and cannot emit a passing rehearsal',a
   for(const failureAt of ['start',...rehearsalStages]){
     const {input,receipt}=fixture();let cleaned=0,saved;
     const adapter={execution:'simulation',start:async()=>{if(failureAt==='start')throw Error('injected');},check:async id=>{if(id===failureAt)throw Error('injected');return structuredClone(receipt.checks.find(row=>row.id===id));},cleanup:async()=>{cleaned++;return {status:'stopped',errors:[]};}};
-    await assert.rejects(collectRehearsal(input,adapter,{onReport:async value=>{saved=value;}}));assert.equal(cleaned,1);assert.equal(saved.status,'failed');assert.equal(saved.cleanup.status,'stopped');
+    const durationsMs={};
+    await assert.rejects(collectRehearsal(input,adapter,{durationsMs,onReport:async value=>{saved=value;}}));assert.equal(cleaned,1);assert.equal(saved.status,'failed');assert.equal(saved.cleanup.status,'stopped');
+    const stages=['start',...rehearsalStages];
+    assert.deepEqual(Object.keys(durationsMs),[...stages.slice(0,stages.indexOf(failureAt)+1),'cleanup']);
+    assert.ok(Object.values(durationsMs).every(ms=>Number.isSafeInteger(ms)&&ms>=0));
   }
 });
 test('cleanup error invalidates successful probes and simulation cannot be assembled',async()=>{

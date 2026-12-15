@@ -2,11 +2,12 @@ import { Package, Sparkles, Zap, Wand2, Star, ScrollText, Users, Shield, Gem, Va
 import type { NavRailItem } from '../NavRail';
 import type { LibraryContentType } from '../../utils/libraryUrlParams';
 
-export type LibrarySection = LibraryContentType | 'monsters';
+export type LibrarySection = LibraryContentType | 'monsters' | 'handouts';
 
 // The existing library NavRail catalog, shared without a parallel monster menu.
 export const LIBRARY_CATALOG: (NavRailItem & { id: LibrarySection })[] = [
   { id: 'cards', label: 'Предметы', icon: <Package size={18} /> },
+  { id: 'handouts', label: 'Раздатки', icon: <ScrollText size={18} /> },
   { id: 'monsters', label: 'Монстры', icon: <Shield size={18} /> },
   { id: 'effects', label: 'Эффекты', icon: <Sparkles size={18} /> },
   { id: 'passives', label: 'Переключаемые пассивы', icon: <Sparkles size={18} /> },
@@ -22,5 +23,5 @@ export const LIBRARY_CATALOG: (NavRailItem & { id: LibrarySection })[] = [
 ];
 
 export function librarySectionPath(section: LibrarySection): string {
-  return section === 'monsters' ? '/monsters' : section === 'cards' ? '/library' : `/library?type=${section}`;
+  return section === 'handouts' ? '/handouts' : section === 'monsters' ? '/monsters' : section === 'cards' ? '/library' : `/library?type=${section}`;
 }

@@ -1,0 +1,22 @@
+{
+  "icons": {
+    "pin": "Метка", "scroll": "Свиток", "book": "Книга", "map": "Карта",
+    "compass": "Компас", "castle": "Крепость", "home": "Поселение", "church": "Храм",
+    "trees": "Лес", "mountain": "Горы", "waves": "Вода", "tent": "Лагерь",
+    "skull": "Опасность", "swords": "Сражение", "shield": "Защита", "chest": "Сундук",
+    "gem": "Сокровище", "coins": "Торговля", "flame": "Огонь", "star": "Звезда",
+    "moon": "Луна", "sun": "Солнце", "eye": "Тайна", "key": "Ключ",
+    "flag": "Флаг", "anchor": "Порт", "wine": "Таверна", "person": "Персонаж",
+    "crown": "Власть", "heart": "Исцеление", "feather": "Письмо", "door": "Вход"
+  },
+  "colors": {
+    "sand": { "label": "Золото", "fill": "#ddc28a" },
+    "green": { "label": "Шалфей", "fill": "#a7c39b" },
+    "rose": { "label": "Коралл", "fill": "#e6a69d" },
+    "blue": { "label": "Небо", "fill": "#9ec9de" },
+    "violet": { "label": "Лаванда", "fill": "#c6afe3" },
+    "amber": { "label": "Янтарь", "fill": "#efb576" },
+    "slate": { "label": "Серебро", "fill": "#b4bec5" },
+    "white": { "label": "Слоновая кость", "fill": "#eee7d4" }
+  }
+}

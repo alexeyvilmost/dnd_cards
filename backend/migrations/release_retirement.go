@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"slices"
 	"time"
 )
 
@@ -110,7 +111,17 @@ func (m *Migrator) InspectReleaseRetirement(ctx context.Context, request Release
 			ordinary = append(ordinary, row)
 		}
 	}
-	if _, _, err = validateReleaseMigrationRequest(ReleaseMigrationRequest{SchemaVersion: 1, ReleaseID: request.ReleaseID, ExpectedCurrent: ordinary, Target: ordinary}); err != nil {
+	// Preserve inspection of historical receipts issued before 308. Only the
+	// inspection path may omit that one later table from its accepted proof.
+	target := ordinary
+	if _, hasHandouts := identities["308_handouts"]; !hasHandouts {
+		for _, row := range AdditiveMigrationIdentities() {
+			if row.ID == "308_handouts" {
+				target = append(target, row)
+			}
+		}
+	}
+	if _, _, err = validateReleaseMigrationRequest(ReleaseMigrationRequest{SchemaVersion: 1, ReleaseID: request.ReleaseID, ExpectedCurrent: ordinary, Target: target}); err != nil {
 		return result, errors.New("unsupported pre-retirement migration baseline")
 	}
 	connection, err := m.acquireAdvisoryLock(ctx)
@@ -132,37 +143,53 @@ func (m *Migrator) InspectReleaseRetirement(ctx context.Context, request Release
 	if _, err = tx.ExecContext(ctx, "SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='120s'; SET LOCAL TimeZone='UTC'"); err != nil {
 		return result, errors.New("retirement inspection configuration failed")
 	}
-	var guarded bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_class WHERE oid=to_regclass('schema_migrations') AND relkind='r' AND NOT relrowsecurity AND NOT relforcerowsecurity AND NOT relispartition)
-	 AND NOT EXISTS(SELECT 1 FROM pg_rewrite WHERE ev_class=to_regclass('schema_migrations') AND rulename<>'_RETURN')
-	 AND NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('schema_migrations') AND NOT tgisinternal)`).Scan(&guarded); err != nil || !guarded {
-		return result, errors.New("unguarded retirement ledger")
-	}
 	observed, err := observedVersions(ctx, tx)
 	if err != nil || !reflect.DeepEqual(observed, sortedIdentityIDs(identities)) {
 		return result, errors.New("retirement ledger differs from accepted migration set")
 	}
-	var raw []byte
-	if err = tx.QueryRowContext(ctx, "SELECT description FROM schema_migrations WHERE version=$1", retirement302Version).Scan(&raw); err != nil || hashBytes(raw) != request.ReceiptHash {
-		return result, errors.New("retirement receipt differs from accepted observation")
-	}
-	receipt, err := decodeRetirementReceipt(raw)
-	if err != nil || !reflect.DeepEqual(receipt.Request, request.Retirement) {
-		return result, errors.New("retirement receipt belongs to another request")
-	}
-	additive, err := captureAdditiveSchema(ctx, tx)
+	proof, err := retirementStructureProof(ctx, tx, observed, &request)
 	if err != nil {
-		return result, errors.New("retained additive schema observation failed")
-	}
-	additiveProof, err := json.Marshal(additive)
-	if err != nil || hashBytes(additiveProof) != request.ExpectedAdditiveSchemaProofHash {
-		return result, errors.New("retained additive schema differs from accepted proof")
+		return result, err
 	}
 	// Preserve the conservative pre-expansion reader observation. Current
 	// writer compatibility is proved separately against the accepted image pair.
 	readersSafe, err := oldReadersSafe(ctx, tx, false)
 	if err != nil {
 		return result, errors.New("retained old-reader observation failed")
+	}
+	if err = tx.Commit(); err != nil {
+		return result, errors.New("retirement inspection outcome unknown")
+	}
+	return ReleaseRetirementInspectionResult{1, "verified", request.ReleaseID, observed, request.SQLSourceHash, request.ReceiptHash, proof, []string{}, readersSafe}, nil
+}
+
+// Reproduce a retirement proof for the precise ledger at the time of 302.
+// The additive executor can only read this observation, never execute 302.
+func retirementStructureProof(ctx context.Context, tx *sql.Tx, observed []string, request *ReleaseRetirementInspectionRequest) (string, error) {
+	var guarded bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_class WHERE oid=to_regclass('schema_migrations') AND relkind='r' AND NOT relrowsecurity AND NOT relforcerowsecurity AND NOT relispartition)
+	 AND NOT EXISTS(SELECT 1 FROM pg_rewrite WHERE ev_class=to_regclass('schema_migrations') AND rulename<>'_RETURN')
+	 AND NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('schema_migrations') AND NOT tgisinternal)`).Scan(&guarded); err != nil || !guarded {
+		return "", errors.New("unguarded retirement ledger")
+	}
+	var raw []byte
+	if err := tx.QueryRowContext(ctx, "SELECT description FROM schema_migrations WHERE version=$1", retirement302Version).Scan(&raw); err != nil || request != nil && hashBytes(raw) != request.ReceiptHash {
+		return "", errors.New("retirement receipt differs from accepted observation")
+	}
+	receipt, err := decodeRetirementReceipt(raw)
+	if err != nil || request != nil && !reflect.DeepEqual(receipt.Request, request.Retirement) {
+		return "", errors.New("retirement receipt belongs to another request")
+	}
+	additive, err := captureAdditiveSchema(ctx, tx)
+	if err != nil {
+		return "", errors.New("retained additive schema observation failed")
+	}
+	if !slices.Contains(observed, "308_handouts") {
+		delete(additive, "handouts")
+	}
+	additiveProof, err := json.Marshal(additive)
+	if err != nil || request != nil && hashBytes(additiveProof) != request.ExpectedAdditiveSchemaProofHash {
+		return "", errors.New("retained additive schema differs from accepted proof")
 	}
 	// These are current structural facts. The retained row hashes in the receipt
 	// describe the atomic transition; normal V3 play may change rows afterwards.
@@ -171,11 +198,11 @@ func (m *Migrator) InspectReleaseRetirement(ctx context.Context, request Release
 	 AND NOT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('inventories') AND attname='character_id' AND NOT attisdropped)
 	 AND (SELECT count(*)=3 FROM pg_class WHERE oid IN (to_regclass('characters_v3'),to_regclass('inventories'),to_regclass('inventory_items')) AND relkind='r' AND NOT relrowsecurity AND NOT relforcerowsecurity AND NOT relispartition)
 	 AND NOT EXISTS(SELECT 1 FROM inventories WHERE type='character')`).Scan(&structure); err != nil || !structure {
-		return result, errors.New("retirement schema has legacy or missing objects")
+		return "", errors.New("retirement schema has legacy or missing objects")
 	}
 	var schema []byte
 	if err = tx.QueryRowContext(ctx, `SELECT coalesce(jsonb_agg(jsonb_build_array(c.relname,a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,a.attidentity,a.attgenerated) ORDER BY c.relname,a.attnum),'[]'::jsonb)::text FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped WHERE c.oid IN (to_regclass('characters_v3'),to_regclass('inventories'),to_regclass('inventory_items'))`).Scan(&schema); err != nil {
-		return result, errors.New("retirement schema observation failed")
+		return "", errors.New("retirement schema observation failed")
 	}
 	proof := struct {
 		SQLSourceHash           string          `json:"sqlSourceHash"`
@@ -183,15 +210,12 @@ func (m *Migrator) InspectReleaseRetirement(ctx context.Context, request Release
 		Versions                []string        `json:"versions"`
 		Structure               json.RawMessage `json:"structure"`
 		AdditiveSchemaProofHash string          `json:"additiveSchemaProofHash"`
-	}{request.SQLSourceHash, request.ReceiptHash, observed, schema, request.ExpectedAdditiveSchemaProofHash}
+	}{RetirementMigrationIdentity().Checksum, hashBytes(raw), observed, schema, hashBytes(additiveProof)}
 	encoded, err := json.Marshal(proof)
 	if err != nil {
-		return result, errors.New("retirement proof encoding failed")
+		return "", errors.New("retirement proof encoding failed")
 	}
-	if err = tx.Commit(); err != nil {
-		return result, errors.New("retirement inspection outcome unknown")
-	}
-	return ReleaseRetirementInspectionResult{1, "verified", request.ReleaseID, observed, request.SQLSourceHash, request.ReceiptHash, hashBytes(encoded), []string{}, readersSafe}, nil
+	return hashBytes(encoded), nil
 }
 
 // Used by metadata consumers to distinguish support from executable startup

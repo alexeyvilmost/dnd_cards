@@ -1,13 +1,12 @@
 // Additive fault rehearsal on disposable restored databases. Never called by
 // the application and never introduces a production fault-injection flag.
 import {randomBytes} from 'node:crypto';
-import {evidenceHash,compositionFingerprint} from './validate-manifest.mjs';
+import {evidenceHash,compositionFingerprint,additiveMigrationIDs as allowed} from './validate-manifest.mjs';
 import {databaseMigrationSet,migrationScenarios,migrationRequestBaseline,assertLegacyMigrationBinding,assertExecutableMigrationRegistry} from './migration-transition.mjs';
 import {isLegacyBaseline} from './legacy-baseline.mjs';
 import {parallelHistoryReadSQL} from './history-fingerprint.mjs';
 const equal=(a,b)=>evidenceHash(a)===evidenceHash(b);
 const hash=value=>typeof value==='string'&&/^sha256:[a-f0-9]{64}$/.test(value);
-const allowed=new Set(['298_compact_command_receipts','299_frozen_combat_catalogs','300_image_jobs','301_character_lifecycle','307_catalog_presentation']);
 function requestFor(input){
   assertLegacyMigrationBinding(input.active,input.manifest.migrationSet);
   const baseline=databaseMigrationSet(input.active),target=input.manifest.migrationSet;
@@ -15,7 +14,7 @@ function requestFor(input){
   for(const row of baseline)if(!target.some(other=>matches(row,other)))throw Error('Rehearsal cannot remove or alter an applied migration');
   const added=target.filter(row=>!baseline.some(other=>matches(row,other)));
   if(!added.length||added.some(row=>!allowed.has(row.id)))throw Error('Only the explicit additive allowlist can be rehearsed');
-  return {...migrationRequestBaseline(input.active),releaseId:input.manifest.releaseId,target,
+  return {...migrationRequestBaseline(input.active,input.manifest),releaseId:input.manifest.releaseId,target,
     candidateSourceCommit:input.manifest.components.backend.sourceCommit,candidateInputFingerprint:input.manifest.components.backend.inputFingerprint};
 }
 export const migrationRehearsalRequest=requestFor;
@@ -114,6 +113,7 @@ export async function runMigrationRehearsal(input,adapter){
   const report={schemaVersion:1,kind:'additive-migration-rehearsal',execution:'docker',status:'passed',candidateHash:input.candidateHash,
     candidateSourceCommit:request.candidateSourceCommit,candidateInputFingerprint:request.candidateInputFingerprint,
     baseline:requestRows(request),target:request.target,...(request.schemaVersion===2?{baselineObservationHash:request.baselineObservationHash}:{}),compositionFingerprint:compositionFingerprint(input.manifest),
+    ...(request.retirementProofHash?{retirementProofHash:request.retirementProofHash}:{}),
     backwardCompatible:true,rollbackWriters:'off',scenarios:[...migrationScenarios],checks,cleanup};
   const approval={schemaVersion:1,mode:'additive-298-300',baseline:report.baseline,target:report.target,...(request.schemaVersion===2?{baselineObservationHash:request.baselineObservationHash}:{}),compositionFingerprint:report.compositionFingerprint,reportHash:evidenceHash(report)};
   const result={report,approval};validateMigrationRehearsal(input,result);return result;
@@ -121,7 +121,7 @@ export async function runMigrationRehearsal(input,adapter){
 export function validateMigrationRehearsal(input,result){
   const request=requestFor(input),r=result?.report,a=result?.approval;
   if(r?.schemaVersion!==1||r.kind!=='additive-migration-rehearsal'||r.execution!=='docker'||r.status!=='passed'||r.candidateHash!==input.candidateHash
-    ||r.candidateSourceCommit!==request.candidateSourceCommit||r.candidateInputFingerprint!==request.candidateInputFingerprint
+    ||r.candidateSourceCommit!==request.candidateSourceCommit||r.candidateInputFingerprint!==request.candidateInputFingerprint||r.retirementProofHash!==request.retirementProofHash
     ||!equal(r.baseline,requestRows(request))||!equal(r.target,request.target)||r.compositionFingerprint!==compositionFingerprint(input.manifest)
     ||r.backwardCompatible!==true||r.rollbackWriters!=='off'||!equal(r.scenarios,migrationScenarios)||!equal(r.checks?.map(row=>row.id),migrationScenarios)
     ||r.checks.some(row=>row.status!=='passed')||r.cleanup?.status!=='trials-cleared'||r.cleanup.remaining!==0

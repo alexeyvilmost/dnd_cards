@@ -69,28 +69,15 @@ describe('legacy utility page theme boundaries', () => {
     });
   });
 
-  it('keeps guide color overrides screen-only and clears surface decoration for print', () => {
-    let screenRules = 0;
-    stylesheet.walkRules(rule => {
-      if (!rule.selector.includes('.site-page-theme.utility-guide')) return;
-      expect(rule.parent?.type).toBe('atrule');
-      expect(rule.parent && 'params' in rule.parent ? rule.parent.params : null).toBe('screen');
-      screenRules++;
-    });
-    expect(screenRules).toBeGreaterThan(5);
-    expect(css).toContain('@media print');
-    expect(css).toContain('.utility-guide.site-surface');
-    expect(pageSource('EngineGuide')).toContain('components={{ pre: MarkdownPre }}');
-    expect(pageSource('EngineGuide')).toContain('dangerouslySetInnerHTML={{ __html: svg }}');
-  });
-
   it('keeps PDF capture outside themed panels and retains canonical preview props', () => {
     const source = pageSource('CardExport');
     const capture = source.slice(source.indexOf('{captureCard && ('), source.indexOf('{/* Оверлей'));
     expect(capture).toContain('utility-entity-island');
     expect(capture).toContain('bg-white');
     expect(capture).not.toContain('site-surface');
-    expect(capture).toContain('<CardPreview card={captureCard} disableHover />');
+    const preview = capture.match(/<CardPreview\b[^>]*>/)?.[0];
+    expect(preview).toContain('card={captureCard}');
+    expect(preview).toMatch(/\bdisableHover\b/);
   });
 
   it.each(['ShopNew', 'CreateInventory', 'WeaponTemplates'])('%s keeps the selected control visibly distinct', (name) => {

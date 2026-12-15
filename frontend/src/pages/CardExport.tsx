@@ -1,9 +1,10 @@
 import './UtilityPages.css';
 import { useState, useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { Search, Filter, Download, Minus, Plus, Trash2, Loader2 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import { toPng } from 'html-to-image';
-import { getCardCaptureOptions } from '../utils/exportFonts';
+import { getCardCaptureOptions, fitCardCaptureText } from '../utils/exportFonts';
 import { cardsApi } from '../api/client';
 import type { Card } from '../types';
 import { RARITY_OPTIONS, PROPERTIES_OPTIONS } from '../types';
@@ -211,9 +212,9 @@ const CardExport = () => {
 
   // Рендерим карту тем же компонентом, что и превью, и снимаем её в PNG
   const renderAndCapture = async (card: Card): Promise<string> => {
-    setCaptureCard(card);
-    // Даём React отрендерить карту в контейнере захвата
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Commit the canonical preview before measuring it. A timed delay can land
+    // halfway through the width transition from a regular to an extended card.
+    flushSync(() => setCaptureCard(card));
 
     const node = captureRef.current?.querySelector('.card-preview') as HTMLElement | null;
     if (!node) {
@@ -221,6 +222,7 @@ const CardExport = () => {
     }
 
     const captureOptions = await getCardCaptureOptions(node);
+    fitCardCaptureText(node);
     return toPng(node, captureOptions);
   };
 
@@ -611,8 +613,8 @@ const CardExport = () => {
           Находится в видимой области, но закрыта оверлеем прогресса */}
       {captureCard && (
         <div className="utility-entity-island fixed top-4 left-4 z-[90] bg-white pointer-events-none">
-          <div ref={captureRef}>
-            <CardPreview card={captureCard} disableHover />
+          <div ref={captureRef} className="card-export-capture" style={{ width: captureCard.is_extended ? 396 : 198, height: 280 }}>
+            <CardPreview key={captureCard.id} card={captureCard} disableHover />
           </div>
         </div>
       )}

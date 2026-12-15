@@ -15,7 +15,7 @@
     {"id": "shared-runtime", "patterns": ["frontend/src/**", "frontend/utils/**", "frontend/charges/**"], "components": ["frontend", "worker"]},
     {"id": "frontend-tests", "patterns": ["frontend/e2e/**", "frontend/e2e-live/**", "frontend/test-fixtures/**", "frontend/playwright*.ts", "frontend/vitest*.ts", "frontend/eslint*", "frontend/.eslintrc*"], "components": ["frontend", "worker"]},
     {"id": "frontend-docs", "patterns": ["frontend/README.md"], "components": []},
-    {"id": "documentation", "patterns": ["docs/**", "README.md", "CHANGELOG.md", "AGENTS.md", "LICENSE", "LICENSE.*", ".agents/**"], "components": []},
+    {"id": "documentation", "patterns": ["docs/**", "README.md", "CHANGELOG.md", "DEPLOYMENT.md", "AGENTS.md", "AGENT.md", "LICENSE", "LICENSE.*", ".agents/**"], "components": []},
     {"id": "local-results", "patterns": ["output/**", "outputs/**", "tmp/**", "backups/**", ".local-postgres/**"], "components": []}
   ],
   "notes": [

@@ -16,6 +16,7 @@ import {seedPre083Catalog} from './catalog-baseline.mjs';
 import {restoreCatalogSnapshot} from './catalog-snapshot.mjs';
 import {restoreIntegrationBaseline} from './integration-baseline.mjs';
 import {restoreOwnedSnapshot} from '../release/native-backup.mjs';
+import {checkMigrationRegistry} from './migration-registry.mjs';
 
 export async function waitReady(origin, resource, validate = () => true, timeout = 90_000, alive = () => true) {
   assertLocalOrigin(origin);
@@ -87,6 +88,9 @@ export async function startTestStack({dbOnly = false, databaseLocale = 'C', pgBi
     const frontend = path.join(repositoryRoot, 'frontend');
     const backendBinary = path.join(registry.directory, process.platform === 'win32' ? 'backend.exe' : 'backend');
     await execute(resolveTool('go', go), ['build', '-o', backendBinary, '.'], {cwd: path.join(repositoryRoot, 'backend'), log: path.join(registry.directory, 'build-backend.log'), signal: controller.signal});
+    const metadata = JSON.parse(await execute(backendBinary, ['--migration-info'], {signal: controller.signal}));
+    const config = JSON.parse(await readFile(path.join(repositoryRoot, 'infra/release-build-config.json'), 'utf8'));
+    registry.migrations = checkMigrationRegistry(metadata, config.migrationSet);
     const workerOutput = isolatedBuild ? path.join(registry.directory, 'worker-build') : path.join(frontend, 'worker/dist');
     await execute(process.execPath, ['worker/build.mjs', ...(isolatedBuild ? ['--out-dir', workerOutput] : [])], {cwd: frontend, log: path.join(registry.directory, 'build-worker.log'), signal: controller.signal});
     const index = path.join(frontend, 'dist/index.html');
