@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MonsterLibrary from '../../pages/MonsterLibrary';
 import type { Monster } from '../../monsters/types';
 import { LIBRARY_SIDEBAR_STORAGE_KEY } from './LibrarySidebar';
+import { LIBRARY_CATALOG } from './libraryCatalog';
 
 const mocks=vi.hoisted(()=>({list:vi.fn()}));
 vi.mock('../../monsters/api',()=>({monstersApi:{list:mocks.list}}));
@@ -31,7 +32,8 @@ describe('monster library shared shell',()=>{
     await render('/monsters?q=wolf&tag=stable');
     expect(mocks.list).toHaveBeenCalledExactlyOnceWith({search:'wolf',tag:'stable',limit:100});
     expect(input().value).toBe('wolf');
-    expect(container.querySelectorAll('nav button')).toHaveLength(13);
+    expect(container.querySelectorAll('nav button')).toHaveLength(LIBRARY_CATALOG.length);
+    expect(container.querySelector('nav [aria-label="Раздатки"]')).not.toBeNull();
     expect(container.querySelector('nav [aria-current=page]')?.getAttribute('aria-label')).toBe('Монстры');
     expect(container.querySelector('[data-library-section=monsters] h1')?.textContent).toBe('Монстры');
     const preview=container.querySelector('.monster-card')!;

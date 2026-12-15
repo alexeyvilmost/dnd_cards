@@ -35,16 +35,17 @@
   "previousRefusal": "fresh102_83a2c6849f9f6e2b96d7/report.json",
   "extensions": [
     {
-      "commit": "904ec8cbc809f2c26357ce2a14c272e703298e7d",
+      "commit": "f8cc841b1d527b519d2aefb8e3cd76a2303d5246",
       "path": "backend/migrations/migrations.go",
-      "blob": "0efa372ab2532beb966ad56433cd74b0bef87762",
-      "sha256": "81872256f8352e4156e4a02447b752711dedcab540cedcc387a8473543c56b51",
-      "bytes": 231354,
+      "blob": "1b210b3e88859d6cf3cb2ee013bfe1c44d64337f",
+      "sha256": "daf97e087ac747fb9b19f59b349ebe2eb36308e996d5576dd7700aba166df3e1",
+      "bytes": 231575,
       "addedVersions": [
         "301_character_lifecycle",
-        "307_catalog_presentation"
+        "307_catalog_presentation",
+        "308_handouts"
       ],
-      "extensionHash": "5cead10e7489cf3bf4ab03dc56029554e48e8e3230c4e24909283cb0544087f7",
+      "extensionHash": "46016b035f1b2df81af20beae1763a84d502a0c3380c1f6a617ce66e7d0e1dbd",
       "originalWholeSourceRecoveredByRemovingExactReviewedExtension": true
     }
   ]

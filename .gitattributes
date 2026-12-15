@@ -1,6 +1,11 @@
 *.sh text eol=lf
 frontend/public/assets/dice-box/**/*.json -text
 backend/migrations/effect_classification_*_manifest.json text eol=lf
+backend/migrations/migrations.go text eol=lf
+backend/migrations/seed_forge_mvp.go text eol=lf
+backend/migrations/repair_wizard_level_two_spellbook.go text eol=lf
+backend/migrations/harden_level_five_runtime.go text eol=lf
+scripts/testing/historical/migration144-*.json text eol=lf
 backend/migrations/compact_receipts_298.go text eol=lf
 backend/migrations/frozen_catalogs_299.go text eol=lf
 backend/migrations/image_jobs_300.go text eol=lf

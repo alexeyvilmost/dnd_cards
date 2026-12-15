@@ -144,7 +144,7 @@ describe('shared library chrome', () => {
     for (const item of LIBRARY_CATALOG) {
       const hero = container.querySelector<HTMLElement>(`[data-library-section="${item.id}"]`)!;
       expect(hero.querySelector('h1')?.textContent).toBe(item.label);
-      expect(libraryHeroArt[item.id]).toBe(`/images/library/${item.id==='handouts'?'cards':item.id}.jpg`);
+      expect(libraryHeroArt[item.id]).toBe(`/images/library/${item.id}.jpg`);
       expect(hero.style.getPropertyValue('--library-hero-art')).toContain(libraryHeroArt[item.id]);
     }
     expect(container.querySelector('a')?.getAttribute('href')).toBe('/monster-forge');
