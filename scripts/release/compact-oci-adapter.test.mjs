@@ -1,4 +1,12 @@
-import{test}from'node:test';import assert from'node:assert/strict';import{mkdtemp,mkdir,writeFile,rm}from'node:fs/promises';import{tmpdir}from'node:os';import path from'node:path';import{createHash}from'node:crypto';import{validateOwnedDump,healthIdentity,imageProtocolEnvironment,browserOriginFromPorts,fixtureImageRoles,imageInputKind,fixtureLaunches}from'./compact-oci-adapter.mjs';
+import{test}from'node:test';import assert from'node:assert/strict';import{mkdtemp,mkdir,writeFile,rm}from'node:fs/promises';import{tmpdir}from'node:os';import path from'node:path';import{createHash}from'node:crypto';import{validateOwnedDump,healthIdentity,imageProtocolEnvironment,browserOriginFromPorts,fixtureImageRoles,imageInputKind,fixtureLaunches,isPinnedPostgresImage}from'./compact-oci-adapter.mjs';
+test('PostgreSQL permits official digest pins and only the verified 17.12 Alpine mirror reference',()=>{
+ const mirror='mirror.gcr.io/library/postgres@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67';
+ assert.equal(isPinnedPostgresImage('postgres@sha256:'+'a'.repeat(64)),true);
+ assert.equal(isPinnedPostgresImage(mirror),true);
+ for(const image of [null,undefined,[mirror],'postgres:17.12-alpine','postgres@sha256:bad','mirror.gcr.io/library/postgres:17.12-alpine',mirror.slice(0,-1)+'0',mirror.replace('library/',''),mirror.replace('mirror.gcr.io','other.example'),mirror+'\n']){
+  assert.equal(isPinnedPostgresImage(image),false);
+ }
+});
 test('registry digest and archive config ID are distinct explicit image inputs',()=>{
  const image='ghcr.io/owner/project/backend@sha256:'+'a'.repeat(64);
  assert.equal(imageInputKind({image}),'registry');

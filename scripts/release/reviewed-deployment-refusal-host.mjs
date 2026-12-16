@@ -30,7 +30,14 @@ export function observeCaptureOnlyRefusal({config,old,active,actual,proof}){
  assert.equal(realpathSync(captureDirectory),captureDirectory);
  const rehearsal=path.join(old,'rehearsal');
  assert.equal(realpathSync(rehearsal),rehearsal);assert.ok(lstatSync(rehearsal).isDirectory());
- assert.deepEqual(readdirSync(rehearsal),[]);
+ const timingEvidence={};
+ if(Object.hasOwn(proof.captureOnly,'timingsHash')){
+  // Only the pinned restore-capture timing from the reviewed attempt is
+  // permitted. Compare private file bytes, including whitespace, before use.
+  assert.deepEqual(readdirSync(rehearsal),['timings.json']);
+  timingEvidence.timingsHash=hash(bytes(path.join(rehearsal,'timings.json')));
+  assert.equal(timingEvidence.timingsHash,proof.captureOnly.timingsHash);
+ }else assert.deepEqual(readdirSync(rehearsal),[]);
  for(const file of ['backup.json','restore-report.json','rehearsal.json','verified-backup.json']){
   assert.ok(!readdirSync(captureDirectory).includes(file));
  }
@@ -49,7 +56,7 @@ export function observeCaptureOnlyRefusal({config,old,active,actual,proof}){
   const buffer=bytes(path.join(captureDirectory,file));assert.equal(rows[0].bytes,buffer.length);assert.equal(rows[0].sha256,hash(buffer));
  }
  return {captureHash:hash(bytes(captureFile)),sourceBindingHash:hash(bytes(bindingFile)),pointerHash:hash(bytes(pointerFile)),
-         rehearsalConfigHash:hash(bytes(rehearsalConfig)),capturedAt:capture.createdAt};
+         rehearsalConfigHash:hash(bytes(rehearsalConfig)),capturedAt:capture.createdAt,...timingEvidence};
 }
 function assertValidatorAbsent(directory){
  assert.equal(process.platform,'linux');for(const id of readdirSync('/proc').filter(n=>/^[1-9]\d*$/.test(n))){let b;try{b=readFileSync('/proc/'+id+'/cmdline');}catch(e){if(['ENOENT','ESRCH'].includes(e.code))continue;throw e;}assert.ok(b.length<1024*1024&&!b.toString().split('\0').some(s=>s.includes(directory)),'Prior host attempt still running');}

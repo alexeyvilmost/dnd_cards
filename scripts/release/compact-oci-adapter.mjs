@@ -71,6 +71,11 @@ export function assertFormatProbePolicy({compactReceipts=false,imageJobs=false,f
  if(typeof compactReceipts!=='boolean'||typeof imageJobs!=='boolean'||frozenCatalogs!==false)throw Error('Explicit supported format policies required; frozen catalogs remain OFF');
  return {compactReceipts,imageJobs,frozenCatalogs:false};
 }
+// Only the verified Docker Official Image for postgres:17.12-alpine may use this mirror.
+const mirroredPostgres='mirror.gcr.io/library/postgres@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67';
+export function isPinnedPostgresImage(image){
+ return typeof image==='string'&&(/^postgres@sha256:[a-f0-9]{64}$/.test(image)||image===mirroredPostgres);
+}
 function assertBakedIdentity(actual,row,launch){
  if(actual.provenance!=='baked'||actual.sourceCommit!==row.sourceCommit||actual.inputFingerprint!==row.inputFingerprint||actual.releaseId!==launch.releaseId||actual.releaseCommit!==launch.releaseCommit)throw Error('Actual baked/launch identity differs');
  for(const [key,value]of Object.entries(row.identity))if(!['status','timestamp','releaseId','releaseCommit'].includes(key))assert.deepEqual(actual[key],value,'Actual baked field differs: '+key);
@@ -79,7 +84,7 @@ export async function createCompactOciAdapter({directory,dump,backend,worker,fro
  imageProtocolEnvironment(imageProtocol,'configuration-preflight');
  const ownedDump=await validateOwnedDump(dump);directory=path.resolve(directory);
  const docker=(args,options={})=>executeDocker(args,{...options,diagnosticDirectory:directory});
- if(!/^postgres@sha256:[a-f0-9]{64}$/.test(postgresImage??''))throw Error('Pinned PostgreSQL image required');
+ if(!isPinnedPostgresImage(postgresImage))throw Error('Pinned PostgreSQL image required');
  const roles=fixtureImageRoles({imageRoles,backend,worker,frontend});
  roleLaunches=roleLaunches===undefined?undefined:structuredClone(roleLaunches);
  if(roleLaunches&&Object.keys(roleLaunches).sort().join(',')!=='candidate,previous')throw Error('Exact launch roles required');

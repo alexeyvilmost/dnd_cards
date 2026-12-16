@@ -15,15 +15,27 @@ export const captureOnlyRefusalKind='reviewed-followon-capture-only-refusal-audi
 export function isCaptureOnlyRefusal(proof){return proof?.kind===captureOnlyRefusalKind;}
 export function isDetailedRehearsalRefusal(proof){return [2,3].includes(proof?.schemaVersion)&&!isCompletedRestoreRefusal(proof)&&!isPreCaptureRefusal(proof)&&!isCaptureOnlyRefusal(proof);}
 function validateCaptureOnly(proof){
- // A one-off, independently reviewed classification; not a new inference rule.
+ // Exact, independently reviewed attempts only. Neither an empty directory
+ // nor a timing file is a general reason to disregard a failed deployment.
  assert.equal(proof.repository,'alexeyvilmost/dnd_cards');
- assert.deepEqual(proof.failed,{id:42624937941,attempt:1,event:'workflow_run',
-   controlCommit:'01a8864d7e17405337badcae4dd1932fd53b7b27',completedAt:'2026-11-09T13:27:28Z'});
- assert.equal(proof.failedReleaseId,'candidate-01a8864d7e17-775b06037bb9');
- assert.equal(proof.baseline?.id,38707390820);
  assert.equal(proof.baseline?.attempt,1);
- assert.equal(proof.baseline?.releaseId,'candidate-6f192fe1f4ae-1e423693686d');
  const e=proof.captureOnly,keys=['captureHash','sourceBindingHash','pointerHash','rehearsalConfigHash'];
+ if(proof.failed?.id===49683436870){
+  assert.deepEqual(proof.failed,{id:49683436870,attempt:1,event:'workflow_run',
+    controlCommit:'c8b17824abc083de9fe31767561d74e07ced66aa',completedAt:'2026-12-16T00:31:10Z'});
+  assert.equal(proof.failedReleaseId,'candidate-c8b17824abc0-3797191c571c');
+  assert.equal(proof.baseline.id,49565442035);
+  assert.equal(proof.baseline.controlCommit,'d72462da6f58413950af87363dcb784ecd9dd988');
+  assert.equal(proof.baseline.releaseId,'candidate-d72462da6f58-75ca9e34e8d7');
+  assert.equal(e?.timingsHash,'sha256:24c5913886c28a0dbc0b28277cd42993583c4639ce4c55c6c59cbbd4710c40ec');
+  keys.push('timingsHash');
+ }else{
+  assert.deepEqual(proof.failed,{id:42624937941,attempt:1,event:'workflow_run',
+    controlCommit:'01a8864d7e17405337badcae4dd1932fd53b7b27',completedAt:'2026-11-09T13:27:28Z'});
+  assert.equal(proof.failedReleaseId,'candidate-01a8864d7e17-775b06037bb9');
+  assert.equal(proof.baseline.id,38707390820);
+  assert.equal(proof.baseline.releaseId,'candidate-6f192fe1f4ae-1e423693686d');
+ }
  assert.deepEqual(Object.keys(e??{}).sort(),[...keys,'capturedAt'].sort());
  for(const key of keys)assert.match(e[key],hash);
  assert.ok(date(e.capturedAt)&&Date.parse(e.capturedAt)<=Date.parse(proof.failed.completedAt));
