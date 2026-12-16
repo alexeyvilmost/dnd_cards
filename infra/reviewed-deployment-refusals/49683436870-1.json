@@ -2,7 +2,7 @@
   "schemaVersion": 3,
   "kind": "reviewed-followon-capture-only-refusal-audit",
   "status": "passed",
-  "observedAt": "2026-12-16T00:42:57.136Z",
+  "observedAt": "2026-12-16T02:09:09.084Z",
   "repository": "alexeyvilmost/dnd_cards",
   "failed": {
     "id": 49683436870,
@@ -21,7 +21,7 @@
   },
   "candidateManifestHash": "sha256:1b195a6e83f7c81f0469424558308c8ad52becd3d57a354006840bcf1c9da6b5",
   "failedReleaseId": "candidate-c8b17824abc0-3797191c571c",
-  "hostConfigHash": "sha256:24746f43cf5c2419438caef374687f70b911b34e44db790668f80ac12fc0da15",
+  "hostConfigHash": "sha256:960dd30e467748db79a77ce87d4bfbe24fd35a17ec65b9f787cbdd7b15a3a072",
   "transferHash": "sha256:e3061bf3a2b2990999be340aa014197a4dd372411f50284addde6dc01a9994bf",
   "phaseHashes": [
     {
