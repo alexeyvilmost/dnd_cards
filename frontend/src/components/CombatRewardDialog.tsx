@@ -5,6 +5,7 @@ import type { RoguelikeRun } from '../roguelike/api';
 import type { Card } from '../types';
 import { getCardsIndex } from '../utils/cardsIndex';
 import SheetItemRow from './SheetItemRow';
+import RunCombatStats from './RunCombatStats';
 import HoverCard from './HoverCard';
 import ItemPreview from './ItemPreview';
 import { useCombatDialogFocus } from './useCombatDialogFocus';
@@ -28,7 +29,8 @@ export default function CombatRewardDialog({run,onClose}: {run:RoguelikeRun;onCl
       return card?<HoverCard key={item.card_id} content={<ItemPreview card={card} disableHover/>}><SheetItemRow card={card} qty={1}/></HoverCard>
         :<p key={item.card_id}>{error?item.name:'Загружаем предмет…'}</p>;
     })}</div>}
-    <p className="combat-presentation-muted">{won?'Награда уже добавлена в лист персонажа.':'За поражение награда не начисляется.'}</p>
+    <RunCombatStats run={run}/>
+    <p className="combat-presentation-muted">{won?'Награда уже учтена в забеге.':'За поражение награда не начисляется.'}</p>
     <button autoFocus type="button" className="combat-presentation-continue" onClick={onClose}>{won?'Вернуться в лагерь':'К результату забега'}</button>
   </section></div>,document.body);
 }

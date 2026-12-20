@@ -129,6 +129,8 @@ function collectFromPayload(
   runtime: RuntimeState,
 ): void {
   if (payload.kind !== 'modifier') return;
+  // Equipment-dependent rules require actual loadout facts, even in projections.
+  if (payload.requires_context === true && !opts.evalCtx) return;
   if(typeof payload.once_per_turn==='string'&&runtime.firedThisTurn?.includes(payload.once_per_turn))return;
   // Health-gated modifiers belong to the carrier's live runtime, including
   // saves and reactions. Temporary hit points never change this threshold.

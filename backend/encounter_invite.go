@@ -40,6 +40,7 @@ type encounterInviteClaims struct {
 	IssuedAt    int64     `json:"iat"`
 	ExpiresAt   int64     `json:"exp"`
 	Nonce       string    `json:"nonce"`
+	Generation  string    `json:"generation,omitempty"`
 }
 
 // EncounterInviteService is a stateless, domain-separated HMAC capability.
@@ -103,6 +104,10 @@ func (s *EncounterInviteService) signature(payloadPart string) []byte {
 }
 
 func (s *EncounterInviteService) Issue(encounterID, ownerUserID uuid.UUID) (string, time.Time, error) {
+	return s.issueGeneration(encounterID, ownerUserID, "")
+}
+
+func (s *EncounterInviteService) issueGeneration(encounterID, ownerUserID uuid.UUID, generation string) (string, time.Time, error) {
 	if err := s.configured(); err != nil {
 		return "", time.Time{}, err
 	}
@@ -123,6 +128,7 @@ func (s *EncounterInviteService) Issue(encounterID, ownerUserID uuid.UUID) (stri
 		IssuedAt:    now.Unix(),
 		ExpiresAt:   expiresAt.Unix(),
 		Nonce:       base64.RawURLEncoding.EncodeToString(nonce),
+		Generation:  generation,
 	}
 	payload, err := json.Marshal(claims)
 	if err != nil {
@@ -147,6 +153,10 @@ func decodeEncounterInviteClaims(payload []byte) (encounterInviteClaims, error) 
 }
 
 func (s *EncounterInviteService) Validate(token string, encounterID, ownerUserID uuid.UUID) error {
+	return s.validateGeneration(token, encounterID, ownerUserID, "")
+}
+
+func (s *EncounterInviteService) validateGeneration(token string, encounterID, ownerUserID uuid.UUID, generation string) error {
 	if err := s.configured(); err != nil {
 		return err
 	}
@@ -186,7 +196,7 @@ func (s *EncounterInviteService) Validate(token string, encounterID, ownerUserID
 	if !now.Before(time.Unix(claims.ExpiresAt, 0)) {
 		return ErrEncounterInviteExpired
 	}
-	if claims.EncounterID != encounterID || claims.OwnerUserID != ownerUserID {
+	if claims.EncounterID != encounterID || claims.OwnerUserID != ownerUserID || claims.Generation != generation {
 		return ErrEncounterInviteWrongScope
 	}
 	return nil

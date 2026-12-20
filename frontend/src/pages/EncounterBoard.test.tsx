@@ -93,12 +93,17 @@ describe('EncounterBoard', () => {
   it('distinguishes a failed character list from an empty list and keeps ordinary 409 messages', async () => {
     vi.spyOn(charactersV3Api, 'list')
       .mockRejectedValueOnce(new ApiRequestError('Список недоступен', 503, undefined, undefined, 'req-list'))
-      .mockResolvedValueOnce([{ id: 'char', name: 'Друид', current_hp: 8, max_hp: 8, armor_class: 14 } as ForgeCharacter]);
+      .mockResolvedValueOnce([
+        { id: 'char', name: 'Друид', access_mode: 'owner', current_hp: 8, max_hp: 8, armor_class: 14 } as ForgeCharacter,
+        { id: 'rogue', name: 'Следопыт', access_mode: 'owner', character_type: 'dungeon_crawl' } as ForgeCharacter,
+        { id: 'foreign', name: 'Паладин', access_mode: 'legacy_public_readonly' } as ForgeCharacter,
+      ]);
     await render();
     await click('+ Персонаж');
     expect(alert()?.match(/req-list/g)).toHaveLength(1);
     expect(container.textContent).not.toContain('Персонажей нет');
     await click('Повторить загрузку');
+    expect(container.textContent).not.toMatch(/Следопыт|Паладин/);
     vi.mocked(encountersApi.apply).mockRejectedValueOnce(new ApiRequestError('Персонаж уже участвует в другом бою', 409, undefined, undefined, 'req-409'));
     await click('Друид');
     expect(alert()).toContain('уже участвует в другом бою');
@@ -145,7 +150,28 @@ describe('EncounterBoard', () => {
     await render();
     expect(alert()).toContain('Нет доступа к этому бою');
     expect(alert()).toContain('req-stream');
-    expect(button('Следующий ход').disabled).toBe(true);
+    expect(button('Следующий ход')).toBeUndefined();
+    expect(container.textContent).not.toContain('Цель');
     expect(encountersApi.stream).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the master delegate a creature and confirms revocation separately', async () => {
+    const room = { ...initial, member_user_ids: ['owner', 'player'] };
+    vi.mocked(encountersApi.get).mockResolvedValue(room);
+    vi.mocked(encountersApi.apply).mockResolvedValue({ ...room, seq: 4 });
+    await render();
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label^="Управление"]')!;
+    expect(Array.from(select.options, o => o.value)).toEqual(['', 'player']);
+    await act(async () => { select.value = 'player'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(encountersApi.apply).toHaveBeenLastCalledWith('room', 3, expect.objectContaining({
+      command_id: expect.any(String), assign_creature: { actor_id: 'target', controller_user_id: 'player' },
+    }));
+    await click('Отозвать доступ');
+    expect(container.textContent).toContain('Листы сохранятся');
+    expect(encountersApi.apply).toHaveBeenCalledTimes(1);
+    await click('Подтвердить отзыв доступа');
+    expect(encountersApi.apply).toHaveBeenLastCalledWith('room', 4, expect.objectContaining({
+      command_id: expect.any(String), revoke_user_id: 'player',
+    }));
   });
 });

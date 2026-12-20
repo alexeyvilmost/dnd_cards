@@ -13,7 +13,11 @@ const fixture = vi.hoisted(() => ({run: {
   character: {id:'hero', name:'Воин', currency:{gold:9,silver:2}},
   characters: [{id: 'hero', name: 'Воин'}, {id: 'ally', name: 'Маг'}],
   journey: {stash: [{card_id: 'boss-loot', name: 'Награда хранителя'}],
-    nodes:[{completed:true},{completed:false},{completed:true}], aura:{name:'Стартовый дар'}},
+    nodes:[
+      {id:'n1',row:0,completed:true,result:{combat:{opponents:'Разбойники',round:2,by_member:{hero:{damage:15,healing:0},ally:{damage:8,healing:6}}}}},
+      {id:'n2',row:1,completed:false},
+      {id:'n3',row:2,completed:true,result:{combat:{opponents:'Хранитель',round:4}}},
+    ], aura:{name:'Стартовый дар'}},
 }}));
 vi.mock('../roguelike/api', () => ({roguelikeApi: {
   get: vi.fn(async () => fixture.run),
@@ -38,6 +42,14 @@ it('lets a victorious party claim overflow boss loot for the selected member wit
     expect(stats).toContain('2пройдено комнат');
     expect(stats).toContain('9 зм 2 см');
     expect(stats).toContain('18 с');
+    const history=container.querySelector('.run-combat-history')!;
+    expect(history.querySelector('summary')?.textContent).toBe('Выигранные сражения · 2');
+    expect(history.textContent).toContain('Разбойники · раундов 2');
+    expect(history.textContent).toContain('Хранитель · раундов 4');
+    expect(history.textContent).toContain('Журнал неполный');
+    expect([...history.querySelectorAll('tbody tr')].map(row=>[...row.children].map(cell=>cell.textContent))).toEqual([
+      ['Воин','15','0'],['Маг','8','6'],
+    ]);
     expect(container.textContent).toContain('Награда хранителя');
     expect(container.querySelector('[href="/characters-v3/ally?roguelike=winner"]')).toBeNull();
     expect(container.textContent).toContain('Выберите участника со свободным местом');

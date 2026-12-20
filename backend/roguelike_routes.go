@@ -8,6 +8,7 @@ func registerRoguelikeRoutes(api *gin.RouterGroup, authService *AuthService, con
 	routes.POST("", controller.Create)
 	routes.GET("", controller.List)
 	routes.GET("/modes", controller.Modes)
+	routes.GET("/challenge", controller.Challenge)
 	routes.GET("/:id", controller.Get)
 	routes.DELETE("/:id", controller.Delete)
 	routes.GET("/:id/initiative-options", controller.InitiativeOptions)

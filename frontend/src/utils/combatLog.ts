@@ -1,3 +1,4 @@
+import { newRequestId } from '../api/requestId';
 import type { AttackRollResult } from './attackParser';
 
 /** Один результат броска: итог + значения костей + плоский бонус + подпись (тип урона). */
@@ -25,7 +26,7 @@ export interface CombatLogEntry {
 }
 
 function newEntry(color: string, title: string, lines: LogLine[] = []): CombatLogEntry {
-  return { id: crypto.randomUUID(), ts: Date.now(), color, title, lines };
+  return { id: newRequestId(), ts: Date.now(), color, title, lines };
 }
 
 export function buildAttackEntry(

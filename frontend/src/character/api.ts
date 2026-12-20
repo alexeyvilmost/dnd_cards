@@ -4,6 +4,7 @@ import { cached } from '../api/apiCache';
 import { activeRunId, notifyRunUpdated } from '../roguelike/navigation';
 import type { EngineEvent } from '../mvp/contracts';
 import type { ForgeCharacter, ForgeCharacterPreview, SaveForgeCharacterRequest } from './types';
+import type {InventoryLine} from './inventoryBatch';
 
 export const CHARACTER_V3_ACCESS_ERROR_EVENT = 'dnd-cards:character-v3-access-error';
 
@@ -170,9 +171,28 @@ export const charactersV3Api = {
     const {data} = await apiClient.post<CharacterRuntimeCommandResponse>(`/api/characters-v3/${character_id}/equipment-commands`, intent);
     return data;
   }),
-  sellItem: (characterId:string,request:{command_id:string;expected_runtime_revision:number;card_id:string;quantity:number}):Promise<ForgeCharacter> => characterV3Request('runtime_command',async()=>{
-    const {data}=await apiClient.post<{character:ForgeCharacter;replayed:boolean}>(`/api/characters-v3/${characterId}/item-sales`,request);
-    if(data.replayed){const latest=await apiClient.get<ForgeCharacter>(`/api/characters-v3/${characterId}`);return latest.data;}
+  moveItems: (characterId:string, request:{
+    command_id:string; expected_runtime_revision:number; lines:InventoryLine[]; container_id:string; direction:'in'|'out';
+    roguelike_run_id?:string; expected_run_revision?:number;
+  }):Promise<CharacterRuntimeCommandResponse> => characterV3Request('runtime_command',async()=>{
+    const {data}=await apiClient.post<CharacterRuntimeCommandResponse>(`/api/characters-v3/${characterId}/inventory-moves`,request);
+    return data;
+  }),
+  sellItem: (characterId:string,request:{command_id:string;expected_runtime_revision:number} & (
+    {card_id:string;quantity:number}|{lines:InventoryLine[];expected_copper:number}
+  )):Promise<ForgeCharacter> => characterV3Request('runtime_command',async()=>{
+    const {data}=await apiClient.post<{character:ForgeCharacter;replayed:boolean;command_id:string}>(`/api/characters-v3/${characterId}/item-sales`,request);
+    if(data.command_id!==request.command_id||data.character?.id!==characterId||data.character.runtime_revision!==request.expected_runtime_revision+1||typeof data.replayed!=='boolean') {
+      throw Error('Не удалось проверить подтверждение продажи');
+    }
+    if(data.replayed){
+      // A failure to refresh after an accepted POST is not a rejection of it.
+      try{
+        const latest=await apiClient.get<ForgeCharacter>(`/api/characters-v3/${characterId}`);
+        if(latest.data.id===characterId && (latest.data.runtime_revision??-1)>=data.character.runtime_revision)return latest.data;
+      }catch{ /* retain the accepted command for reconciliation */ }
+      throw Error('Продажа подтверждена. Повторите запрос для обновления листа');
+    }
     return data.character;
   }),
   list: (): Promise<ForgeCharacter[]> => cached(

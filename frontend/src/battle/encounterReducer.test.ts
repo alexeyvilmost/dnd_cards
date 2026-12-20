@@ -1,10 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { applyEncounterEvent, normalizeState, type Combatant, type EncounterState } from './encounterTypes';
+import { applyEncounterEvent, canPatchCombatant, normalizeState, type Combatant, type EncounterState } from './encounterTypes';
 
 const c = (actorId: string, hp: number): Combatant => ({ actorId, name: actorId, hp, maxHp: hp });
 const st = (combatants: Combatant[], round = 1, activeIndex = 0): EncounterState => ({ combatants, round, activeIndex });
 
 describe('applyEncounterEvent (зеркало серверного applyOps)', () => {
+  it('показывает управление только мастеру, владельцу листа или назначенному игроку', () => {
+    const creature: Combatant = { ...c('pet', 4), controllerUserId: 'player', ownerUserId: 'other' };
+    expect(canPatchCombatant(creature, 'other', false)).toBe(false);
+    expect(canPatchCombatant(creature, 'player', false)).toBe(false);
+    creature.controlSource = 'manual-v1';
+    expect(canPatchCombatant(creature, 'player', false)).toBe(true);
+    expect(canPatchCombatant(creature, 'gm', true)).toBe(true);
+    const pc = { ...creature, characterId: 'hero' };
+    expect(canPatchCombatant(pc, 'player', false)).toBe(false);
+    expect(canPatchCombatant(pc, 'other', false)).toBe(true);
+  });
+  it('применяет все патчи по порядку и сохраняет ход после удаления', () => {
+    const initial = st([c('removed', 1), c('active', 14)], 2, 1);
+    const next = applyEncounterEvent(initial, {
+      seq: 5, remove: ['removed'], active_index: 0, patches: [
+        { actor_id: 'active', set: { hp: 11, temp: 4 } },
+        { actor_id: 'active', set: { hp: 9, controllerUserId: 'player' } },
+      ],
+    });
+    expect(next.combatants[next.activeIndex]).toMatchObject({ actorId: 'active', hp: 9, temp: 4, controllerUserId: 'player' });
+    expect(initial.combatants[1].hp).toBe(14);
+  });
   it('add — добавляет комбатантов', () => {
     const r = applyEncounterEvent(st([]), { seq: 1, add: [c('a', 20), c('b', 30)] });
     expect(r.combatants.map((x) => x.actorId)).toEqual(['a', 'b']);

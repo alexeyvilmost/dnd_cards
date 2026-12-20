@@ -7,6 +7,8 @@ import {runCharacters,runCombatURL,runSheetURL} from '../roguelike/navigation';
 import {shopURLFromPage} from '../utils/shopNavigation';
 import {useSiteSettings} from '../settings';
 import SheetActionLine from './SheetActionLine';
+import {UrvinConditions} from './UrvinChallenge';
+import {RunCombatHistory} from './RunCombatStats';
 import CombatPresentationDialog from './CombatPresentationDialog';
 import HoverCard from './HoverCard';
 import {cardsApi} from '../api/client';
@@ -51,6 +53,7 @@ export default function UrvinJourney({run,busy,command}:{run:RoguelikeRun;busy:b
   const choice=event?.definition.options.find(o=>o.id===event.choice_id);
   const pending=event?.pending;
   const participant=members.find(c=>c.id===(event?.actor_id??actor));
+  const received=run.last_reward?.effect;
   return <section className="urvin-layout" aria-label="Урвинский маршрут">
     <div className="urvin-route-panel">
       <header><div><p className="roguelike-kicker">ПУТЬ К ЧЁРНЫМ ВРАТАМ</p><h2>Выберите дорогу</h2></div><MapPin size={26}/></header>
@@ -71,6 +74,7 @@ export default function UrvinJourney({run,busy,command}:{run:RoguelikeRun;busy:b
       <div className="urvin-legend">{j.rooms.map(r=>{const Icon=roomIcons[r.id]??Sparkles;return <span key={r.id}><Icon size={14}/>{r.name}</span>})}</div>
     </div>
     <div className="urvin-room-panel">
+      <UrvinConditions journey={j}/>
       <section className="urvin-aura-status"><SheetActionLine name={j.aura.name} imageUrl={j.aura.image_url} effectRef={j.aura}
         description={j.aura.description} variant={settings.entityDisplay.effects} iconShape="round" selected={j.aura_active} onActivate={()=>{}}/>
         <div><strong>{j.aura.name}</strong><p>{j.aura_active?j.aura.description:'Аура израсходована'}</p></div></section>
@@ -108,9 +112,16 @@ export default function UrvinJourney({run,busy,command}:{run:RoguelikeRun;busy:b
             </section>}
             {current.completed&&<p className="urvin-notice">Комната пройдена. Выберите следующую на карте.</p>}
           </>}
-          {current.completed&&run.last_reward&&<div className="urvin-reward">{Boolean(run.last_reward.experience)&&<span>+{run.last_reward.experience} опыта каждому</span>}{Boolean(run.last_reward.gold)&&<span>+{run.last_reward.gold} золотых</span>}{!!run.last_reward.items?.length&&<JourneyLoot items={run.last_reward.items}/>}</div>}
+          {current.completed&&run.last_reward&&<div className="urvin-reward">{Boolean(run.last_reward.experience)&&<span>+{run.last_reward.experience} опыта каждому</span>}{Boolean(run.last_reward.gold)&&<span>+{run.last_reward.gold} золотых</span>}{!!run.last_reward.items?.length&&<JourneyLoot items={run.last_reward.items}/>}
+            {received&&<div className="urvin-aura-status">
+              <SheetActionLine name={received.name} imageUrl={received.image_url} effectRef={{...received,id:received.card_number,rarity:'common',created_at:'',updated_at:''}}
+                description={received.description} variant={settings.entityDisplay.effects} iconShape="round" onActivate={()=>{}}/>
+              <div><strong>{received.name} · {participant?.name}</strong><p>{received.description}</p></div>
+            </div>}
+          </div>}
         </article>}
       <UrvinStash run={run} busy={busy} onClaim={(cardId,characterId)=>void command('claim_stash',{card_id:cardId,character_id:characterId})}/>
+      <RunCombatHistory run={run}/>
     </div>
     {pending&&event&&<CombatPresentationDialog modeOverride="standard" busy={busy} provisional={pending.phase!=='resolved'}
       beat={{id:`${current?.id}:${event.check_index}`,sourceId:event.actor_id!,sourceName:participant?.name??'Персонаж',actionName:skills[choice?.checks?.[event.check_index]?.skill??'']??event.definition.name,

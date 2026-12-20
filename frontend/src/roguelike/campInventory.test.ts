@@ -10,6 +10,49 @@ import {forgeToRuntimeState,runtimeInventoryPayload} from '../character/runtime'
 const fixture=fixtureJson as unknown as {character:ForgeCharacter;catalog:FrozenCombatCatalog;basicActionIds:string[]};
 function input(){const value=structuredClone(fixture);value.character.turn_state={};return value;}
 describe('canonical camp inventory projection',()=>{
+ function bagFixture(){
+  const request=input();
+  const [bag,a,b]=[1,2,3].map(n=>({...structuredClone(request.catalog.entities.card[0]),id:'a2550000-0000-4000-8000-00000000005'+n,card_number:'QA-'+n,weight:1,mechanics:{}}));
+  bag.type='container';
+  bag.mechanics={storage_profile:{max_weight_lb:3}};
+  request.catalog.entities.card.push(bag,a,b);
+  request.character.inventory_items=[{card_id:bag.id,qty:1},{card_id:a.id,qty:2},{card_id:b.id,qty:2}];
+  return {request,bag,a,b,lines:[{card_id:a.id,quantity:1},{card_id:b.id,quantity:2}]};
+ }
+ it('checks combined capacity, moves partial stacks in both directions and keeps other state',async()=>{
+  const {request,bag,a,b,lines}=bagFixture(),original=structuredClone(request);
+  const move={containerId:bag.id,lines,direction:'in' as const};
+  await expect(projectRoguelikeCampInventory({...request,move:{...move,lines:[{card_id:a.id,quantity:2},lines[1]]}})).rejects.toThrow('вес');
+  await expect(projectRoguelikeCampInventory({...request,move:{...move,lines:[lines[0],lines[0]]}})).rejects.toThrow('повторы');
+  const sent=await projectRoguelikeCampInventory({...request,move});
+  expect(sent.status).toBe('ready');if(sent.status!=='ready')return;
+  expect(sent.patch.inventory_items).toEqual(expect.arrayContaining([{card_id:a.id,qty:1},{card_id:a.id,qty:1,container_id:bag.id},{card_id:b.id,qty:2,container_id:bag.id}]));
+  const received=await projectRoguelikeCampInventory({...request,character:{...request.character,...sent.patch},move:{...move,direction:'out'}});
+  expect(received.status).toBe('ready');if(received.status!=='ready')return;
+  expect(received.patch.inventory_items).toHaveLength(3);
+  expect(received.patch.inventory_items).toEqual(expect.arrayContaining(request.character.inventory_items!));
+  expect(request).toEqual(original);
+ });
+ it('sells the exact batch or rejects the whole operation, including invalid last and duplicate lines',async()=>{
+  const {request,bag,a,lines}=bagFixture(),original=structuredClone(request);
+  const sales=lines.map(row=>({cardId:row.card_id,quantity:row.quantity}));
+  await expect(projectRoguelikeCampInventory({...request,sales:[sales[0],{...sales[1],quantity:3}]})).rejects.toThrow('количестве');
+  await expect(projectRoguelikeCampInventory({...request,sales:[sales[0],sales[0]]})).rejects.toThrow('список');
+  const result=await projectRoguelikeCampInventory({...request,sales});
+  expect(result.status).toBe('ready');if(result.status!=='ready')return;
+  expect(result.patch.inventory_items).toEqual([{card_id:bag.id,qty:1},{card_id:a.id,qty:1}]);
+  expect(request).toEqual(original);
+ });
+ it('preserves spent charges that accompany a carried item without debiting existing resources',async()=>{
+  const {request,a}=bagFixture();
+  a.mechanics={activation:{mode:'passive',while:'carried'},effects:[{resolution:'auto',result:[{kind:'resource',op:'grant',id:'transfer_pool',amount:5}]}]};
+  request.character.inventory_items=[];
+  const result=await projectRoguelikeCampInventory({...request,placement:{equipment:request.character.equipment!,inventoryItems:[{card_id:a.id,qty:1}]},incomingSpent:{transfer_pool:3,hit_dice_d10:1}});
+  expect(result.status).toBe('ready');if(result.status!=='ready')return;
+  expect(result.patch.max_resources.transfer_pool).toBe(5);
+  expect(result.patch.resources.transfer_pool).toBe(2);
+  expect(result.patch.resources.hit_dice_d10).toBe(result.previousPatch.resources.hit_dice_d10);
+ });
  it.each([['qa-equipment-charges',3,'equipped'],['qa-carried-focus',5,'carried']] as const)('removes %s grants when its last physical copy is sold',async(key,amount,whileMode)=>{
   const request=input(),card=structuredClone(request.catalog.entities.card[0]);
   card.id='a2550000-0000-4000-8000-000000000042';card.card_number='QA-item-resource';card.name='Resource item';card.requires_attunement=true;

@@ -1,0 +1,10 @@
+.run-combat-history, .run-combat-stats { width:min(100%,520px); margin:12px auto; text-align:left; overflow-wrap:anywhere; }
+.run-combat-history summary { cursor:pointer; padding:10px 0; color:#e4cc99; }
+.run-combat-history details>div { border-top:1px solid #a68d5044; padding-block:12px; }
+.run-combat-stats { display:grid; gap:8px; font-size:.87rem; line-height:1.45; color:#eadfca; }
+.run-combat-stats table { table-layout:fixed; width:100%; border-collapse:collapse; text-align:right; font-size:.84rem; }
+.run-combat-stats :is(th,td) { padding:5px 3px; border-bottom:1px solid #a68d5044; font-weight:normal; }
+.run-combat-stats th:first-child { width:42%; text-align:left; }
+.run-combat-stats thead, .run-combat-stats small { color:#bdb29a; }
+.run-combat-stats td { font-weight:bold; font-variant-numeric:tabular-nums; color:#e4cc99; }
+.combat-outcome>section:has(.run-combat-stats) { max-height:90dvh; overflow-y:auto; }

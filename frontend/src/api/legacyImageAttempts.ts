@@ -1,3 +1,4 @@
+import { newRequestId } from './requestId';
 import {AUTH_USER_STORAGE_KEY} from './authSession';
 import {ImageAPIError} from './imageErrors';
 
@@ -64,7 +65,7 @@ export function beginLegacyImageAttempt(key: string): string {
   }
   let row: StoredLegacyImageAttempt;
   try {
-    row = {id: globalThis.crypto.randomUUID(), key, owner: current.owner, created_at: new Date().toISOString()};
+    row = {id: newRequestId(), key, owner: current.owner, created_at: new Date().toISOString()};
     const serialized = JSON.stringify(row);
     current.storage.setItem(current.namespace + key, serialized);
     if (current.storage.getItem(current.namespace + key) !== serialized) throw unavailable();

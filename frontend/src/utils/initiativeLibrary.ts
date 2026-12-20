@@ -1,3 +1,4 @@
+import { newRequestId } from '../api/requestId';
 import {
   COLOR_BY_TYPE,
   createEmptyCharacter,
@@ -42,7 +43,7 @@ export function saveLibrary(list: LibraryCreature[]): void {
 function normalizeLibraryCreature(raw: Partial<LibraryCreature>): LibraryCreature {
   const type: CreatureType = raw.type === 'player' ? 'player' : 'monster';
   return {
-    id: raw.id ?? crypto.randomUUID(),
+    id: raw.id ?? newRequestId(),
     name: raw.name ?? 'Без имени',
     type,
     color: raw.color ?? COLOR_BY_TYPE[type],
@@ -58,7 +59,7 @@ function normalizeLibraryCreature(raw: Partial<LibraryCreature>): LibraryCreatur
 /** Из боевого существа делает запись библиотеки (сбрасывает боевое состояние). */
 export function characterToLibrary(character: InitiativeCharacter): LibraryCreature {
   return {
-    id: crypto.randomUUID(),
+    id: newRequestId(),
     name: character.name || 'Без имени',
     type: character.type,
     color: character.color,

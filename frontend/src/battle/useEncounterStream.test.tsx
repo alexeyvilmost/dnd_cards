@@ -82,6 +82,16 @@ describe('useEncounterStream', () => {
     expect(room.log.map((line) => line.text)).toEqual(['старое', 'первое', 'второе']);
   });
 
+  it('never labels a newer event with the log from a previously confirmed command', async () => {
+    vi.spyOn(encountersApi, 'apply').mockResolvedValueOnce({ ...encounter(5), committed_seq: 3, replayed: true });
+    await render();
+    await act(async () => { await room.apply({ round: 3, log: [{ message: 'старое решение' }] }, 2); });
+    expect(room.seq).toBe(5);
+    expect(room.log).toHaveLength(0);
+    await act(async () => { stream.onEvent({ seq: 5, events: ['новый ход'] }); });
+    expect(room.log.map(line => line.text)).toEqual(['новый ход']);
+  });
+
   it('replays from the journal cursor after a lost response and reconnects without skipping a gap', async () => {
     vi.useFakeTimers();
     const disconnect = deferred<void>();

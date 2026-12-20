@@ -57,7 +57,7 @@ export function localConfig(settings, database, fallback = {}) {
     PGDATABASE: database, PGCONNECT_TIMEOUT: '4', PGSSLMODE: 'disable'}};
 }
 
-async function checkPostgres(config, pgBin, configuredDirectory, start) {
+export async function checkPostgres(config, pgBin, configuredDirectory, start) {
   const tool = name => resolveTool(name, pgBin && path.join(pgBin, name + '.exe'));
   // Windows may virtualize LOCALAPPDATA for the launcher, while the native
   // postgres binary resolves its junction to a different physical path.

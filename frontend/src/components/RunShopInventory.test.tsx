@@ -6,12 +6,17 @@ import type {ReactNode} from 'react';
 import type {ForgeCharacter} from '../character/types';
 import type {RoguelikeRun} from '../roguelike/api';
 import RunShopInventory from './RunShopInventory';
+import RunPartyCamp from './RunPartyCamp';
+import {MemoryRouter} from 'react-router-dom';
 
 const mocks=vi.hoisted(()=>({getCard:vi.fn(),getRun:vi.fn(),command:vi.fn(),getCharacter:vi.fn(),sell:vi.fn(),updated:vi.fn()}));
-vi.mock('../api/client',()=>({cardsApi:{getCard:mocks.getCard}}));
+vi.mock('../api/client',()=>({cardsApi:{getCard:mocks.getCard},classesApi:{getClasses:async()=>({classes:[]})}}));
+vi.mock('./UrvinJourney',()=>({default:()=>null}));
+vi.mock('./RunParticipantArmorClass',()=>({default:()=>null}));
+vi.mock('../audio/HealingPulse',()=>({default:()=>null}));
 vi.mock('../roguelike/api',()=>({roguelikeApi:{get:mocks.getRun,command:mocks.command}}));
 vi.mock('../character/api',()=>({charactersV3Api:{get:mocks.getCharacter,sellItem:mocks.sell}}));
-vi.mock('../roguelike/navigation',()=>({notifyRunUpdated:vi.fn(),runCharacters:(run:RoguelikeRun)=>run.characters??[run.character]}));
+vi.mock('../roguelike/navigation',()=>({notifyRunUpdated:vi.fn(),runSheetURL:()=>'/sheet',runCharacters:(run:RoguelikeRun)=>run.characters??[run.character]}));
 vi.mock('../settings',()=>({useSiteSettings:()=>({entityDisplay:{items:'row'},itemPreview:'interface'})}));
 vi.mock('./SheetActionLine',()=>({default:({name,detail,disabled,onActivate}:{name:string;detail:string;disabled:boolean;onActivate:()=>void})=><button disabled={disabled} onClick={onActivate}>{name} {detail}</button>}));
 vi.mock('./ItemPreview',()=>({default:()=> <div>Canonical item preview</div>}));
@@ -30,6 +35,54 @@ beforeEach(()=>{
 });
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.restoreAllMocks();});
 describe('shared owned merchant inventory',()=>{
+ function party(){
+  const member={...hero,user_id:'owner',current_hp:7,max_hp:9,inventory_items:[...hero.inventory_items!,{card_id:'coin',qty:1}]};
+  const other={...member,id:'receiver',name:'Receiver',inventory_items:[],runtime_revision:3};
+  mocks.getCard.mockImplementation(async(id:string)=>id==='coin'?{id,name:'Charm',price:6,price_currency:'silver'}:
+    {id,name:'Fractional item',price:2.5,price_currency:'silver'});
+  return {...run,user_id:member.user_id,characters:[member,other],character:member};
+ }
+ const lines=[{card_id:'coin',quantity:1},{card_id:'item',quantity:2}];
+ it('commits one immutable sale across reload, including the displayed amount and both versions',async()=>{
+  const current=party();
+  const show=()=>act(async()=>root.render(<RunShopInventory run={current} onUpdated={mocks.updated}/>));
+  mocks.command.mockRejectedValueOnce(Error('Connection interrupted'));
+  await show();await click('Выбрать несколько');await click('Выбрать всё');await click('Продать выбранное');
+  const first=mocks.command.mock.calls[0];
+  expect(first).toEqual(['run',4,'sell',{actor_id:'hero',expected_runtime_revision:7,lines,expected_copper:55},expect.any(String)]);
+  expect(mocks.updated).not.toHaveBeenCalled();
+  await act(async()=>root.unmount());root=createRoot(host);
+  await act(async()=>root.render(<RunShopInventory run={{...current,user_id:'someone-else'}}/>));
+  expect(host.textContent).not.toContain('Повторить запрос');
+  await show();await click('Повторить запрос');
+  expect(mocks.command.mock.calls[1]).toEqual(first);
+  expect(mocks.updated).toHaveBeenCalledTimes(1);expect(localStorage.length).toBe(0);
+ });
+ it('sends one ordinary sheet sale, reloads a conflict without automatically resending',async()=>{
+  const current=party();
+  mocks.sell.mockRejectedValueOnce(Object.assign(Error('Changed'),{response:{status:409}}));
+  await act(async()=>root.render(<RunShopInventory character={current.character} onCharacterUpdated={mocks.updated}/>));
+  await click('Выбрать несколько');await click('Выбрать всё');await click('Продать выбранное');
+  expect(mocks.sell).toHaveBeenCalledWith('hero',{command_id:expect.any(String),expected_runtime_revision:7,lines,expected_copper:55});
+  expect(mocks.sell).toHaveBeenCalledTimes(1);expect(mocks.updated).toHaveBeenCalledWith(hero);
+  expect(localStorage.length).toBe(0);
+ });
+ it('never sends a batch if a retry cannot be persisted',async()=>{
+  vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw Error('Storage disabled')});
+  await render();await click('Выбрать несколько');await click('Выбрать всё');await click('Продать выбранное');
+  expect(mocks.command).not.toHaveBeenCalled();expect(host.textContent).toContain('локальное хранение');
+ });
+ it('transfers exactly one group with sender, recipient and run versions and recovers a failed refresh',async()=>{
+  const current=party();
+  mocks.getRun.mockRejectedValueOnce(Object.assign(Error('Refresh failed'),{status:404}));
+  await act(async()=>root.render(<MemoryRouter><RunPartyCamp run={current} onUpdated={mocks.updated}/></MemoryRouter>));
+  await click(' Передать предметы');await click('Выбрать всё');await click('Передать выбранное');
+  const first=mocks.command.mock.calls[0];
+  expect(first).toEqual(['run',4,'transfer_item',{from_character_id:'hero',to_character_id:'receiver',expected_runtime_revision:7,expected_recipient_revision:3,lines},expect.any(String)]);
+  expect(mocks.updated).not.toHaveBeenCalled();await click('Повторить запрос');
+  expect(mocks.command.mock.calls[1]).toEqual(first);expect(mocks.updated).toHaveBeenCalledTimes(1);
+  expect(host.textContent).toContain('Получатель — Receiver');
+ });
  it('uses canonical item display and cancel does not create a sale',async()=>{await render();await click('Fractional item');expect(host.textContent).toContain('Canonical item preview');expect(host.textContent).toContain('Получите:');await click('Закрыть');expect(mocks.command).not.toHaveBeenCalled();expect(mocks.sell).not.toHaveBeenCalled();});
  it('preserves the same sale request after an unknown response and reload',async()=>{
   mocks.command.mockRejectedValueOnce(Error('Connection interrupted'));

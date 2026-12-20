@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"math"
@@ -220,55 +219,50 @@ func saleWalletCopper(character *CharacterV3) (int, error) {
 // Both kinds of merchant use the same physical inventory projection and
 // catalog price. Only the owning wallet differs for a solo sheet and a party.
 func projectOwnedItemSale(ctx context.Context, tx *gorm.DB, client roguelikeWorkerClient, actor *CharacterV3, payload JSONMap) (*CharacterV3, int, error) {
-	request := RoguelikeCommandRequest{Payload: payload}
-	cardID, err := uuid.Parse(roguelikePayloadString(request, "card_id"))
+	lines, err := tradeLines(payload, actor)
 	if err != nil {
-		return nil, 0, roguelikeError(400, "invalid_item", "Выберите предмет")
-	}
-	quantity, valid := resourceCapacityNumber(request.Payload["quantity"])
-	if !valid || quantity < 1 || quantity > 10000 {
-		return nil, 0, roguelikeError(400, "invalid_quantity", "Неверное количество предметов")
+		return nil, 0, err
 	}
 	owned, err := roguelikeItemOwnership(actor.Equipment, actor.InventoryItems)
 	if err != nil {
 		return nil, 0, err
 	}
-	if owned[cardID.String()] < quantity {
-		return nil, 0, roguelikeError(409, "item_unavailable", "Предмета нет в указанном количестве")
+	cards, err := validateOutgoingBatch(tx, actor, lines)
+	if err != nil {
+		return nil, 0, err
 	}
-	if actor.InventoryItems != nil {
-		for _, row := range *actor.InventoryItems {
-			if row.ContainerID == cardID.String() {
-				return nil, 0, roguelikeError(409, "container_not_empty", "Сначала освободите контейнер")
-			}
+	amount := 0
+	sales := make([]JSONMap, 0, len(lines))
+	for _, line := range lines {
+		if owned[line.CardID] < line.Quantity {
+			return nil, 0, roguelikeError(409, "item_unavailable", "Предмета нет в указанном количестве")
+		}
+		value, err := roguelikeSaleCopper(cards[line.CardID], line.Quantity)
+		if err != nil {
+			return nil, 0, err
+		}
+		amount += value
+		sales = append(sales, JSONMap{"cardId": line.CardID, "quantity": line.Quantity})
+		owned[line.CardID] -= line.Quantity
+		if owned[line.CardID] == 0 {
+			delete(owned, line.CardID)
 		}
 	}
-	if roguelikePartyBoundItem(cloneJSONMapValue(actor.TurnState), cardID.String()) {
-		return nil, 0, roguelikeError(409, "item_bound", "Сначала прекратите связь с предметом")
+	if _, batch := payload["lines"]; batch {
+		raw := payload["expected_copper"]
+		if expected, ok := numberFromJSON(raw); !ok || expected != amount {
+			return nil, 0, roguelikeError(409, "sale_price_changed", "Стоимость предметов изменилась. Проверьте сумму продажи")
+		}
 	}
-	if deployedSaleItem(cloneJSONMapValue(actor.TurnState), cardID.String()) {
-		return nil, 0, roguelikeError(409, "item_deployed", "Сначала верните размещённый предмет в инвентарь")
+	mutation := map[string]any{"sales": sales}
+	if len(sales) == 1 {
+		mutation = map[string]any{"sale": sales[0]}
 	}
-	var card Card
-	if err = tx.Where("id = ?", cardID).First(&card).Error; err != nil {
-		return nil, 0, roguelikeError(404, "item_not_found", "Предмет не найден")
-	}
-	amount, err := roguelikeSaleCopper(card, quantity)
+	result, err := executeRoguelikeCampInventoryWorker(ctx, tx, client, actor, mutation)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, inventoryWorkerError(err)
 	}
-	result, err := executeRoguelikeCampInventoryWorker(ctx, tx, client, actor, map[string]any{"sale": map[string]any{"cardId": cardID.String(), "quantity": quantity}})
-	if err != nil {
-		return nil, 0, err
-	}
-	var next CharacterV3
-	raw, err := json.Marshal(actor)
-	if err != nil {
-		return nil, 0, err
-	}
-	if err = json.Unmarshal(raw, &next); err != nil {
-		return nil, 0, err
-	}
+	next := *actor
 	if err = applyTrustedRoguelikePatch(&next, result.Patch); err != nil {
 		return nil, 0, err
 	}
@@ -276,16 +270,7 @@ func projectOwnedItemSale(ctx context.Context, tx *gorm.DB, client roguelikeWork
 	if err != nil {
 		return nil, 0, err
 	}
-	expected := map[string]int{}
-	for id, count := range owned {
-		if id == cardID.String() {
-			count -= quantity
-		}
-		if count > 0 {
-			expected[id] = count
-		}
-	}
-	if !roguelikeJSONEqual(after, expected) || next.CurrentHP != actor.CurrentHP || result.GoldSpent != 0 || result.ElapsedSeconds != 0 {
+	if !roguelikeJSONEqual(after, owned) || validateRuntimeCommandInventoryRows(next.InventoryItems) != nil || next.CurrentHP != actor.CurrentHP || result.GoldSpent != 0 || result.ElapsedSeconds != 0 {
 		return nil, 0, fmt.Errorf("invalid camp sale projection")
 	}
 	return &next, amount, nil

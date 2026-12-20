@@ -1,12 +1,35 @@
 import {describe,it,expect} from 'vitest';
+import {readFileSync} from 'node:fs';
 import fixture from './testing/currentPinnedFixture';
 import type {ForgeCharacter} from '../character/types';
 import type {FrozenCombatCatalog} from './combatCatalog';
 import {executeJourneyCheck,executeJourneyEffect} from './journeyWorker';
 import definitions from '../../../backend/roguelikecontent/urvin.json';
+import extraEvents from '../../../backend/roguelikecontent/urvin_events.json';
+import {collectModifiers} from '../engine/modifiers';
+import {longRest} from '../engine/turn';
 
 function input(){return {...structuredClone(fixture) as unknown as {character:ForgeCharacter;catalog:FrozenCombatCatalog},seed:'journey-test',commandId:'event:1',check:{ability:'dex' as const,skill:'stealth',dc:12}};}
 describe('persistable canonical journey checks',()=>{
+  it.each([['watchfire','tend','success','initiative',2],['watchfire','take','success','initiative',-2],
+    ['echoes','answer','success','saving_throw',1],['echoes','answer','failure','saving_throw',-1]] as const)(
+    '%s · %s · %s grants a modifier that expires on long rest',async (id,optionId,outcome,roll,delta)=>{
+      const request=input(), option=extraEvents.find(event=>event.id===id)!.options.find(row=>row.id===optionId)!;
+      const effect=(outcome==='failure'&&'failure' in option?option.failure:option.success)!.effect!;
+      expect(effect.image_url).toMatch(/^\/assets\/urvin\/events\/[a-z-]+\.svg$/);
+      expect(readFileSync(new URL('../../public'+effect.image_url,import.meta.url),'utf8')).toContain('<svg');
+      const applied=await executeJourneyEffect({...request,hazard:{id:'event:'+id,name:id,sourceKind:'environment',sourceEntityIds:[id],resolution:'automatic',
+        effects:[{kind:'grant_effect',value:effect.card_number}],grantedEffects:{[effect.card_number]:effect}}});
+      if(applied.status!=='ready')throw Error('missing fixture content');
+      Object.assign(request.character,JSON.parse(JSON.stringify(applied.patch)));
+      const check=await executeJourneyCheck({...request,commandId:'after-effect'});
+      if(check.status!=='ready')throw Error('missing fixture content');
+      const actor=check.envelope.before.actors[request.character.id];
+      expect(collectModifiers(actor.runtime,[],{roll}).modifiers).toContainEqual(expect.objectContaining({source:effect.name,value:delta}));
+      const rested=longRest(actor.runtime,actor.character);
+      expect(rested.state.activeEffects.some(row=>row.name===effect.name)).toBe(false);
+      expect(rested.events).toContainEqual({type:'effect_expired',name:effect.name});
+    });
   it.each([false,true])('resolves an optional after-failure boost (use=%s) without rerolling the d20',async use=>{
     const request=input();request.check.dc=100;request.character.resources={...request.character.resources,'uses_ACT-second-wind':2};
     const action=request.catalog.entities.action.find(a=>a.name==='Тактический ум')!;

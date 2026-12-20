@@ -1,0 +1,31 @@
+{
+  "encounters": [
+    {"kind":"boss","slug":"urvin-stone-warden","phases":[
+      {"id":"fracture","threshold":0.5,"name":"Раскол камня · +1 к урону","modifier":{"roll":"damage","value":1}}
+    ]},
+    {"kind":"boss","slug":"urvin-ash-hound","phases":[
+      {"id":"hunt","threshold":0.6,"name":"Пепельная охота · +2 к атаке","modifier":{"roll":"attack","value":2}},
+      {"id":"embers","threshold":0.25,"name":"Раскалённая пасть · +2 к урону","modifier":{"roll":"damage","value":2}}
+    ]},
+    {"kind":"boss","slug":"urvin-harbinger","phases":[
+      {"id":"eclipse","threshold":0.66,"name":"Затмение · +2 к спасброскам","modifier":{"roll":"saving_throw","value":2}},
+      {"id":"night","threshold":0.33,"name":"Безлунная ночь · +2 к атаке","modifier":{"roll":"attack","value":2}}
+    ]},
+    {"kind":"boss","slug":"urvin-dreadlord","phases":[
+      {"id":"seal","threshold":0.6,"name":"Печать врат · +2 к спасброскам","modifier":{"roll":"saving_throw","value":2}},
+      {"id":"breach","threshold":0.3,"name":"Прорыв · +2 к урону","modifier":{"roll":"damage","value":2}}
+    ]}
+  ],
+  "synergies": [
+    {"aura":"phoenix","description":"Со щитом в руке герой получает +1 к спасброскам.",
+      "modifier":{"kind":"modifier","applies_to":{"roll":"saving_throw"},"op":"add","value":1,"when":[{"kind":"wielding_shield"}]}},
+    {"aura":"restoration","description":"В доспехах герой получает +1 к спасброскам Телосложения.",
+      "modifier":{"kind":"modifier","applies_to":{"roll":"saving_throw","filter":{"ability":"con"}},"op":"add","value":1,"when":[{"kind":"wearing_armor"}]}},
+    {"aura":"ferocity","description":"В лёгком доспехе герой получает +5 футов к скорости.",
+      "modifier":{"kind":"modifier","applies_to":{"roll":"speed"},"op":"add","value":5,"when":[{"kind":"wearing_armor","category":"light"}]}},
+    {"aura":"wealth","description":"В тяжёлом доспехе герой получает +1 к КД.",
+      "modifier":{"kind":"modifier","applies_to":{"roll":"ac"},"op":"add","value":1,"when":[{"kind":"wearing_armor","category":"heavy"}]}},
+    {"aura":"solitude","description":"Со щитом в руке герой получает +1 к КД.",
+      "modifier":{"kind":"modifier","applies_to":{"roll":"ac"},"op":"add","value":1,"when":[{"kind":"wielding_shield"}]}}
+  ]
+}

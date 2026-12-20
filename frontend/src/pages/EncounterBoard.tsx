@@ -9,8 +9,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { ApiRequestError, formatRequestError } from '../api/client';
+import { newRequestId } from '../api/requestId';
 import { charactersV3Api, characterV3ErrorMessage } from '../character/api';
-import type { ForgeCharacter } from '../character/types';
+import { isCharacterReadOnly, type ForgeCharacter } from '../character/types';
 import { isEncounterConflict, isUnconfirmedCommand, useEncounterStream } from '../battle/useEncounterStream';
 import {
   encounterInviteTokenFromHash,
@@ -18,7 +19,7 @@ import {
   encountersApi,
   type ApplyOp,
 } from '../battle/encountersApi';
-import type { Combatant, BattleLogEntry } from '../battle/encounterTypes';
+import { canPatchCombatant, type Combatant, type BattleLogEntry } from '../battle/encounterTypes';
 import {
   ENCOUNTER_GM_OVERRIDE_PROVENANCE,
   explicitEncounterArmorClass,
@@ -39,7 +40,8 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `id-${Math.random()
 
 export default function EncounterBoard() {
   const { id } = useParams<{ id: string }>();
-  return <EncounterSession key={id} id={id} />;
+  const { user } = useAuth();
+  return <EncounterSession key={JSON.stringify([id, user?.id])} id={id} />;
 }
 
 function EncounterSession({ id }: { id?: string }) {
@@ -62,7 +64,13 @@ function EncounterSession({ id }: { id?: string }) {
   const commandsDisabled = submitting || !meta || Boolean(error || streamError);
   const [showLog, setShowLog] = useState(false);
   const [inviteBusy, setInviteBusy] = useState(false);
+  const [revoking, setRevoking] = useState<string | null>(null);
   const isEncounterOwner = Boolean(meta && user && meta.owner_user_id === user.id);
+  const players = [...new Set(meta?.member_user_ids ?? [])].filter((member) => member !== meta?.owner_user_id);
+  const playerName = (member: string) => {
+    const names = state.combatants.filter(c => c.characterId && c.ownerUserId === member).map(c => c.name);
+    return `${names.join(', ') || 'Игрок'} · ${member.slice(0, 8)}`;
+  };
 
   useEffect(() => {
     const inviteToken = encounterInviteTokenFromHash(location.hash);
@@ -98,7 +106,8 @@ function EncounterSession({ id }: { id?: string }) {
     setSubmitting(true);
     setNotice(null);
     try {
-      await applyEncounter(op, seq);
+      await applyEncounter({ ...op, command_id: newRequestId() }, seq);
+      if (op.revoke_user_id) await reload();
       return true;
     } catch (reason) {
       let message = 'Не удалось применить действие.';
@@ -115,7 +124,10 @@ function EncounterSession({ id }: { id?: string }) {
       pending.current = false;
       setSubmitting(false);
     }
-  }, [commandsDisabled, applyEncounter, seq]);
+  }, [commandsDisabled, applyEncounter, seq, reload]);
+
+  const editSource = isEncounterOwner ? '[GM override]' : '[Игрок]';
+  const provenance = isEncounterOwner ? ENCOUNTER_GM_OVERRIDE_PROVENANCE : 'player:encounter_board';
 
   // Запись журнала боя: message → общий журнал; для персонажа (characterId) — ещё и в его лист.
   const logEntry = (c: Combatant, ev: EngineEvent, message: string): BattleLogEntry => ({
@@ -128,14 +140,14 @@ function EncounterSession({ id }: { id?: string }) {
     const hp = Math.max(0, c.hp - (amt - absorbed));
     apply({
       patches: [{ actor_id: c.actorId, set: { hp, temp: temp - absorbed } }],
-      log: [logEntry(c, { type: 'damage', amount: amt, damageType: 'прямой' }, `[GM override] Урон ${amt} → ${c.name}`)],
+      log: [logEntry(c, { type: 'damage', amount: amt, damageType: 'прямой' }, `${editSource} Урон ${amt} → ${c.name}`)],
     });
   };
   const heal = (c: Combatant, amt: number) => {
     const hp = Math.min(c.maxHp, c.hp + amt);
     apply({
       patches: [{ actor_id: c.actorId, set: { hp } }],
-      log: [logEntry(c, { type: 'healing', amount: amt }, `[GM override] Лечение ${amt} → ${c.name}`)],
+      log: [logEntry(c, { type: 'healing', amount: amt }, `${editSource} Лечение ${amt} → ${c.name}`)],
     });
   };
   const addCondition = async (c: Combatant, opt: { id: string; label: string }) => {
@@ -153,15 +165,15 @@ function EncounterSession({ id }: { id?: string }) {
       name: entity.name,
       mechanics: {
         ...entity.mechanics,
-        provenance: ENCOUNTER_GM_OVERRIDE_PROVENANCE,
+        provenance,
       },
       entityRef: { kind: 'effect' as const, id: entity.id, cardNumber: entity.card_number },
       expiry: 'manual',
-      source: ENCOUNTER_GM_OVERRIDE_PROVENANCE,
+      source: provenance,
     };
     return apply({
       patches: [{ actor_id: c.actorId, set: { activeEffects: [...eff, entry] } }],
-      log: [logEntry(c, { type: 'condition_applied', condition: opt.id }, `[GM override] Состояние «${opt.label}» → ${c.name}`)],
+      log: [logEntry(c, { type: 'condition_applied', condition: opt.id }, `${editSource} Состояние «${opt.label}» → ${c.name}`)],
     });
   };
   const removeConditions = (c: Combatant, effectIds: readonly string[]) => {
@@ -172,13 +184,13 @@ function EncounterSession({ id }: { id?: string }) {
     apply({
       patches: [{ actor_id: c.actorId, set: { activeEffects: (c.activeEffects ?? []).filter((effect) => !ids.has(effect.id)) } }],
       log: names.map((name) => logEntry(
-        c, { type: 'effect_expired', name }, `[GM override] Снято «${name}» с ${c.name}`,
+        c, { type: 'effect_expired', name }, `${editSource} Снято «${name}» с ${c.name}`,
       )),
     });
   };
   const removeCombatant = (combatant: Combatant) => apply({
     remove: [combatant.actorId],
-    log: [{ message: `[GM override] Участник «${combatant.name}» удалён с доски` }],
+    log: [{ message: `${editSource} Участник «${combatant.name}» удалён с доски` }],
   });
 
   const nextTurn = () => {
@@ -220,11 +232,11 @@ function EncounterSession({ id }: { id?: string }) {
         temp: (ch.turn_state?.temp_hp as number) ?? 0,
         activeEffects: (ch.active_effects as Combatant['activeEffects']) ?? [],
         avatarUrl: ch.avatar_url,
-        provenance: `${ENCOUNTER_GM_OVERRIDE_PROVENANCE}:character_enrollment`,
+        provenance: `${provenance}:character_enrollment`,
       };
       const applied = await apply({
         add: [c],
-        log: [{ message: `[GM override] Персонаж «${c.name}» добавлен на legacy-доску` }],
+        log: [{ message: `${editSource} Персонаж «${c.name}» добавлен на доску` }],
       });
       if (applied) setAddingChar(false);
     } catch (e) {
@@ -235,7 +247,7 @@ function EncounterSession({ id }: { id?: string }) {
     if (!addingChar || chars || charError) return;
     let active = true;
     charactersV3Api.list().then((items) => {
-      if (active) setChars(items);
+      if (active) setChars(items.filter(ch => !isCharacterReadOnly(ch) && ch.character_type !== 'dungeon_crawl'));
     }).catch((reason) => {
       if (active) setCharError(characterV3ErrorMessage(reason, 'Не удалось загрузить список персонажей.'));
     });
@@ -285,6 +297,29 @@ function EncounterSession({ id }: { id?: string }) {
       {error && <ReadError message={error} retry={reload} />}
       {streamError && <ReadError message={streamError} retry={reload} />}
       {logError && <ReadError message={logError} retry={reloadLog} />}
+      {isEncounterOwner && <details style={{ marginBottom: 16, padding: '10px 12px', border: '1px solid #55462e', borderRadius: 8 }}>
+        <summary style={{ cursor: 'pointer', color: '#d8b978' }}>Игроки · {players.length}</summary>
+        <p style={{ fontSize: 13, color: '#c9b98a' }}>
+          {players.length ? 'Поручите игроку призванное существо на его карточке. Игрок сможет менять хиты и эффекты вручную.' : 'Скопируйте приглашение, чтобы добавить игроков.'}
+        </p>
+        {players.map(member => (
+          <div key={member} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <b style={{ flex: 1 }}>{playerName(member)}</b>
+            {revoking === member ? <>
+              <span style={{ flexBasis: '100%', color: '#e8b98a' }}>
+                С доски исчезнут персонажи этого игрока, а его существа вернутся мастеру.
+                Листы сохранятся. Все выданные ссылки-приглашения перестанут действовать.
+              </span>
+              <button type="button" disabled={commandsDisabled} style={btn} onClick={async () => {
+                if (await apply({ revoke_user_id: member })) setRevoking(null);
+              }}>Подтвердить отзыв доступа</button>
+              <button type="button" style={btnGhost} onClick={() => setRevoking(null)}>Отмена</button>
+            </> : <button type="button" disabled={commandsDisabled} style={btnGhost}
+              onClick={() => setRevoking(member)}>Отозвать доступ</button>}
+          </div>
+        ))}
+        <button type="button" disabled={submitting} style={btnGhost} onClick={() => void reload()}>Обновить список</button>
+      </details>}
       {notice && (
         <div role={notice.success ? 'status' : 'alert'} style={noticeStyle}>
           <span style={{ flex: 1 }}>{notice.message}</span>
@@ -297,15 +332,27 @@ function EncounterSession({ id }: { id?: string }) {
           const pct = c.maxHp > 0 ? Math.round((c.hp / c.maxHp) * 100) : 0;
           const active = i === state.activeIndex;
           const canRemove = isEncounterOwner || Boolean(user && c.characterId && c.ownerUserId === user.id);
-          const canPatch = isEncounterOwner || Boolean(user && c.characterId && c.ownerUserId === user.id);
+          const canPatch = canPatchCombatant(c, user?.id, isEncounterOwner);
+          const delegated = canPatch && !isEncounterOwner && !c.characterId;
           return (
             <div key={c.actorId} style={{
               border: `1px solid ${active ? '#8a7320' : '#3a332a'}`, borderRadius: 10, padding: 10,
               background: active ? '#241f16' : '#1c1813',
             }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
                 <b style={{ fontSize: 15 }}>{c.name}</b>
                 {c.isMonster && <span style={tag}>монстр</span>}
+                {delegated && <span style={tag}>Под вашим управлением</span>}
+                {isEncounterOwner && !c.characterId && players.length > 0 && (
+                  <label style={{ fontSize: 13 }}>Ведёт{' '}
+                    <select aria-label={`Управление существом «${c.name}»`} disabled={commandsDisabled}
+                      style={{ ...input, maxWidth: 180 }} value={c.controllerUserId ?? ''}
+                      onChange={(e) => void apply({ assign_creature: { actor_id: c.actorId, controller_user_id: e.currentTarget.value || null } })}>
+                      <option value="">Мастер</option>
+                      {players.map(member => <option key={member} value={member}>{playerName(member)}</option>)}
+                    </select>
+                  </label>
+                )}
                 {typeof c.ac === 'number' && <span style={{ ...tag, background: '#2b3a2b' }}>КД {c.ac}</span>}
                 <span style={{ marginLeft: 'auto', fontSize: 14, color: c.hp <= 0 ? '#c0392b' : '#d8b978' }}>
                   {c.hp}/{c.maxHp}{c.temp ? ` (+${c.temp})` : ''}
@@ -333,6 +380,7 @@ function EncounterSession({ id }: { id?: string }) {
                 </div>
               )}
               {canPatch && <RowActions
+                owner={isEncounterOwner}
                 disabled={commandsDisabled}
                 onDamage={(n) => damage(c, n)}
                 onHeal={(n) => heal(c, n)}
@@ -348,7 +396,7 @@ function EncounterSession({ id }: { id?: string }) {
         <button onClick={() => setAddingChar((v) => !v)} style={btn}>+ Персонаж</button>
         {isEncounterOwner && <>
           <strong style={{ width: '100%', color: '#e8b98a', fontSize: 12 }}>
-            GM override: ручные HP, КД и правки ниже обходят сценарный движок и записываются с provenance.
+            Мастер вручную задаёт хиты и КД. Правки на доске попадают в журнал боя.
           </strong>
           <input disabled={submitting} value={manualName} onChange={(e) => setManualName(e.target.value)} placeholder="Имя существа" style={input} />
           <input disabled={submitting} value={manualHp} onChange={(e) => setManualHp(e.target.value)} type="number" style={{ ...input, width: 70 }} aria-label="HP" />
@@ -366,7 +414,7 @@ function EncounterSession({ id }: { id?: string }) {
               {ch.name} · {ch.current_hp ?? 0}/{ch.max_hp ?? 0} HP
             </button>
           ))}
-          {chars?.length === 0 && <p style={{ color: '#a99f8b' }}>Персонажей нет.</p>}
+          {chars?.length === 0 && <p style={{ color: '#a99f8b' }}>Нет собственных персонажей вне забегов.</p>}
         </div>
       )}
 
@@ -398,7 +446,8 @@ function ReadError({ message, retry }: { message: string; retry: () => void }) {
   );
 }
 
-function RowActions({ disabled, onDamage, onHeal, onCondition }: {
+function RowActions({ disabled, owner, onDamage, onHeal, onCondition }: {
+  owner: boolean;
   disabled: boolean;
   onDamage: (n: number) => void;
   onHeal: (n: number) => void;
@@ -414,7 +463,7 @@ function RowActions({ disabled, onDamage, onHeal, onCondition }: {
   };
   return (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-      <span style={{ color: '#e8b98a', fontSize: 11 }}>GM override</span>
+      <span style={{ color: '#e8b98a', fontSize: 11 }}>{owner ? 'Правка мастера' : 'Ручная правка'}</span>
       <input value={amt} onChange={(e) => setAmt(e.target.value)} type="number" placeholder="кол-во" style={{ ...input, width: 70 }} />
       <button disabled={disabled} onClick={() => n && onDamage(n)} style={{ ...btn, background: '#5a2b2b' }}>Урон</button>
       <button disabled={disabled} onClick={() => n && onHeal(n)} style={{ ...btn, background: '#2b4a2b' }}>Лечение</button>

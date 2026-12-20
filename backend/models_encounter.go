@@ -76,6 +76,11 @@ type BattleLogEntry struct {
 // Сервер применяет всё, бампит seq, write-through боевого состояния в листы персонажей,
 // пишет журналы (боя + персонажей) и шлёт подписчикам.
 type ApplyRequest struct {
+	CommandID      *uuid.UUID            `json:"command_id,omitempty"`
+	RevokeUserID   *uuid.UUID            `json:"revoke_user_id,omitempty"`
+	AssignCreature *EncounterControl     `json:"assign_creature,omitempty"`
+	Decision       *EncounterDecision    `json:"decision,omitempty"`
+	Sheet          *EncounterSheetChange `json:"sheet,omitempty"`
 	// ExpectedSeq is the encounter snapshot version the caller used to build
 	// this operation. It is required by Apply and compared while the encounter
 	// row is locked, before any state, journal, or CharacterV3 mutation.
@@ -87,4 +92,30 @@ type ApplyRequest struct {
 	ActiveIndex *int                     `json:"active_index"`
 	Events      []interface{}            `json:"events"` // legacy: свободные строки журнала боя
 	Log         []BattleLogEntry         `json:"log"`    // структурированный журнал (боя + персонажей)
+}
+
+type EncounterControl struct {
+	ActorID          string     `json:"actor_id"`
+	ControllerUserID *uuid.UUID `json:"controller_user_id"`
+}
+
+// Private sheet fields accompany one combatant patch. HP, temporary HP and
+// effects have only one representation: the combatant patch.
+type EncounterSheetChange struct {
+	CharacterID uuid.UUID                    `json:"character_id"`
+	Patch       PatchCharacterRuntimeRequest `json:"patch"`
+}
+
+type EncounterDecision struct {
+	ActorID        string                   `json:"actor_id"`
+	PendingID      string                   `json:"pending_id"`
+	Field          string                   `json:"field"`
+	Costs          map[string]EncounterCost `json:"costs,omitempty"`
+	PreviousLedger JSONMap                  `json:"previous_ledger,omitempty"`
+	Ledger         JSONMap                  `json:"ledger,omitempty"`
+}
+
+type EncounterCost struct {
+	Before int `json:"before"`
+	After  int `json:"after"`
 }

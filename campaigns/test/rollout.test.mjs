@@ -100,6 +100,31 @@ function fixture(t) {
   return f;
 }
 
+test('a later main revision permits verification only, never installation from the previous source', async t => {
+  const f = fixture(t);
+  const first = await f.invoke();
+  writeFileSync(f.main, JSON.stringify({ status: 'active', manifest: { releaseCommit: '1'.repeat(40) } }));
+  assert.equal((await f.invoke('1', 'verify')).containerId, first.containerId);
+  await assert.rejects(f.invoke('2'), /Main release/);
+  await assert.rejects(f.invoke('2', 'verify'), /No active campaigns/);
+  writeFileSync(f.main, JSON.stringify({ status: 'active', manifest: {} }));
+  await assert.rejects(f.invoke('1', 'verify'), /Main release/);
+  assert.equal(parse(f.active).containerId, first.containerId);
+});
+
+test('a failed storage preparation leaves a recorded failure and permits a fresh attempt', async t => {
+  const f = fixture(t);
+  Object.defineProperty(f.options, 'testMount', {configurable: true, get() {
+    if (existsSync(join(f.history('1'), 'storage'))) throw Error('cannot assign storage owner');
+    return true;
+  }});
+  await assert.rejects(f.invoke(), /cannot assign storage owner/);
+  Object.defineProperty(f.options, 'testMount', {value: true});
+  assert.equal(parse(join(f.history('1'), 'failure.json')).rollback, 'not-needed');
+  assert.equal(existsSync(f.active), false);
+  assert.equal((await f.invoke('2')).deploymentId, '2');
+});
+
 test('bootstrap, verify, idempotent retry and upgrades retain each live directory and backup', async t => {
   const f = fixture(t), original = readFileSync(f.main);
   const first = await f.invoke();

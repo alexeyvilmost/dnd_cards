@@ -1,3 +1,4 @@
+import { newRequestId } from '../api/requestId';
 import SheetFeatureSections from '../components/SheetFeatureSections';
 import { withoutLegacyRunSuffix } from '../character/familiarLabels';
 import HealingPulse from '../audio/HealingPulse';
@@ -236,7 +237,7 @@ const CharacterSheet = ({
         rollEvents.push(...paid.events, ...finalized.events);
         if (!character.current_encounter_id) {
           const prepared = prepareSheetCheckCommit({character, state: finalized.state, events: rollEvents,
-            commandId: crypto.randomUUID(), runId: character.character_type === 'dungeon_crawl' ? activeRunId() : undefined,
+            commandId: newRequestId(), runId: character.character_type === 'dungeon_crawl' ? activeRunId() : undefined,
             rulesContent: {rollKind, filter, parts, rules: collected.rules, passives}});
           try {
             const committed = await commitSheetRuntimeCommand({request: prepared.request,

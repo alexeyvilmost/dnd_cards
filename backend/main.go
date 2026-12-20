@@ -344,6 +344,7 @@ func main() {
 		api.POST("/encounters/:id/invite", encounterAuth, encounterController.IssueInvite)
 		api.POST("/encounters/:id/join", encounterAuth, RequestBodyLimitMiddleware(8<<10), encounterController.Join)
 		api.POST("/encounters/:id/apply", encounterAuth, JSONBodyLimitMiddleware(maxEncounterApplyBodyBytes), RequestBodyLimitMiddleware(maxEncounterApplyBodyBytes), encounterController.Apply)
+		api.POST("/encounters/:id/commands", encounterAuth, JSONBodyLimitMiddleware(maxEncounterApplyBodyBytes), RequestBodyLimitMiddleware(maxEncounterApplyBodyBytes), encounterController.ApplyOnce)
 		api.GET("/encounters/:id/stream", encounterAuth, encounterController.Stream)
 
 		// CharacterV3 содержит пользовательские листы и журналы. Весь контур

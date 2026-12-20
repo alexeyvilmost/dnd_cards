@@ -4269,7 +4269,7 @@ it('resumes a persisted monster route even after Dash has spent its action', asy
 
 
 describe('Bloodied Frenzy uses shared saves and opportunity attacks', () => {
-  async function setup(current: number, quantity = 1) {
+  async function setup(current: number, quantity = 1, phases?: Monster['ai']['health_phases']) {
     const participant = fighterSeed();
     const actor = participant.canonical.world.actors[participant.character.id];
     actor.runtime.hp = {current: 100, max: 100, temp: 0};
@@ -4286,7 +4286,7 @@ describe('Bloodied Frenzy uses shared saves and opportunity attacks', () => {
     participant.canonical.actions = actions;
     participant.canonical.catalog = {getAction: id => actions.find(row => row.id === id), listActions: () => actions};
     actor.capabilities.actionIds.push(saveAction.id);
-    const monster = {...goblin(), max_hp: 67, ai: {bloodied_frenzy: true}};
+    const monster = {...goblin(), max_hp: 67, ai: {bloodied_frenzy: true, ...(phases ? {health_phases: phases} : {})}};
     const state = await createSoloCombatState({character: participant.character, participant,
       selected: [{monster, quantity}], actions: [scimitar()], effects: [], rng: () => 0.5});
     const monsterId = Object.values(state.world.actors).find(row => row.kind === 'monster')!.id;
@@ -4295,6 +4295,18 @@ describe('Bloodied Frenzy uses shared saves and opportunity attacks', () => {
     state.tokens[monsterId].position = {x: 5, y: 4};
     return {state: clone(state), actorId: actor.id, monsterId, actionId: saveAction.id};
   }
+  it('changes phase on the damaged monster only and records it in the encounter', async () => {
+    const scene = await setup(34, 2, [{id: 'second', name: 'Вторая фаза', threshold: .5, modifier: {roll: 'attack', value: 2}}]);
+    const result = autoResolveSystemDecisions(executeCombatAction({...scene, targetIds: [scene.monsterId], rng: () => .1}), () => .1);
+    const target = result.world.actors[scene.monsterId];
+    expect(target.runtime.hp.current).toBe(33);
+    expect(target.runtime.activeEffects.map(e => e.name)).toContain('Вторая фаза');
+    expect(target.runtime.firedByPeriod?.encounter).toContain('health-phase:second');
+    expect(result.log.some(row => JSON.stringify(row).includes('Вторая фаза'))).toBe(true);
+    expect(Object.values(result.world.actors).filter(a => a.id !== target.id)
+      .some(a => a.runtime.activeEffects.some(e => e.name === 'Вторая фаза'))).toBe(false);
+    expect(result.outcome).toBe('active');
+  });
   it.each([34, 33])('rolls the actual target save with the correct dice at %i/67HP', async current => {
     const scene = await setup(current);
     let draws = 0;

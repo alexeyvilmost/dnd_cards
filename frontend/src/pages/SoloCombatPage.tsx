@@ -40,6 +40,7 @@ import CombatCharacterSidebar from '../components/CombatCharacterSidebar';
 import CombatHotbar, { combatActionAvailability } from '../components/CombatHotbar';
 import CombatLogPanel from '../components/CombatLogPanel';
 import CombatRewardDialog from '../components/CombatRewardDialog';
+import RunCombatStats from '../components/RunCombatStats';
 import CombatSceneConstructor from '../components/CombatSceneConstructor';
 import MonsterTurnController from '../components/MonsterTurnController';
 import { sheetReactionDecisionOptions } from '../components/SheetPendingCombatPanel';
@@ -823,6 +824,7 @@ function CombatSession({id, laboratory, roguelikeRunId, searchParams, onLaborato
         const actor = state.world.actors[actorId];
         return actor?.runtime.deathSaves?.dead || (actor?.runtime.deathSaves?.failures ?? 0) >= 3 || actor?.lifecycle?.status === 'dead';
       }) ? roguelikeRunId ? 'Один из участников погиб. Забег завершён поражением.' : 'Один из участников погиб.' : 'Никто из участников не может продолжать бой.'}</p>
+        {state.outcome==='defeat' && trustedRunRef.current?.status==='defeat' && <RunCombatStats run={trustedRunRef.current}/>}
         {laboratory
           ? <button type="button" disabled={busy} onClick={() => setSceneConstructorOpen(true)}><RotateCcw size={16} /> Повтор боя</button>
           : <button type="button" disabled={busy} onClick={finish}>{roguelikeRunId ? state.outcome === 'victory' ? 'Повторить получение наград' : 'Повторить с контрольной точки' : 'Завершить и вернуться в лист'}</button>}

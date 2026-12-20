@@ -1,0 +1,21 @@
+.mechanics-trace {
+  margin-top: .65rem;
+  padding: 1rem;
+  border: 1px solid #ac925466;
+  border-radius: .75rem;
+  background: #ad915411;
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+}
+.mechanics-trace__params, .mechanics-trace__outcomes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: .75rem;
+  margin: .75rem 0;
+}
+.mechanics-trace__params label { display: flex; flex-direction: column; justify-content: end; gap: .25rem; }
+.mechanics-trace__params select { border: 1px solid #ad91547a; border-radius: .4rem; padding: .3rem .6rem; }
+.mechanics-trace section { margin-top: 1rem; padding-left: .85rem; border-left: 2px solid #ad915481; }
+.mechanics-trace__outcomes > div { background: #ad915418; border-radius: .55rem; padding: .6rem; }
+.mechanics-trace summary { cursor: pointer; font-size: .76rem; }
+.mechanics-trace pre { font-size: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; }

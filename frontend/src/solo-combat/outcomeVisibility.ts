@@ -7,6 +7,10 @@ interface OutcomeVisibilityState {
   pendingTurnStartGrappleDamage?: SoloCombatState['pendingTurnStartGrappleDamage'];
   pendingAlertSwapActorIds?: SoloCombatState['pendingAlertSwapActorIds'];
   pendingInterception?: SoloCombatState['pendingInterception'];
+  pendingD20Interrupt?: SoloCombatState['pendingD20Interrupt'];
+  pendingAdditionalMovement?: SoloCombatState['pendingAdditionalMovement'];
+  pendingCombatAreaTriggers?: SoloCombatState['pendingCombatAreaTriggers'];
+  pendingCombatAreaTurnContinuation?: SoloCombatState['pendingCombatAreaTurnContinuation'];
   world: Pick<SoloCombatState['world'], 'pendingResolution'>;
 }
 
@@ -18,5 +22,9 @@ export function shouldShowSoloCombatOutcome(state: OutcomeVisibilityState): bool
     && !state.pendingTriggeredAction
     && !state.pendingTurnStartGrappleDamage
     && !state.pendingAlertSwapActorIds?.length
-    && !state.pendingInterception;
+    && !state.pendingInterception
+    && !state.pendingD20Interrupt
+    && !state.pendingAdditionalMovement
+    && !state.pendingCombatAreaTriggers?.length
+    && !state.pendingCombatAreaTurnContinuation;
 }

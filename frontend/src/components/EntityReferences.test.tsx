@@ -80,6 +80,31 @@ describe('mechanic references', () => {
     expect(container.querySelectorAll('.entity-references__item')).toHaveLength(0);
   });
 
+  it('sends only source data for draft checks and renders missing references without requesting their details', async () => {
+    const broken = {entity_type:'effect',entity_id:'missing',name:'Утерянная способность',missing:true,paths:['mechanics.id']};
+    api.post.mockResolvedValue({data:{references:[broken],referenced_by:[]}});
+    const draft = {name:'Текст',mechanics:{id:'missing'},...fields};
+    await render({type:'feat',id:'f',draft});await openPanel();
+    expect(api.post).toHaveBeenCalledWith('/api/entity-references/feat/preview',{
+      entity:{name:'Текст',mechanics:{id:'missing'},id:'f'},
+    });
+    expect(api.get).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Утерянная способность');
+    expect(container.textContent).toContain('Сущность не найдена');
+    expect(container.textContent).toContain('mechanics.id');
+  });
+
+  it('shows the source level only once with either row or icon presentation', async () => {
+    api.get.mockImplementation(async (path:string) => ({data:path.startsWith('/api/entity-references')
+      ? {references:[],referenced_by:[{...fields.references![0],level:5}]}
+      : {id:'a',name:'Действие'}}));
+    setSetting('entityDisplay',{...getSettings().entityDisplay,actions:'row'});
+    await render({type:'effect',id:'e'});await openPanel();
+    expect(container.textContent?.match(/уровень 5/gi)).toHaveLength(1);
+    await act(async()=>setSetting('entityDisplay',{...getSettings().entityDisplay,actions:'icon'}));
+    expect(container.textContent?.match(/уровень 5/gi)).toHaveLength(1);
+  });
+
   it('discards a stale preview when mechanic data changes', async () => {
     let resolveOld!: (value: { data: ReferenceFields }) => void;
     api.post.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));

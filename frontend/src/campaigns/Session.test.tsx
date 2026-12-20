@@ -15,7 +15,11 @@ vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'alice
 vi.mock('../components/EntityReferences', () => ({ ReferenceItem: ({ reference }: { reference: { entity_id: string } }) => <span>{reference.entity_id}</span> }));
 vi.mock('../api/client', () => ({ cardsApi: { getCards: vi.fn(async () => ({ cards: [{ id: 'dagger' }] })) } }));
 vi.mock('../character/api', () => ({ charactersV3Api: { listPreviews: vi.fn(async () => [{ id: 'hero', name: 'Эрин', level: 8 }]) } }));
-vi.mock('../battle/encountersApi', () => ({ encountersApi: { list: vi.fn(async () => [{ id: 'room', name: 'Побег' }]) } }));
+vi.mock('../battle/encountersApi', () => ({ encountersApi: {
+  list: vi.fn(async () => [{ id: 'room', name: 'Побег', owner_user_id: 'alice' }]),
+  get: vi.fn(async () => ({ id: 'room', owner_user_id: 'alice', seq: 3, state: {combatants: []} })),
+  apply: vi.fn(),
+} }));
 vi.mock('../handouts/sets', () => ({ readHandoutSets: vi.fn(() => [{ id: 'set', name: 'Письма' }]) }));
 vi.mock('./api', () => ({ CampaignError: class extends Error {}, campaignsApi: { media: () => '/media', roll: vi.fn(), sessionRolls: vi.fn(async () => [
   { id: 'hidden', author: 'gm', shared: false, formula: '5d12', total: 25, created_at: '' },
@@ -58,6 +62,46 @@ it('links the master to current character sheets, encounters and their own hando
   await render(false, true);
   await act(async () => node.querySelector<HTMLButtonElement>('[aria-label="Показать игрокам · Шпион"]')!.click());
   expect(change.mock.calls[0][0].content).toEqual({ ...file.content, phase: 'planned', date: '', links: file.content.links!.map(link => ({ ...link, shared: true })) });
+});
+async function clickAction(label: string) {
+  const button = Array.from(node.querySelectorAll('button')).find(b => b.textContent === label);
+  expect(button).toBeDefined();
+  await act(async () => button!.click());
+}
+
+it('confirms enrollment over LAN HTTP and replays exactly the same request after disconnect', async () => {
+  vi.stubGlobal('crypto', {getRandomValues: crypto.getRandomValues.bind(crypto)});
+  try {
+    await render();
+    vi.mocked(charactersV3Api.listPreviews).mockResolvedValueOnce([{id:'hero', name:'Эрин', access_mode:'owner'}] as never);
+    vi.mocked(encountersApi.apply).mockRejectedValueOnce(Error('connection interrupted'))
+      .mockResolvedValueOnce({seq:4, committed_seq:4, state:{combatants:[{characterId:'hero'}]}} as never);
+    await clickAction('Подготовить группу');
+    expect(node.textContent).toContain('Добавить в бой');
+    expect(encountersApi.apply).not.toHaveBeenCalled();
+    await clickAction('Добавить группу');
+    await clickAction('Проверить результат');
+    const calls = vi.mocked(encountersApi.apply).mock.calls;
+    expect(calls[0]).toEqual(calls[1]);
+    const uuid = expect.stringMatching(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+    expect(calls[0]).toEqual(['room',3,expect.objectContaining({command_id:uuid,
+      add:[{actorId:uuid, characterId:'hero'}]})]);
+    expect(node.textContent).toContain('Группа на доске');
+  } finally { vi.unstubAllGlobals(); }
+});
+it('blocks incomplete parties and refreshes the enrollment plan after conflicts',async()=>{
+  await render();
+  await clickAction('Подготовить группу');
+  expect(node.textContent).toContain('недоступный лист');
+  vi.mocked(charactersV3Api.listPreviews).mockResolvedValueOnce([{id:'hero', name:'Эрин', access_mode:'owner'}] as never);
+  await clickAction('Подготовить группу');
+  vi.mocked(encountersApi.apply).mockRejectedValueOnce({status:409});
+  await clickAction('Добавить группу');
+  expect(node.textContent).toContain('Состояние боя изменилось');
+  vi.mocked(encountersApi.get).mockResolvedValueOnce({id:'room',owner_user_id:'alice',seq:4,state:{combatants:[{characterId:'hero'}]}} as never);
+  await clickAction('Подготовить группу');
+  expect(node.textContent).toContain('Группа на доске');
+  expect(encountersApi.apply).toHaveBeenCalledTimes(1);
 });
 it('shows only player content even when the owner account is logged into the same browser', async () => {
   await render(true, true);

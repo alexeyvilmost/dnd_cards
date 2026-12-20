@@ -35,6 +35,11 @@ test('S01 login and library search/list/grid use the real backend', async ({ pag
   await page.getByLabel('Пароль', { exact: true }).fill(local.player.password);
   await page.getByRole('button', { name: 'Войти', exact: true }).click();
   await expect(page).not.toHaveURL(/\/login/);
+  await page.goto('/account');
+  await expect(page.locator('.account-page__id')).toHaveText(api.auth.user.id);
+  await page.reload();
+  await expect(page.locator('.account-page__id')).toHaveText(api.auth.user.id);
+  await expect(page.locator('dd').filter({hasText: local.player.username})).toHaveCount(1);
   await page.goto('/library?type=spells');
   await expect(page.locator('.card-library')).toHaveAttribute('data-content-type', 'spells');
   await page.getByRole('button', { name: 'Список', exact: true }).click();

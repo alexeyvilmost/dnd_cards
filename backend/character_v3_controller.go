@@ -926,6 +926,37 @@ func (cc *CharacterV3Controller) PostCharacterEvents(c *gin.Context) {
 	c.JSON(http.StatusCreated, rows)
 }
 
+// Shared by the compatibility PATCH and a character's own encounter command.
+// The caller must lock and authorize the sheet and its game mode first. Item
+// grants are part of the caller's transaction, including on a later failure.
+func prepareLockedRuntimeUpdates(tx *gorm.DB, locked CharacterV3, req PatchCharacterRuntimeRequest, run *RoguelikeRun, admin bool) (map[string]interface{}, error) {
+	if err := validateItemEquipmentChange(tx, locked, req.Equipment); err != nil {
+		return nil, err
+	}
+	dormantPools, err := dormantCharacterItemResourcePools(tx, locked, req)
+	if err != nil {
+		return nil, err
+	}
+	updates := runtimeUpdatesForLockedCharacter(locked, req, dormantPools)
+	if req.ExpectedRuntimeRevision != nil && locked.RuntimeRevision != *req.ExpectedRuntimeRevision {
+		expected := *req.ExpectedRuntimeRevision
+		actual := locked.RuntimeRevision
+		return nil, &characterRuntimeCommandError{
+			Status: http.StatusConflict, Code: "runtime_revision_conflict",
+			Message: "character runtime revision is stale", CharacterID: locked.ID.String(),
+			ExpectedRuntimeRevision: &expected, ActualRuntimeRevision: &actual,
+		}
+	}
+	if run != nil {
+		if err := validateRunItemPatch(locked, req); err != nil {
+			return nil, err
+		}
+	} else if err := grantOrdinaryCharacterItems(tx, locked, req.Equipment, req.InventoryItems, admin); err != nil {
+		return nil, err
+	}
+	return updates, nil
+}
+
 // PatchCharacterRuntime обновляет только runtime-поля (экипировка, инвентарь, ресурсы).
 func (cc *CharacterV3Controller) PatchCharacterRuntime(c *gin.Context) {
 	local := *cc
@@ -999,28 +1030,8 @@ func (cc *CharacterV3Controller) PatchCharacterRuntime(c *gin.Context) {
 				"roguelike_level_up_not_pending", "сначала завершите мастер повышения уровня", locked.ID,
 			)
 		}
-		if err := validateItemEquipmentChange(tx, locked, req.Equipment); err != nil {
-			return err
-		}
-		dormantPools, err := dormantCharacterItemResourcePools(tx, locked, req)
+		updates, err := prepareLockedRuntimeUpdates(tx, locked, req, roguelikeRun, canManageEntityTags(c))
 		if err != nil {
-			return err
-		}
-		updates := runtimeUpdatesForLockedCharacter(locked, req, dormantPools)
-		if req.ExpectedRuntimeRevision != nil && locked.RuntimeRevision != *req.ExpectedRuntimeRevision {
-			expected := *req.ExpectedRuntimeRevision
-			actual := locked.RuntimeRevision
-			return &characterRuntimeCommandError{
-				Status: http.StatusConflict, Code: "runtime_revision_conflict",
-				Message: "character runtime revision is stale", CharacterID: characterID.String(),
-				ExpectedRuntimeRevision: &expected, ActualRuntimeRevision: &actual,
-			}
-		}
-		if roguelikeRun != nil {
-			if err := validateRunItemPatch(locked, req); err != nil {
-				return err
-			}
-		} else if err := grantOrdinaryCharacterItems(tx, locked, req.Equipment, req.InventoryItems, canManageEntityTags(c)); err != nil {
 			return err
 		}
 		if len(updates) > 0 {

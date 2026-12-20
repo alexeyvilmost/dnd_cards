@@ -1,3 +1,4 @@
+import { newRequestId } from '../api/requestId';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Dices, LockKeyhole } from 'lucide-react';
 import { CampaignError, campaignsApi } from './api';
@@ -47,7 +48,7 @@ export default function SessionRolls({ scope, fileId, guest }: { scope: string; 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (inFlight.current) return;
-    const command = pending ?? { id: crypto.randomUUID(), formula: formula.trim(), shared };
+    const command = pending ?? { id: newRequestId(), formula: formula.trim(), shared };
     inFlight.current = true;
     setBusy(true); setError(''); remember(command);
     try {

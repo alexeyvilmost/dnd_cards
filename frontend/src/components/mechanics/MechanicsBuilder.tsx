@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Trash2, ChevronDown, ChevronUp, Wand2 } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import type { Mechanics } from '../../mechanics/types';
@@ -34,6 +34,7 @@ import { MECH_INPUT_CLS as cls } from './shared';
 import { describeMechanics } from '../../engine/describeMechanics';
 import { FormattedText } from '../../utils/formattedText';
 
+const MechanicsTrace = lazy(() => import('./MechanicsTrace'));
 type EffectEntry = { id: string; blockId: string; values: Record<string, unknown> };
 
 /** Контекст для AI-генерации механики по описанию сущности. */
@@ -58,6 +59,7 @@ const newEntryId = () => `eff_${++entryCounter}`;
 
 const MechanicsBuilder = ({ value, onChange, onValidationChange, resourceOptions = [], aiContext }: MechanicsBuilderProps) => {
   const [aiBusy, setAiBusy] = useState(false);
+  const [traceOpen, setTraceOpen] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [triggerId, setTriggerId] = useState('trg_passive');
   const [triggerValues, setTriggerValues] = useState<Record<string, unknown>>({});
@@ -444,6 +446,14 @@ const MechanicsBuilder = ({ value, onChange, onValidationChange, resourceOptions
         <p className="text-xs text-red-600">Ошибка механики: {buildResult.error}</p>
       )}
 
+      <details onToggle={event => setTraceOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-semibold">Разбор механики</summary>
+        {traceOpen && <Suspense fallback={<p role="status">Загрузка разбора…</p>}>
+          <MechanicsTrace value={value}
+            invalid={!!(mode === 'json' ? jsonError : buildResult.error)}
+            kind={aiContext?.kind === 'item' ? 'passive_effect' : aiContext?.kind ?? 'action'} />
+        </Suspense>}
+      </details>
       {mode === 'json' ? (
         <div>
           <p className="text-xs text-gray-500 mb-2">

@@ -4,6 +4,23 @@ import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {startTestUI} from './ui-server.mjs';
+import {reservePort} from './runtime.mjs';
+
+test('the UI binds without taking an API port reserved for the same or another stack', async () => {
+  const reservations = [], servers = [];
+  try {
+    for (let n = 0; n < 4; n++) {
+      const api = await reservePort();
+      reservations.push(api);
+      servers.push(await startTestUI({root:tmpdir(),apiOrigin:`http://127.0.0.1:${api.port}`}));
+    }
+    const all = [...reservations.map(r => r.port), ...servers.map(s => s.address().port)];
+    assert.equal(new Set(all).size, all.length);
+  } finally {
+    await Promise.all(reservations.map(r => r.release()));
+    await Promise.all(servers.map(s => new Promise(resolve => s.close(resolve))));
+  }
+});
 
 test('UI fixture host serves static assets but cannot forward any API method',async()=>{
   const directory=await mkdtemp(path.join(tmpdir(),'dnd-ui-fixture-'));

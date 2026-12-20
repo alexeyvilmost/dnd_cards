@@ -2,9 +2,26 @@
 import { API_BASE_URL, ApiRequestError, apiClient } from '../api/client';
 import { newRequestId, safeRequestId } from '../api/requestId';
 import { readPersistedAuthToken, signalUnauthorized } from '../api/authSession';
+import type { PatchCharacterRuntimeRequest } from '../character/api';
+import type { ForgeCharacter } from '../character/types';
 import type { Encounter, EncounterState, Combatant, EncounterEvent, BattleLogEntry } from './encounterTypes';
 
 export interface ApplyOp {
+  command_id?: string;
+  sheet?: {
+    character_id: string;
+    patch: Omit<PatchCharacterRuntimeRequest, 'current_hp' | 'active_effects'> & { expected_runtime_revision: number };
+  };
+  revoke_user_id?: string;
+  assign_creature?: { actor_id: string; controller_user_id: string | null };
+  decision?: {
+    actor_id: string;
+    field: 'pendingSaves' | 'pendingAttacks';
+    pending_id: string;
+    costs?: Record<string, { before: number; after: number }>;
+    previous_ledger?: unknown;
+    ledger?: unknown;
+  };
   patches?: { actor_id: string; set?: Record<string, unknown> }[];
   add?: Combatant[];
   remove?: string[];
@@ -17,7 +34,19 @@ export interface ApplyOp {
 
 export interface EncounterApplyResult {
   seq: number;
+  character?: ForgeCharacter;
+  committed_seq?: number;
+  replayed?: boolean;
   state: EncounterState;
+}
+
+// Only the server populates these combatants from locked character sheets.
+// Keep this out of the stream's ApplyOp so no optimistic reducer can mistake
+// a pair of identities for a complete character.
+export interface PartyEnrollment {
+  command_id: string;
+  add: Required<Pick<Combatant, 'actorId' | 'characterId'>>[];
+  log: BattleLogEntry[];
 }
 
 /** Bound command writer supplied by useEncounterStream. expectedSeq must be
@@ -194,14 +223,21 @@ export const encountersApi = {
     return r.data;
   },
   /** Применить операцию — сервер бампит seq, персистит и рассылает подписчикам. */
-  async apply(id: string, expectedSeq: number, op: ApplyOp): Promise<EncounterApplyResult> {
+  async apply(id: string, expectedSeq: number, op: ApplyOp | PartyEnrollment): Promise<EncounterApplyResult> {
     if (!Number.isSafeInteger(expectedSeq) || expectedSeq < 0) {
       throw new RangeError('expectedSeq must be a non-negative safe integer');
     }
-    const r = await apiClient.post<EncounterApplyResult>(`/api/encounters/${id}/apply`, {
+    const keyed = op.command_id !== undefined || Boolean(('decision' in op && op.decision) || ('sheet' in op && op.sheet)
+      || ('revoke_user_id' in op && op.revoke_user_id) || ('assign_creature' in op && op.assign_creature));
+    if (keyed && !isEncounterCreationId(op.command_id)) throw new RangeError('Отсутствует номер команды боя');
+    const r = await apiClient.post<EncounterApplyResult>(`/api/encounters/${id}/${keyed ? 'commands' : 'apply'}`, {
       ...op,
       expected_seq: expectedSeq,
     });
+    if (keyed && (r.data?.committed_seq !== expectedSeq + 1 || !Number.isSafeInteger(r.data.seq)
+      || r.data.seq < r.data.committed_seq || !Array.isArray(r.data.state?.combatants))) {
+      throw new ApiRequestError('Результат команды боя не подтверждён');
+    }
     return r.data;
   },
   /** Один authenticated SSE-сеанс; reconnect с актуальным since делает hook. */

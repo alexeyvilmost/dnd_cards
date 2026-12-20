@@ -5,6 +5,7 @@ import RunCharacterIdentity from '../components/RunCharacterIdentity';
 import type {RoguelikeRun} from '../roguelike/api';
 import {runCharacters} from '../roguelike/navigation';
 import {runClock} from '../roguelike/runHistory';
+import {UrvinConditions} from '../components/UrvinChallenge';
 
 const results = {victory: 'Победа', defeat: 'Поражение', abandoned: 'Прерван'};
 const pageSize = 5;
@@ -20,9 +21,10 @@ interface ListProps {
   busy: boolean;
   onRemove: (id: string) => void;
   onRepeat: (run: RoguelikeRun) => string | undefined;
+  onChallenge: (code:string)=>void;
 }
 
-function RunEntry({run, busy, onRemove, onRepeat}: Omit<ListProps, 'runs'> & {run: RoguelikeRun}) {
+function RunEntry({run, busy, onRemove, onRepeat, onChallenge}: Omit<ListProps, 'runs'> & {run: RoguelikeRun}) {
   const [confirming, setConfirming] = useState(false);
   const [reason, setReason] = useState('');
   const members = runCharacters(run);
@@ -40,11 +42,13 @@ function RunEntry({run, busy, onRemove, onRepeat}: Omit<ListProps, 'runs'> & {ru
         {Number.isInteger(run.game_clock_hours) && <span>В игре {runClock(run)}</span>}
       </div>}
     </Link>
+    {run.mode==='urvin'&&run.journey&&<UrvinConditions journey={run.journey}/>}
     {confirming ? <div className="roguelike-run-delete-confirm">
       <p>Удалить забег и все его игровые листы? Исходные персонажи сохранятся.</p>
       <button className="roguelike-secondary" disabled={busy} onClick={() => setConfirming(false)}>Отмена</button>
       <button className="roguelike-secondary" disabled={busy} onClick={() => onRemove(run.id)}>Удалить забег</button>
     </div> : <div className="run-entry-actions">
+      {run.journey?.challenge_code&&<button className="roguelike-secondary" disabled={busy} onClick={()=>onChallenge(run.journey!.challenge_code!)}>Пройти по коду</button>}
       {run.status !== 'active' && <button className="roguelike-secondary" disabled={busy}
         onClick={() => setReason(onRepeat(run) ?? '')}><RotateCcw size={15} aria-hidden="true"/>Повторить состав</button>}
       <button className="roguelike-secondary roguelike-run-delete" aria-label={`Удалить забег: ${members.map(member => member.name).join(', ')}`}

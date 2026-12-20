@@ -16,7 +16,7 @@
     "imageJobs": true,
     "frozenCatalogs": false
   },
-  "contentManifestHash": "sha256:d771f74bc09298a574cf1c66a99f69855878c7e88dc432b6e32d8157a55abe96",
+  "contentManifestHash": "sha256:b5e35158f570e58afb871989ff388e51c5643ab91dd9f7c3b5fbd219661861c7",
   "migrationSet": [
     {
       "id": "001_create_image_library",

@@ -256,6 +256,7 @@ func TestEncounterRoutesRequireStrictJWTIncludingStream(t *testing.T) {
 		{"POST", "/encounters/:id/invite"},
 		{"POST", "/encounters/:id/join"},
 		{"POST", "/encounters/:id/apply"},
+		{"POST", "/encounters/:id/commands"},
 		{"GET", "/encounters/:id/stream"},
 	} {
 		pattern := regexp.MustCompile(`api\.` + route.method + `\("` + regexp.QuoteMeta(route.path) + `",\s*encounterAuth,`)

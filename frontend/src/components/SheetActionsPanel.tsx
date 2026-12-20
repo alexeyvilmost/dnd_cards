@@ -57,6 +57,8 @@ import { encountersApi, type EncounterApply } from '../battle/encountersApi';
 import { persistCharacterRuntime } from '../character/runtimePersistence';
 import type { Combatant, BattleLogEntry, PendingSave, PendingAttack, SaveOutcome } from '../battle/encounterTypes';
 import { pendingAttackDamage } from '../battle/pendingAttack';
+import { canPatchCombatant } from '../battle/encounterTypes';
+import { newRequestId } from '../api/requestId';
 import { describeEngineEvent, narrativeEvent } from '../engine/events';
 import { rollD20 } from '../engine/roll';
 import { isCharacterReadOnly, type ForgeCharacter, type ForgeCharacterPreview } from '../character/types';
@@ -1393,16 +1395,20 @@ export default function SheetActionsPanel({
   // Свежий снимок комбатантов на каждое целевое действие (доска могла изменить HP из другого
   // устройства); внутри одного действия переиспользуем через ref.
   const encCombatantsRef = useRef<Combatant[]>([]);
+  const encounterOwnerRef = useRef<string | null>(null);
   const encounterSeqRef = useRef<number | null>(null);
   const loadEncounterCombatants = useCallback(async (): Promise<Combatant[]> => {
     if (!encounterId) return [];
     try {
       const enc = await encountersApi.get(encounterId);
       encCombatantsRef.current = enc.state?.combatants ?? [];
+      encounterOwnerRef.current = enc.owner_user_id;
       encounterSeqRef.current = enc.seq;
     } catch {
       encCombatantsRef.current = [];
+      encounterOwnerRef.current = null;
       encounterSeqRef.current = null;
+      throw new Error('Не удалось получить доступные цели боя. Обновите доску и повторите выбор.');
     }
     return encCombatantsRef.current;
   }, [encounterId]);
@@ -1416,9 +1422,10 @@ export default function SheetActionsPanel({
       encounterSeqRef.current = encounter.seq;
       encCombatantsRef.current = encounter.state?.combatants ?? [];
     }
+    const command = { ...op, command_id: newRequestId() };
     const result = encounterApply
-      ? await encounterApply(op, expectedSeq)
-      : await encountersApi.apply(encounterId, expectedSeq, op);
+      ? await encounterApply(command, expectedSeq)
+      : await encountersApi.apply(encounterId, expectedSeq, command);
     encounterSeqRef.current = result.seq;
     encCombatantsRef.current = result.state.combatants;
     return result;
@@ -1500,8 +1507,6 @@ export default function SheetActionsPanel({
         patches: [{ actor_id: cb.actorId, set: { hp: ts.hp.current, temp: ts.hp.temp, activeEffects: ts.activeEffects, ...(pendingAttack ? { pendingAttacks } : {}) } }],
         log,
       });
-      encCombatantsRef.current = encCombatantsRef.current.map((c) =>
-        c.actorId === cb.actorId ? { ...c, hp: ts.hp.current, temp: ts.hp.temp, activeEffects: ts.activeEffects as unknown as Combatant['activeEffects'], ...(pendingAttack ? { pendingAttacks } : {}) } : c);
     } catch (error) {
       console.error('Не удалось применить к цели в бою', error);
       throw new Error('Состояние цели изменилось: действие не применено и ресурсы источника не списаны', {
@@ -2371,8 +2376,6 @@ export default function SheetActionsPanel({
           ...(cb.characterId ? { targetCharacterId: cb.characterId, type: 'narrative', payload: { type: 'narrative', text: `Требуется спасбросок ${ab} СЛ ${save.dc} — ${pending.actionName} (от ${character.name})` } } : {}),
         }],
       });
-      encCombatantsRef.current = encCombatantsRef.current.map((c) =>
-        c.actorId === cb.actorId ? { ...c, pendingSaves: [...(c.pendingSaves ?? []), pending] } : c);
     };
 
     // Монстр (нет листа): кастер сам катит спас и применяет ДЕЛЬТУ выбранного исхода к комбатанту
@@ -2389,8 +2392,6 @@ export default function SheetActionsPanel({
         patches: [{ actor_id: cb.actorId, set: { hp: newHp, temp: newTemp, activeEffects: newEff } }],
         log: [{ message: `${cb.name}: спасбросок ${abilityFullRu(ability)} — ${saved ? 'успех' : 'провал'}${hpDmg ? `, урон ${hpDmg}` : ''}` }],
       });
-      encCombatantsRef.current = encCombatantsRef.current.map((c) =>
-        c.actorId === cb.actorId ? { ...c, hp: newHp, temp: newTemp, activeEffects: newEff as unknown as Combatant['activeEffects'] } : c);
     };
 
     // Превью действия/заклинания для диалога кубов (видно, ради чего бросок).
@@ -2502,7 +2503,10 @@ export default function SheetActionsPanel({
       if (targetId) {
         if (encounterId) {
           targetCb = encCombatantsRef.current.find((c) => c.actorId === targetId);
-          if (targetCb) richTarget = await buildEncounterTarget(targetCb);
+          if (!targetCb || !canPatchCombatant(targetCb, character.user_id, encounterOwnerRef.current === character.user_id)) {
+            throw new Error('На общей доске эту цель может изменить только мастер или управляющий ею игрок.');
+          }
+          richTarget = await buildEncounterTarget(targetCb);
         } else {
           targetChar = (targetCharsRef.current ?? []).find((c) => c.id === targetId);
           if (targetChar) richTarget = buildTargetFromCharacter(targetChar);
@@ -2648,21 +2652,39 @@ export default function SheetActionsPanel({
       // действие, реакцию, слот, заряд, …) или заклинаний — даже когда кубов нет (при включённом
       // диалоге кубов). Атаки с кубами и так показывают окно броска.
       const needsConfirm = spendsResource(mech) || !!action.spellRef;
-      // Действие взаимодействует с другим персонажем → предложить выбор цели в окне (при включённом
-      // диалоге кубов). Список всех персонажей, кроме себя. При выключенном диалоге — dummy, как раньше.
+      // На общей доске выбор реальной цели обязателен и при автоматическом броске.
       const interactsWithTarget = requiresActorTarget && !sceneTarget;
-      let targetOptions: { id: string; name: string }[] | undefined;
-      if (interactsWithTarget && getSettings().diceDialog) {
+      let targetOptions: { id: string; name: string; disabled?: boolean; reason?: string }[] | undefined;
+      let presetTargetId = canonicalTargetId ?? selectedTargetForAction?.id;
+      if (interactsWithTarget && (getSettings().diceDialog || encounterId)) {
         if (encounterId) {
           // В бою: цели — комбатанты боя (по actorId, включая монстров), кроме себя.
           const combatants = await loadEncounterCombatants();
+          const gm = encounterOwnerRef.current === character.user_id;
+          if (selectedTargetForAction) {
+            const actor = combatants.find(c => c.characterId === selectedTargetForAction?.id);
+            if (!actor) throw new Error('Выбранного персонажа нет на доске боя.');
+            presetTargetId = actor.actorId;
+          }
           targetOptions = combatants
             .filter((c) => c.characterId !== character.id || allowsSelfTarget)
             .map((c) => ({
-            id: c.actorId, name: c.name,
-            // E: очаровавшего нельзя выбрать целью (с подсказкой почему).
-            ...(c.characterId && charmerIds.has(c.characterId) ? { disabled: true, reason: 'вы очарованы им' } : {}),
-          }));
+              id: c.actorId, name: c.name,
+              ...(!canPatchCombatant(c, character.user_id, gm) ? { disabled: true, reason: 'только мастер или владелец цели' }
+                : c.characterId && charmerIds.has(c.characterId) ? { disabled: true, reason: 'вы очарованы им' } : {}),
+            }));
+          if (!targetOptions.some(option => !option.disabled && (!presetTargetId || presetTargetId === option.id))) {
+            throw new Error('На доске нет доступной цели. Попросите мастера провести действие или передать вам управление существом.');
+          }
+          if (!getSettings().diceDialog && !presetTargetId) {
+            const picked = await choiceDialog.request([{
+              id: 'encounter_target', prompt: 'Выберите цель на доске', count: 1, source: 'explicit', context: 'in_play',
+              origin: { kind: 'other', id: action.id, name: action.name },
+              items: targetOptions.filter(option => !option.disabled).map(({ id, name }) => ({ id, name })),
+            }], action.name);
+            presetTargetId = picked?.encounter_target?.[0];
+            if (!presetTargetId) return;
+          }
         } else {
           const chars = await loadTargetChars();
           targetOptions = chars
@@ -2672,7 +2694,7 @@ export default function SheetActionsPanel({
       }
       const main = await runViaDialog(runtime, mech, action.name, previewFor(action), needsConfirm,
         { targets: targetOptions, needsTarget: interactsWithTarget },
-        canonicalTargetId ?? selectedTargetForAction?.id,
+        presetTargetId,
         primitive ? canonical : undefined,
         ordinaryCanonicalExecution);
       if (!main) return;

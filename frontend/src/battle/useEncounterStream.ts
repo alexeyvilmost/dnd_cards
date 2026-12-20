@@ -47,6 +47,7 @@ interface EncounterSession {
   seq: number;
   journalSeq: number;
   queue: Promise<void>;
+  controller: AbortController;
 }
 
 function waitForReconnect(ms: number, signal: AbortSignal): Promise<boolean> {
@@ -74,18 +75,37 @@ export function useEncounterStream(id: string | undefined) {
   const [log, setLog] = useState<BattleLogLine[]>([]);
   const [attempt, setAttempt] = useState(0);
   const sessionRef = useRef<EncounterSession | null>(null);
+  const [accessLost, setAccessLost] = useState(false);
+
+  const stopIfDenied = useCallback((session: EncounterSession, reason: unknown) => {
+    if (!(reason instanceof ApiRequestError) || ![401, 403, 404].includes(reason.status ?? 0)) return false;
+    if (sessionRef.current !== session) return true;
+    // Drop the board, history and pending reads together. An outstanding
+    // response must not bring a removed player back into the room.
+    sessionRef.current = null;
+    session.controller.abort();
+    setSnapshot(null);
+    setLog([]);
+    setLogError(null);
+    setConnected(false);
+    setStreamError(null);
+    setAccessLost(true);
+    setError(formatRequestError(reason.message, reason));
+    return true;
+  }, []);
 
   const readSnapshot = useCallback(async (session: EncounterSession) => {
     try {
       const enc = await encountersApi.get(session.id);
       if (sessionRef.current !== session) return false;
-      if (enc.seq > session.seq) {
+      if (enc.seq >= session.seq) {
         session.seq = enc.seq;
         setSnapshot({ ...enc, state: normalizeState(enc.state) });
       }
       setError(null);
       return true;
     } catch (reason) {
+      if (stopIfDenied(session, reason)) return false;
       if (sessionRef.current === session) {
         const message = reason instanceof ApiRequestError && (reason.status === 403 || reason.status === 404)
           ? reason.message : 'Не удалось загрузить состояние боя.';
@@ -93,10 +113,11 @@ export function useEncounterStream(id: string | undefined) {
       }
       return false;
     }
-  }, []);
+  }, [stopIfDenied]);
 
   const reload = useCallback(async () => {
     const session = sessionRef.current;
+    if (!session && id) { setAttempt((n) => n + 1); return; }
     if (!session || session.id !== id) return;
     if (!meta || streamError) setAttempt((n) => n + 1);
     else await readSnapshot(session);
@@ -111,9 +132,10 @@ export function useEncounterStream(id: string | undefined) {
       setLog((prev) => [...lines, ...prev.filter((line) => line.seq > throughSeq)].slice(-LOG_CAP));
       setLogError(null);
     } catch (reason) {
+      if (stopIfDenied(session, reason)) return;
       if (sessionRef.current === session) setLogError(formatRequestError('Не удалось загрузить журнал боя.', reason));
     }
-  }, []);
+  }, [stopIfDenied]);
 
   // GET может сразу вернуть несколько новых ходов. Дочитываем их журнал отдельно
   // от состояния, чтобы не потерять строки при опережающем ответе GET или POST.
@@ -139,10 +161,12 @@ export function useEncounterStream(id: string | undefined) {
           session.seq = result.seq;
           setSnapshot((prev) => prev && { ...prev, seq: result.seq, state: normalizeState(result.state) });
         }
-        if (result.seq === session.journalSeq + 1) appendEvent(session, { ...op, seq: result.seq });
+        const committed = result.committed_seq ?? result.seq;
+        if (committed === session.journalSeq + 1) appendEvent(session, { ...op, seq: committed });
         return result;
       } catch (reason) {
-        if (sessionRef.current === session && (isEncounterConflict(reason) || isUnconfirmedCommand(reason))) {
+        if (sessionRef.current === session && (isEncounterConflict(reason) || isUnconfirmedCommand(reason)
+          || (reason instanceof ApiRequestError && (reason.status === 403 || reason.code === 'runtime_revision_conflict')))) {
           await readSnapshot(session);
         }
         throw reason;
@@ -154,6 +178,7 @@ export function useEncounterStream(id: string | undefined) {
   }, [id, readSnapshot, appendEvent]);
 
   useEffect(() => {
+    setAccessLost(false);
     setSnapshot(null);
     setLog([]);
     setError(null);
@@ -161,9 +186,9 @@ export function useEncounterStream(id: string | undefined) {
     setLogError(null);
     setConnected(false);
     if (!id) return;
-    const session: EncounterSession = { id, seq: -1, journalSeq: -1, queue: Promise.resolve() };
-    sessionRef.current = session;
     const controller = new AbortController();
+    const session: EncounterSession = { id, seq: -1, journalSeq: -1, queue: Promise.resolve(), controller };
+    sessionRef.current = session;
     const { signal } = controller;
     (async () => {
       if (!await readSnapshot(session) || signal.aborted) return;
@@ -193,15 +218,15 @@ export function useEncounterStream(id: string | undefined) {
           setStreamError('Соединение с боем прервано. Восстанавливаем связь…');
         } catch (reason) {
           if (signal.aborted) return;
+          if (stopIfDenied(session, reason)) return;
           const message = reason instanceof EncounterStreamError ? reason.message : 'Не удалось подключиться к потоку боя.';
           setStreamError(formatRequestError(message, reason));
-          if (reason instanceof EncounterStreamError && [401, 403, 404].includes(reason.status ?? 0)) {
-            setConnected(false);
-            return;
-          }
         }
         setConnected(false);
         if (!(await waitForReconnect(backoffMs, signal))) return;
+        // Membership changes can leave seq unchanged. Refresh metadata on
+        // reconnect without advancing the contiguous event cursor.
+        await readSnapshot(session);
         backoffMs = Math.min(backoffMs * 2, 10_000);
       }
     })();
@@ -209,7 +234,7 @@ export function useEncounterStream(id: string | undefined) {
       sessionRef.current = null;
       controller.abort();
     };
-  }, [id, attempt, readSnapshot, readLog, appendEvent]);
+  }, [id, attempt, readSnapshot, readLog, appendEvent, stopIfDenied]);
 
   const reloadLog = useCallback(() => {
     const session = sessionRef.current;
@@ -217,7 +242,7 @@ export function useEncounterStream(id: string | undefined) {
   }, [id, readLog]);
 
   return {
-    meta, state: meta?.state ?? EMPTY_STATE, connected, error, streamError, logError,
+    meta, state: meta?.state ?? EMPTY_STATE, connected, error, streamError, logError, accessLost,
     log, seq: meta?.seq ?? 0, reload, reloadLog, apply,
   };
 }

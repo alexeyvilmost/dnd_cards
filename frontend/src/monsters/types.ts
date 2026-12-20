@@ -46,6 +46,12 @@ export interface Monster extends EntityReferences {
     knock_prone?: boolean;
     undead_fortitude?: boolean;
     bloodied_frenzy?: boolean;
+    health_phases?: Array<{
+      id: string;
+      name: string;
+      threshold: number;
+      modifier: { roll: 'attack' | 'damage' | 'saving_throw' | 'speed'; value: number };
+    }>;
     parry_ac?: number;
     held_weapon_card?: Card;
     held_weapon_cards?: Card[];

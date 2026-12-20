@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Dices, Heart, HeartPulse, Minus, Plus, Shield, Skull } from 'lucide-react';
 import type { EncounterApply } from '../battle/encountersApi';
+import { ApiRequestError, formatRequestError } from '../api/client';
 import { persistCharacterRuntime } from '../character/runtimePersistence';
 import {
   applyDamageAtZero, applyDeathSaveRoll, describeDeathSaveOutcome,
@@ -109,6 +110,7 @@ export default function SheetHpPanel({
   sheetCtx, passives, encounterApply,
 }: Props) {
   const [busy, setBusy] = useState(false);
+  const [boardError, setBoardError] = useState('');
   const [amount, setAmount] = useState(5);
   const [damageType, setDamageType] = useState('');
   const [crit, setCrit] = useState(false);
@@ -136,6 +138,7 @@ export default function SheetHpPanel({
     ds?: DeathSaveState,
   ) => {
     setBusy(true);
+    setBoardError('');
     try {
       const updated = await persistCharacterRuntime(character, {
         current_hp: state.hp.current,
@@ -151,7 +154,11 @@ export default function SheetHpPanel({
       onUpdated(updated);
       if (events.length) onEvents?.(events);
     } catch (e) {
-      console.error(e);
+      if (character.current_encounter_id) {
+        setBoardError(formatRequestError(e instanceof ApiRequestError && e.status === 409
+          ? 'Бой изменился. Правка отклонена. Проверьте текущие хиты перед повтором.'
+          : 'Сохранение не подтверждено. Проверьте лист и доску перед повтором.', e));
+      } else console.error(e);
     } finally {
       setBusy(false);
     }
@@ -437,6 +444,7 @@ export default function SheetHpPanel({
 
   const body = (
     <>
+      {boardError && <p className="forge-note" role="alert">{boardError}</p>}
       <div className="sheet-hp-display">
         <div className="sheet-hp-main">
           <Heart size={18} />

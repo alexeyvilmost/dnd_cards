@@ -108,7 +108,7 @@ function modifierPhrase(p: Dict): string {
   return when?.length ? `${base} (при условии)` : base;
 }
 
-function payloadPhrase(p: Dict, ctx?: FormulaContext | null): string {
+export function payloadPhrase(p: Dict, ctx?: FormulaContext | null): string {
   switch (String(p.kind)) {
     case 'damage': return damagePhrase(p, ctx);
     case 'healing': { const v = p.amount ?? p.dice ?? p.formula; return v != null ? `лечение ${diceRu(String(v), ctx)}` : 'лечение'; }

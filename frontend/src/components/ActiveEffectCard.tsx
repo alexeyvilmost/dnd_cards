@@ -14,6 +14,23 @@ function entityReference(group: ActiveEffectDisplayGroup) {
   return group.effects.find((effect) => effect.entityRef)?.entityRef ?? null;
 }
 
+// A temporary effect can be granted directly by a scenario. Its own saved
+// presentation is authoritative only when there is no library entity.
+function savedPreview(group: ActiveEffectDisplayGroup) {
+  const raw = group.effects[0]?.mechanics?.runtime_preview;
+  if (entityReference(group) || !raw || typeof raw !== 'object') return;
+  const value = raw as Record<string, unknown>;
+  const image = typeof value.image_url === 'string' && /^\/assets\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.(?:png|webp|svg)$/i.test(value.image_url)
+    ? value.image_url : undefined;
+  const type: PassiveEffect['effect_type'] = value.effect_type === 'positive_effect' || value.effect_type === 'negative_effect'
+    ? value.effect_type : 'passive';
+  return {
+    image, type,
+    description: typeof value.description === 'string' ? value.description.trim() : '',
+    source: typeof value.source === 'string' ? value.source.trim() : '',
+  };
+}
+
 /** Resolve the exact library entity carried by a runtime effect. No localized
  * name matching is permitted: runtime provenance is the source of truth. */
 export function useActiveEffectEntity(group: ActiveEffectDisplayGroup): PassiveEffect | null {
@@ -30,7 +47,7 @@ export function useActiveEffectEntity(group: ActiveEffectDisplayGroup): PassiveE
     return () => { alive = false; };
   }, [reference?.id]);
 
-  return entity;
+  return entity?.id===reference?.id ? entity : null;
 }
 
 export default function ActiveEffectCard({
@@ -50,14 +67,17 @@ export default function ActiveEffectCard({
   const variant = requestedVariant ?? settings.entityDisplay.effects;
   const [detailsOpen, setDetailsOpen] = useState(false);
   const entity = useActiveEffectEntity(group);
-  const icon = entity?.image_url?.trim();
+  const saved = savedPreview(group);
+  const icon = entity?.image_url?.trim() || saved?.image;
+  const source = saved?.source || group.source;
+  const instructions = group.instructions.length || !saved?.description ? group.instructions : [saved.description];
   const previewEntity: PassiveEffect = entity ?? {
-    id: group.key, name: group.name, description: group.instructions.join('\n\n'),
+    id: group.key, name: group.name, description: instructions.join('\n\n'), image_url: icon,
     mechanics: group.effects[0]?.mechanics, rarity: 'common', card_number: '',
-    effect_type: 'passive', created_at: '', updated_at: '',
+    effect_type: saved?.type ?? 'passive', created_at: '', updated_at: '',
   };
   const footer = <div className="active-effect-preview__footer">
-    <span>Источник: {group.source ?? 'Не указан'}</span>
+    <span>Источник: {source ?? 'Не указан'}</span>
     <span>Длительность: {group.duration}</span>
   </div>;
   const bodyContents = <>
@@ -68,9 +88,9 @@ export default function ActiveEffectCard({
       </span>
       {variant === 'row' && <span className="active-effect-card__summary">
         <strong>{group.name}</strong>
-        {group.source && <small>Источник: {group.source}</small>}
+        {source && <small>Источник: {source}</small>}
         <small>Длительность: {group.duration}</small>
-        {group.instructions.map((instruction) => <small key={instruction}>{instruction}</small>)}
+        {instructions.map((instruction) => <small key={instruction}>{instruction}</small>)}
       </span>}
   </>;
   const body = variant === 'icon'

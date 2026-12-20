@@ -6,6 +6,7 @@ import ContainerInventoryDialog from './ContainerInventoryDialog';
 import type {Card} from '../types';
 import type {RuntimeState} from '../mvp/contracts';
 vi.mock('./EntityDetailShell',()=>({default:({children}:{children:ReactNode})=><div>{children}</div>}));
+vi.mock('../settings',()=>({useSiteSettings:()=>({entityDisplay:{items:'row'}})}));
 vi.mock('./SheetActionLine',()=>({default:({name,variant,disabled,onActivate,itemRef}:{name:string;variant:string;disabled:boolean;onActivate:()=>void;itemRef:Card})=>
   <button aria-label={name} data-variant={variant} data-card={itemRef.id} disabled={disabled} onClick={onActivate}/>}));
 let root:Root;
@@ -21,6 +22,27 @@ async function render(busy=false,error?:string){
  return {node,transfer};
 }
 describe('compact container inventory',()=>{
+ it('checks the whole group before confirmation, allows partial stacks and switches directions',async()=>{
+  const bag={...container,mechanics:{storage_profile:{max_weight_lb:2}}};
+  const store={inventory:[{cardId:container.id,qty:1},{cardId:a.id,qty:20},{cardId:b.id,qty:1},{cardId:b.id,qty:1,containerId:container.id}]} as RuntimeState;
+  const onBatch=vi.fn(),node=document.createElement('div');document.body.append(node);root=createRoot(node);
+  const renderBatch=(revision:number)=>act(async()=>root.render(<ContainerInventoryDialog container={bag} runtime={store}
+   cards={new Map([bag,a,b].map(card=>[card.id,card]))} busy={false} onClose={()=>{}} onOpenContainer={()=>{}}
+   onTransfer={vi.fn()} onBatch={onBatch} revision={revision}/>));
+  const button=(name:string)=>[...node.querySelectorAll('button')].find(btn=>btn.textContent===name||btn.getAttribute('aria-label')===name)!;
+  const click=(name:string)=>act(async()=>button(name).click());
+  await renderBatch(1);await click('Положить несколько');await click('Выбрать всё');
+  expect(node.textContent).toContain('вес содержимого');
+  expect(button('Положить в контейнер').disabled).toBe(true);
+  expect(button(a.name).dataset.variant).toBe('row');
+  await renderBatch(2);expect(node.querySelectorAll('input')).toHaveLength(0);
+  await click(a.name);await click('Положить в контейнер');
+  await click('Достать несколько');await click('Выбрать всё');await click('Вернуть в инвентарь');
+  expect(onBatch.mock.calls).toEqual([
+   [{containerId:bag.id,direction:'in',lines:[{card_id:a.id,quantity:1}]}],
+   [{containerId:bag.id,direction:'out',lines:[{card_id:b.id,quantity:1}]}],
+  ]);
+ });
  it('shows only canonical item icons and nonzero quantity badges, clicking transfers either way',async()=>{
   const {node,transfer}=await render();
   expect(node.querySelectorAll('button')).toHaveLength(3);

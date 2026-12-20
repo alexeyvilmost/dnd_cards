@@ -8,6 +8,7 @@ import { readHandoutSets } from '../handouts/sets';
 import { CampaignIcon } from './Appearance';
 import Markdown from './Markdown';
 import SessionRolls from './SessionRolls';
+import SessionEncounter, {pathToEncounter} from './SessionEncounter';
 import type { CampaignFile, FileSummary, SessionContent, SessionInfo, SessionLink } from './types';
 import './session.css';
 
@@ -117,14 +118,15 @@ export default function Session({ file, files, scope, guest, editing, hidden, on
         </section>}
       </div>
       <div>
-        {!guest && <PrivateResources session={session} editing={editable} patch={patch} />}
+        {!guest && <PrivateResources session={session} editing={editable} patch={patch}
+          allowEnrollment={!dirty && !editing && session.phase !== 'done'} />}
         <SessionRolls scope={scope} fileId={file.id} guest={guest} />
       </div>
     </div>
   </div>;
 }
 
-type Option = { id: string; label: string };
+type Option = { id: string; label: string; owned?: boolean };
 type Source = 'characters' | 'encounters' | 'handout_set';
 const SOURCES = {
   characters: { title: 'Герои', url: '/characters-forge', icon: Users, limit: 100 },
@@ -133,11 +135,11 @@ const SOURCES = {
 };
 function path(source: Source, id: string) {
   const value = encodeURIComponent(id);
-  return source === 'characters' ? '/characters-v3/' + value : source === 'encounters' ? '/encounter/' + value : '/handouts?set=' + value;
+  return source === 'characters' ? '/characters-v3/' + value : source === 'encounters' ? pathToEncounter(id) : '/handouts?set=' + value;
 }
 
-function PrivateResources({ session, editing, patch }: {
-  session: SessionContent; editing: boolean; patch: (change: Partial<SessionContent>) => void;
+function PrivateResources({ session, editing, patch, allowEnrollment }: {
+  session: SessionContent; editing: boolean; patch: (change: Partial<SessionContent>) => void; allowEnrollment: boolean;
 }) {
   const { user } = useAuth();
   const [catalog, setCatalog] = useState<Partial<Record<Source, Option[] | null>>>({});
@@ -156,7 +158,9 @@ function PrivateResources({ session, editing, patch }: {
     };
     void load('characters', async () => (await charactersV3Api.listPreviews()).filter(item => item.character_type !== 'dungeon_crawl')
       .map(item => ({ id: item.id, label: `${item.name} · ${item.level} ур.` })));
-    void load('encounters', async () => (await encountersApi.list()).map(item => ({ id: item.id, label: item.name })));
+    void load('encounters', async () => (await encountersApi.list()).map(item => ({
+      id: item.id, label: item.name, owned: item.owner_user_id === user.id,
+    })));
     void load('handout_set', async () => readHandoutSets(user.id).map(item => ({ id: item.id, label: item.name })));
     const reload = () => setRefresh(previous => previous + 1);
     window.addEventListener('focus', reload);
@@ -174,11 +178,15 @@ function PrivateResources({ session, editing, patch }: {
         <h3><a href={url} target="_blank" rel="noopener noreferrer"><Icon size={16} />{title}<ArrowUpRight size={14} /></a></h3>
         {chosen.map(id => {
           const item = options?.find(row => row.id === id);
-          return <div className="campaign-session-entry" key={id}>
+          const entry = <div className="campaign-session-entry" key={id}>
             {item ? <a href={path(source, id)} target="_blank" rel="noopener noreferrer">{item.label}<ArrowUpRight size={15} /></a>
               : <span>{options === undefined ? 'Загрузка…' : 'Недоступно'}</span>}
             {editing && <button aria-label={`Убрать · ${item?.label ?? title}`} onClick={() => change(chosen.filter(entry => entry !== id))}><X size={15} /></button>}
           </div>;
+          return source === 'encounters' && allowEnrollment && item?.owned && user && session.characters?.length
+            ? <div key={id}>{entry}<SessionEncounter key={JSON.stringify([id, user.id, ...session.characters])}
+                encounterId={id} ownerId={user.id} characterIds={session.characters} /></div>
+            : entry;
         })}
         {options === null && <button onClick={() => setRefresh(value => value + 1)}>Повторить загрузку</button>}
         {!editing && !chosen.length && <p className="campaign-muted">Пока не выбрано</p>}

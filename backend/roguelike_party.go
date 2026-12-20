@@ -138,6 +138,10 @@ func createRoguelikeParty(tx *gorm.DB, userID uuid.UUID, ids []uuid.UUID) (*Rogu
 }
 
 func createRoguelikePartyWithTemplates(tx *gorm.DB, userID uuid.UUID, ids []uuid.UUID, templates []RoguelikeTemplateSource) (*RoguelikeRun, error) {
+	return createRoguelikePartyFromSelection(tx, userID, ids, templates, "")
+}
+
+func createRoguelikePartyFromSelection(tx *gorm.DB, userID uuid.UUID, ids []uuid.UUID, templates []RoguelikeTemplateSource, challengeCode string) (*RoguelikeRun, error) {
 	if len(ids)+len(templates) < 1 || len(ids)+len(templates) > 6 {
 		return nil, roguelikeError(400, "invalid_party_size", "В группе должно быть от 1 до 6 персонажей")
 	}
@@ -183,9 +187,15 @@ func createRoguelikePartyWithTemplates(tx *gorm.DB, userID uuid.UUID, ids []uuid
 		fromTemplate[character.ID] = true
 		ids = append(ids, character.ID)
 	}
-	seed, err := newRoguelikeSeed()
-	if err != nil {
-		return nil, err
+	var seed string
+	if challengeCode != "" {
+		seed = urvinRouteSeed(challengeCode)
+	} else {
+		var err error
+		seed, err = newRoguelikeSeed()
+		if err != nil {
+			return nil, err
+		}
 	}
 	potion, err := roguelikeCardByNumber(tx, roguelikeHealingPotionCard)
 	if err != nil {
@@ -276,57 +286,83 @@ func transferRoguelikeItem(tx *gorm.DB, run *RoguelikeRun, request RoguelikeComm
 	if from == nil || to == nil {
 		return roguelikeError(403, "foreign_party_member", "Оба персонажа должны быть участниками забега")
 	}
-	cardID := roguelikePayloadString(request, "card_id")
-	quantity, ok := numberFromJSON(request.Payload["quantity"])
-	if !ok || quantity < 1 || quantity > 10000 {
-		return roguelikeError(400, "invalid_quantity", "Неверное количество предметов")
+	lines, err := tradeLines(request.Payload, from)
+	if err != nil {
+		return err
 	}
-	var card Card
-	if err = tx.Where("id = ?", cardID).First(&card).Error; err != nil {
-		return roguelikeError(404, "item_not_found", "Предмет не найден")
+	_, batch := request.Payload["lines"]
+	if batch {
+		if err := checkInventoryRevision(request.Payload["expected_recipient_revision"], to); err != nil {
+			return err
+		}
 	}
 	attuned, err := roguelikeAttunedIDs(from.TurnState)
 	if err != nil {
 		return err
 	}
-	for _, id := range attuned {
-		if id == cardID {
-			return roguelikeError(409, "item_attuned", "Сначала прекратите настройку на предмет")
+	for _, line := range lines {
+		for _, id := range attuned {
+			if id == line.CardID {
+				return roguelikeError(409, "item_attuned", "Сначала прекратите настройку на предмет")
+			}
 		}
 	}
-	// Bound weapons/objects retain identity and ownership; do not transfer their card proxy.
-	turn := cloneJSONMapValue(from.TurnState)
-	raw, _ := mapFromJSON(turn)
-	if roguelikePartyBoundItem(raw, cardID) {
-		return roguelikeError(409, "item_bound", "Сначала прекратите связь с предметом")
-	}
-	if from.InventoryItems == nil {
-		return roguelikeError(409, "item_unavailable", "Предмет отсутствует в рюкзаке")
-	}
-	rows := append(InventoryItemRows{}, (*from.InventoryItems)...)
-	index := -1
-	for i, row := range rows {
-		if row.ContainerID == cardID {
-			return roguelikeError(409, "container_not_empty", "Сначала освободите контейнер")
-		}
-		if row.CardID == cardID && row.ContainerID == "" && row.Qty >= quantity {
-			index = i
-		}
-	}
-	if index < 0 {
-		return roguelikeError(409, "item_unavailable", "Сначала уберите предмет в рюкзак и проверьте количество")
-	}
-	if err = validateRoguelikeAdditionalWeight(tx, to, &card, quantity); err != nil {
+	source, err := takeInventoryBatch(from, "", lines)
+	if err != nil {
 		return err
 	}
-	rows[index].Qty -= quantity
-	if rows[index].Qty == 0 {
-		rows = append(rows[:index], rows[index+1:]...)
+	if _, err := validateOutgoingBatch(tx, from, lines); err != nil {
+		return err
 	}
-	from.InventoryItems = &rows
-	addInventoryItem(to, cardID, quantity)
-	from.RuntimeRevision++
-	to.RuntimeRevision++
+	target := *to
+	for _, line := range lines {
+		addInventoryItem(&target, line.CardID, line.Quantity)
+	}
+	if err := validateRoguelikeCurrentWeight(tx, &target); err != nil {
+		return err
+	}
+	// The receipt and both participants are saved by the outer run transaction.
+	// Offline installations without a worker retain legacy single-item support.
+	if !batch && inventoryClient().URL == "" {
+		from.InventoryItems = source.InventoryItems
+		to.InventoryItems = target.InventoryItems
+		from.RuntimeRevision++
+		to.RuntimeRevision++
+		return nil
+	}
+	project := func(before, after *CharacterV3, spent map[string]int) (*CharacterV3, error) {
+		return inventoryProjection(tx.Statement.Context, tx, before, map[string]any{
+			"placement":     map[string]any{"equipment": cloneJSONMapValue(before.Equipment), "inventoryItems": *after.InventoryItems},
+			"incomingSpent": spent,
+		}, *after.InventoryItems)
+	}
+	sent, err := project(from, source, nil)
+	if err != nil {
+		return err
+	}
+	// A transferred item must not refill an expended carried resource. Only
+	// charges lost with this batch can reduce newly granted recipient capacity.
+	spent := map[string]int{}
+	oldCurrent, oldMax := cloneJSONMapValue(from.Resources), cloneJSONMapValue(from.MaxResources)
+	newCurrent, newMax := cloneJSONMapValue(sent.Resources), cloneJSONMapValue(sent.MaxResources)
+	for key, raw := range oldMax {
+		previous, _ := numberFromJSON(raw)
+		next, _ := numberFromJSON(newMax[key])
+		left, ok := numberFromJSON(oldCurrent[key])
+		if !ok || previous <= next {
+			continue
+		}
+		remaining, _ := numberFromJSON(newCurrent[key])
+		if consumed := previous - next - max(0, left-remaining); consumed > 0 {
+			spent[key] = consumed
+		}
+	}
+	received, err := project(to, &target, spent)
+	if err != nil {
+		return err
+	}
+	*from = *sent
+	*to = *received
 	return nil
 }
 func roguelikePartyBoundItem(value any, cardID string) bool {

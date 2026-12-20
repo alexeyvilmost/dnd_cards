@@ -174,7 +174,7 @@ func applyUrvinEventOutcome(tx *gorm.DB, run *RoguelikeRun, result UrvinOutcome,
 		return startUrvinEncounter(tx, run, result.Combat, result.Surprise, result.EncounterID)
 	}
 	events := []JSONMap{}
-	if result.Healing != "" || result.Damage != "" {
+	if result.Healing != "" || result.Damage != "" || result.Effect != nil {
 		members := []*CharacterV3{actor}
 		if result.Healing != "" {
 			members = roguelikeCharacters(run)
@@ -188,6 +188,10 @@ func applyUrvinEventOutcome(tx *gorm.DB, run *RoguelikeRun, result UrvinOutcome,
 				effects = append(effects, JSONMap{"kind": "damage", "dice": result.Damage, "type": "bludgeoning"})
 			}
 			hazard := JSONMap{"id": "urvin-event:" + j.Event.Definition.ID, "name": j.Event.Definition.Name, "sourceKind": "environment", "sourceEntityIds": []string{"urvin-event:" + j.Event.Definition.ID}, "resolution": "automatic", "effects": effects}
+			if effect := result.Effect; effect != nil && member.ID == actor.ID {
+				hazard["grantedEffects"] = JSONMap{effect.CardNumber: effect.withPreview(j.Event.Definition.Name)}
+				hazard["effects"] = append(effects, JSONMap{"kind": "grant_effect", "value": effect.CardNumber})
+			}
 			worker, _, err := journeyWorker(tx, "/journey-effect", JSONMap{"character": member, "characters": roguelikeCharacters(run), "commandId": commandID + ":" + member.ID.String(), "hazard": hazard}, JSONMap{})
 			if err != nil {
 				return err
@@ -209,6 +213,10 @@ func applyUrvinEventOutcome(tx *gorm.DB, run *RoguelikeRun, result UrvinOutcome,
 		return err
 	}
 	run.LastReward["events"] = events
+	if result.Effect != nil {
+		run.LastReward["effect"] = result.Effect
+		run.LastReward["character_id"] = actor.ID.String()
+	}
 	if err = finishUrvinRoom(run); err != nil {
 		return err
 	}

@@ -103,10 +103,30 @@ describe('charactersV3Api access handling', () => {
 
   it('keeps a sale receipt immutable while displaying the latest character after replay', async () => {
     const receipt={...character,runtime_revision:3,current_hp:10},latest={...character,runtime_revision:8,current_hp:4};
-    vi.spyOn(apiClient,'post').mockResolvedValue({data:{character:receipt,replayed:true}} as never);
+    vi.spyOn(apiClient,'post').mockResolvedValue({data:{command_id:runtimeCommand.command_id,character:receipt,replayed:true}} as never);
     const get=vi.spyOn(apiClient,'get').mockResolvedValue({data:latest} as never);
     const result=await charactersV3Api.sellItem(character.id,{command_id:runtimeCommand.command_id,expected_runtime_revision:2,card_id:'card',quantity:1});
     expect(result).toEqual(latest);expect(get).toHaveBeenCalledWith(`/api/characters-v3/${character.id}`);expect(receipt.current_hp).toBe(10);
+  });
+
+  it('rejects a receipt for a different sale before updating the sheet', async () => {
+    const request = {command_id: runtimeCommand.command_id, expected_runtime_revision: 2,
+      lines: [{card_id: 'card', quantity: 2}], expected_copper: 100};
+    vi.spyOn(apiClient, 'post').mockResolvedValue({data: {
+      command_id: 'different-sale', character: {...character, runtime_revision: 3}, replayed: true,
+    }} as never);
+    const get = vi.spyOn(apiClient, 'get');
+    await expect(charactersV3Api.sellItem(character.id, request)).rejects.toThrow('проверить подтверждение продажи');
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('does not replace the sheet with an older revision after a confirmed replay', async () => {
+    const request = {command_id: runtimeCommand.command_id, expected_runtime_revision: 2, card_id: 'card', quantity: 1};
+    vi.spyOn(apiClient, 'post').mockResolvedValue({data: {
+      command_id: request.command_id, character: {...character, runtime_revision: 3}, replayed: true,
+    }} as never);
+    vi.spyOn(apiClient, 'get').mockResolvedValue({data: {...character, runtime_revision: 2}} as never);
+    await expect(charactersV3Api.sellItem(character.id, request)).rejects.toThrow('Продажа подтверждена');
   });
 
   it('keeps an equipment retry context immutable when the current route changes', async () => {

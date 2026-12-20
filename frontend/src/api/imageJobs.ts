@@ -1,3 +1,4 @@
+import { newRequestId } from './requestId';
 import type { AxiosInstance } from 'axios';
 import { AUTH_USER_STORAGE_KEY, readPersistedAuthToken } from './authSession';
 import { imageAPIError, ImageAPIError, IMAGE_GENERATION_TIMEOUT_MS } from './imageErrors';
@@ -25,7 +26,7 @@ function readSavedID(key:string):string|undefined {
   return id&&/^[a-f0-9-]{36}$/i.test(id)?id:undefined;
 }
 function savedID(key:string):string {
-  const id=readSavedID(key)??crypto.randomUUID();
+  const id=readSavedID(key)??newRequestId();
   try{localStorage.setItem(key,id);if(localStorage.getItem(key)!==id)throw Error('Not durable');}
   catch{throw new ImageAPIError('Браузер не может сохранить номер задания. Разрешите локальное хранение перед генерацией.','image_job_storage_unavailable','application',undefined,undefined,'not_started');}
   pending.set(key,id);return id;

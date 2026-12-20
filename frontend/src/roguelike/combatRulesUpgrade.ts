@@ -1,3 +1,4 @@
+import { newRequestId } from '../api/requestId';
 import {ApiRequestError} from '../api/client';
 import {roguelikeApi, type RoguelikeRun} from './api';
 
@@ -13,7 +14,7 @@ export async function commandCombatRulesUpgrade(run: RoguelikeRun): Promise<Rogu
       if (typeof value.id === 'string' && /^[a-f0-9-]{36}$/.test(value.id) && Number.isSafeInteger(value.revision) && value.revision >= 0) pending = value;
     } catch { /* Corrupt non-authoritative transport metadata is replaceable. */ }
   }
-  pending ??= {id: crypto.randomUUID(), revision: run.revision};
+  pending ??= {id: newRequestId(), revision: run.revision};
   localStorage.setItem(key, JSON.stringify(pending));
   try {
     const accepted = await roguelikeApi.command(run.id, pending.revision, 'upgrade_combat_rules', {}, pending.id);

@@ -1,4 +1,5 @@
 import {environmentActionIssue} from './environmentAdaptation';
+import {withScaling} from './formulaScaling';
 import {planItemFailureCost} from './itemFailureCost';
 import {selectedSpellDamageType} from './selectedSpellDamageType';
 import {effectRollFacts} from './effectRollFacts';
@@ -1869,30 +1870,6 @@ function sourceTurnMetadata(
       ...(type === 'until_end_of_source_turn' ? {armed: true as const} : {}),
     },
   };
-}
-
-/**
- * Скейлинг формулы урона/лечения (E5):
- * - per: 'spell_slot_above' — апкаст: +dice за каждый уровень слота выше базового;
- * - per: 'character_level' | 'cantrip' — рост заговора на уровнях персонажа 5/11/17.
- */
-function withScaling(base: string, payload: Dict, ctx: ExecuteContext): string {
-  const scaling = payload.scaling as Dict | undefined;
-  const dice = scaling?.dice;
-  if (!scaling || typeof dice !== 'string' || !dice) return base;
-
-  const per = String(scaling.per ?? '');
-  let steps = 0;
-  if (per === 'spell_slot_above') {
-    const baseLevel = ctx.spell?.baseLevel ?? 0;
-    const castLevel = ctx.spell?.castLevel ?? baseLevel;
-    steps = Math.max(0, castLevel - baseLevel);
-  } else if (per === 'character_level' || per === 'cantrip') {
-    const lvl = ctx.character.level;
-    steps = (lvl >= 5 ? 1 : 0) + (lvl >= 11 ? 1 : 0) + (lvl >= 17 ? 1 : 0);
-  }
-  if (steps <= 0) return base;
-  return `${base}${` + ${dice}`.repeat(steps)}`;
 }
 
 function resolveHand(effect: Dict): 'main' | 'off' {

@@ -79,3 +79,15 @@
 .roguelike-ending .run-row-dates { justify-content:center; gap:6px 18px; }
 .roguelike-ending-stats { width:min(100%, 560px); }
 .roguelike-ending-stats strong { overflow-wrap:anywhere; }
+.urvin-settings { min-width:0; margin-top:14px; }
+.urvin-settings .urvin-mode-switch { margin-top:8px; gap:6px; }
+.urvin-settings .urvin-mode-switch button { padding:10px 12px; min-height:40px; font-size:.84rem; }
+.urvin-settings p { margin:8px 0; font-size:.84rem; color:var(--site-muted); line-height:1.5; }
+.urvin-settings [role=alert] { color:#efb0a0; }
+.urvin-settings form, .urvin-conditions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; }
+.urvin-settings form input { flex:1 1 200px; min-width:0; border-radius:8px; border:1px solid var(--site-line); background:#141c18; color:var(--site-text); padding:10px; }
+.urvin-recipe { display:grid; gap:10px; margin:16px 0; }
+.urvin-conditions { color:var(--site-muted); margin:8px 0; font-size:.83rem; }
+.urvin-conditions code { display:block; width:100%; color:var(--site-gold); font-size:.8rem; overflow-wrap:anywhere; user-select:all; }
+.urvin-conditions button { padding:7px 10px; display:inline-flex; gap:6px; align-items:center; font-size:.8rem; }
+.roguelike-ending .urvin-conditions { justify-content:center; }

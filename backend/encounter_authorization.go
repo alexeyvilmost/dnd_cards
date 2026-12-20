@@ -155,6 +155,11 @@ func actorAccessFromCombatants(combatants []map[string]interface{}, characters m
 			access.IsCharacter = true
 			access.CharacterID = characterID
 			access.ControllerUserID = character.UserID
+		} else if combatant["controlSource"] == "manual-v1" {
+			// Only the GM command sets this marker. Never infer control from
+			// a legacy ownerUserId on a monster or from a submitted patch.
+			raw, _ := combatant["controllerUserId"].(string)
+			access.ControllerUserID, _ = uuid.Parse(raw)
 		}
 		actors[actorID] = access
 	}
@@ -193,7 +198,7 @@ func authorizeEncounterJoin(
 	if inviteService == nil {
 		return &encounterAccessError{Status: http.StatusServiceUnavailable, Message: "приглашения в бой не настроены"}
 	}
-	if err := inviteService.Validate(inviteToken, enc.ID, enc.OwnerUserID); err != nil {
+	if err := inviteService.validateGeneration(inviteToken, enc.ID, enc.OwnerUserID, inviteGeneration(enc)); err != nil {
 		if errors.Is(err, ErrEncounterInviteNotConfigured) {
 			return &encounterAccessError{Status: http.StatusServiceUnavailable, Message: "приглашения в бой не настроены"}
 		}
@@ -415,6 +420,7 @@ func validEncounterRuntimeRows(field string, value interface{}) bool {
 	if err != nil || len(encoded) > maxEncounterRuntimeJSON {
 		return false
 	}
+	prompts := make(map[string]bool)
 	for _, row := range rows {
 		valid := false
 		switch field {
@@ -427,6 +433,14 @@ func validEncounterRuntimeRows(field string, value interface{}) bool {
 		}
 		if !valid {
 			return false
+		}
+		if field == "pendingSaves" || field == "pendingAttacks" {
+			// A confirmation identifies exactly one prompt by its id.
+			id := row.(map[string]interface{})["id"].(string)
+			if prompts[id] {
+				return false
+			}
+			prompts[id] = true
 		}
 	}
 	return true
@@ -468,10 +482,13 @@ func validateEncounterApplyPolicy(
 		if !exists {
 			return &encounterAccessError{Status: http.StatusBadRequest, Message: "нельзя изменить неизвестного участника боя"}
 		}
-		if caller != enc.OwnerUserID && (!actor.IsCharacter || actor.ControllerUserID != caller) {
+		if caller != enc.OwnerUserID && actor.ControllerUserID != caller {
 			return &encounterAccessError{Status: http.StatusForbidden, Message: "изменить участника может мастер боя или контроллер персонажа"}
 		}
 		for field, value := range patch.Set {
+			if !actor.IsCharacter && caller != enc.OwnerUserID && field != "hp" && field != "temp" && field != "activeEffects" {
+				return &encounterAccessError{Status: http.StatusForbidden, Message: "игрок может менять только хиты и эффекты порученного существа"}
+			}
 			if _, allowed := encounterInteractionPatchFields[field]; !allowed || !validEncounterPatchValue(field, value) {
 				return &encounterAccessError{Status: http.StatusBadRequest, Message: fmt.Sprintf("поле %q нельзя изменять боевой операцией", field)}
 			}
@@ -499,11 +516,11 @@ func validateEncounterApplyPolicy(
 	}
 
 	knownActorIDs := make(map[string]struct{}, len(actors)+len(req.Add))
-	knownCharacterIDs := make(map[uuid.UUID]struct{})
+	knownCharacterIDs := make(map[uuid.UUID]uuid.UUID)
 	for actorID, actor := range actors {
 		knownActorIDs[actorID] = struct{}{}
 		if actor.IsCharacter {
-			knownCharacterIDs[actor.CharacterID] = struct{}{}
+			knownCharacterIDs[actor.CharacterID] = actor.ControllerUserID
 		}
 	}
 	for _, added := range req.Add {
@@ -523,6 +540,17 @@ func validateEncounterApplyPolicy(
 			if caller != enc.OwnerUserID {
 				return &encounterAccessError{Status: http.StatusForbidden, Message: "добавлять существ может только мастер боя"}
 			}
+			if req.CommandID != nil && (!boundedString(added["name"], true, 500) ||
+				!boundedJSONInteger(added["hp"], 0, maxEncounterRuntimeValue) ||
+				!boundedJSONInteger(added["maxHp"], 1, maxEncounterRuntimeValue) ||
+				!boundedJSONInteger(added["ac"], 0, maxEncounterRuntimeValue)) {
+				return &encounterAccessError{Status: http.StatusBadRequest, Message: "Укажите имя, хиты и КД существа."}
+			}
+			for field := range encounterInteractionPatchFields {
+				if value, ok := added[field]; ok && !validEncounterPatchValue(field, value) {
+					return &encounterAccessError{Status: http.StatusBadRequest, Message: "неверные данные существа"}
+				}
+			}
 			continue
 		}
 		characterID, err := uuid.Parse(characterIDText)
@@ -539,7 +567,7 @@ func validateEncounterApplyPolicy(
 		if _, duplicate := knownCharacterIDs[characterID]; duplicate {
 			return &encounterAccessError{Status: http.StatusConflict, Message: "персонаж уже добавлен в этот бой"}
 		}
-		knownCharacterIDs[characterID] = struct{}{}
+		knownCharacterIDs[characterID] = controller
 	}
 
 	for _, entry := range req.Log {
@@ -550,8 +578,12 @@ func validateEncounterApplyPolicy(
 		if err != nil {
 			return &encounterAccessError{Status: http.StatusBadRequest, Message: "журнал ссылается на неверный characterId"}
 		}
-		if _, exists := knownCharacterIDs[characterID]; !exists {
+		controller, exists := knownCharacterIDs[characterID]
+		if !exists {
 			return &encounterAccessError{Status: http.StatusForbidden, Message: "нельзя писать в журнал персонажа вне этого боя"}
+		}
+		if controller != caller && enc.OwnerUserID != caller {
+			return &encounterAccessError{Status: http.StatusForbidden, Message: "писать в журнал персонажа может только его владелец или мастер"}
 		}
 	}
 

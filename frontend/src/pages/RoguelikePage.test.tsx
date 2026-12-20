@@ -35,11 +35,11 @@ vi.mock('../api/client',()=>({classesApi:{getClass:vi.fn(async(id:string)=>({nam
 vi.mock('../api/entityTags',()=>({merchantSettingsApi:{get:vi.fn(async()=>({can_manage:false}))}}));
 vi.mock('../components/RunPartyCamp',()=>({default:()=>null}));
 vi.mock('../components/MerchantSettingsDialog',()=>({default:()=>null}));
-vi.mock('../roguelike/api',()=>({roguelikeApi:{remove:vi.fn(async()=>undefined),modes:vi.fn(async()=>({id:'urvin',auras:fixtures.auras})),create:vi.fn(async()=>({id:'new-run'})),listSelection:vi.fn(async()=>({unavailable_source_character_ids:['hero-6'],runs:[
+vi.mock('../roguelike/api',()=>({roguelikeApi:{challenge:vi.fn(async()=>({code:'U1-ABC',aura_id:'welcome',difficulty:'hard',templates:[{template_id:'preset',name:'Мечник'}]})),remove:vi.fn(async()=>undefined),modes:vi.fn(async()=>({id:'urvin',auras:fixtures.auras})),create:vi.fn(async()=>({id:'new-run'})),listSelection:vi.fn(async()=>({unavailable_source_character_ids:['hero-6'],runs:[
   {id:'party-run',source_character_id:'hero-7',characters:fixtures.characters.slice(0,3),experience:150,encounters_won:2,attempt:1,status:'active',phase:'camp'},
   {id:'solo-run',character_id:'solo',source_character_id:'hero-3',character:{...fixtures.characters[3],id:'solo'},experience:0,encounters_won:0,attempt:2,status:'defeat',phase:'ended'},
   fixtures.party,
-  {...fixtures.party,id:'old-party',status:'defeat',encounters_won:4,journey:{aura:{id:'solo'}}},
+  {...fixtures.party,id:'old-party',status:'defeat',encounters_won:4,journey:{aura:{id:'solo'},challenge_code:'U1-SAVED'}},
   {...fixtures.party,id:'missing',status:'abandoned',encounters_won:2,
     characters:[fixtures.party.characters[0],{...fixtures.party.characters[1],source_template_id:'removed'}]},
   {...fixtures.party,id:'missing-hero',status:'defeat',encounters_won:1,
@@ -54,6 +54,53 @@ async function repeatRun(id: string) {
  const entry = container.querySelector(`[href="/roguelike/${id}"]`)!.closest('.roguelike-run-entry')!;
  await act(async () => [...entry.querySelectorAll('button')].find(row => row.textContent === 'Повторить состав')!.click());
 }
+async function click(label:string) {
+ const button=[...container.querySelectorAll('button')].find(row=>row.textContent===label)!;
+ await act(async()=>button.click());
+}
+
+it('keeps challenge conditions independent from selected personal heroes and custom names',async()=>{
+ await repeatRun('urvin-win');
+ await click('Создать испытание');
+ expect(container.querySelector('.run-party-selection')).toBeNull();
+ await click('Высокая');
+ await click('Начать испытание · 1');
+ expect(roguelikeApi.create).toHaveBeenCalledExactlyOnceWith([],{mode:'urvin',difficulty:'hard',challenge:true,aura_id:'welcome',templates:[{template_id:'preset',name:'Мечник'}]});
+});
+
+it('previews shared conditions, clears stale previews, then starts by code alone',async()=>{
+ await repeatRun('urvin-win');
+ await click('По коду');
+ const input=container.querySelector<HTMLInputElement>('[aria-label="Код испытания"]')!;
+ const type=async(value:string)=>act(async()=>{
+   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,value);
+   input.dispatchEvent(new Event('input',{bubbles:true}));
+ });
+ await type('U1-ABC');
+ await click('Проверить код');
+ expect(container.querySelector('.urvin-recipe')?.textContent).toContain('Высокая сложность');
+ expect(roguelikeApi.create).not.toHaveBeenCalled();
+ await type('U1-ABD');
+ expect(container.querySelector('.urvin-recipe')).toBeNull();
+ await type('U1-ABC');
+ await click('Проверить код');
+ await click('Начать испытание');
+ expect(roguelikeApi.create).toHaveBeenCalledExactlyOnceWith([],{mode:'urvin',challenge_code:'U1-ABC'});
+});
+
+it('restores a code from history even if the player edited the same entry before',async()=>{
+ await click('Пройти по коду');
+ const input=()=>container.querySelector<HTMLInputElement>('[aria-label="Код испытания"]')!;
+ expect(input().value).toBe('U1-SAVED');
+ await act(async()=>{
+   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input(),'U1-EDITED');
+   input().dispatchEvent(new Event('input',{bubbles:true}));
+ });
+ expect(input().value).toBe('U1-EDITED');
+ await click('Пройти по коду');
+ expect(input().value).toBe('U1-SAVED');
+ expect(roguelikeApi.create).not.toHaveBeenCalled();
+});
 
 it('keeps ongoing runs outside the filtered history and counts only saved results', async () => {
  const history = container.querySelector('.run-history')!;

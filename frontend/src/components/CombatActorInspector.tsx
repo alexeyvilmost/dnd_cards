@@ -77,6 +77,10 @@ export default function CombatActorInspector({
     }
   }
   const effectGroups = groupActiveEffectsForDisplay(actor.runtime.activeEffects);
+  const phases = (actor.passives ?? []).flatMap(rule =>
+    typeof rule.healthPhaseThreshold === 'number' && typeof rule.name === 'string' && typeof rule.id === 'string'
+      ? [{id: rule.id, name: rule.name, hp: Math.floor(rule.healthPhaseThreshold * actor.runtime.hp.max),
+          fired: actor.runtime.firedByPeriod?.encounter?.includes(rule.id)}] : []);
   const grappleStatuses = combatGrappleStatusRows(state.world, actorId);
   const baseSpeed = Number(actor.character.characterSpeed ?? actor.character.baseSpeed ?? 0);
   const effectiveSpeed = effectiveCombatActorSpeedFt(state, actorId);
@@ -122,6 +126,16 @@ export default function CombatActorInspector({
           })}
         </div>
       </section>
+
+      {phases.length > 0 && <section>
+        <h3>Фазы боя</h3>
+        <dl className="combat-actor-inspector__defenses">
+          {phases.map(phase => <div key={phase.id}>
+            <dt>{phase.name}</dt>
+            <dd>{phase.fired ? 'Сработала' : `≤ ${phase.hp} хитов`}</dd>
+          </div>)}
+        </dl>
+      </section>}
 
       <section>
         <h3>Состояния</h3>

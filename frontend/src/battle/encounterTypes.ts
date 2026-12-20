@@ -52,6 +52,8 @@ export interface Combatant {
   isMonster?: boolean;
   characterId?: string;
   ownerUserId?: string;
+  controllerUserId?: string | null;
+  controlSource?: 'manual-v1' | null;
   ac?: number;
   maxHp: number;
   hp: number;
@@ -78,6 +80,15 @@ export interface Encounter {
   member_user_ids?: string[];
   state: EncounterState;
   seq: number;
+}
+
+/** Availability only. The server verifies each patch against current
+ * membership, sheet ownership and GM-issued delegations under lock. */
+export function canPatchCombatant(actor: Combatant, userId: string | undefined, gm: boolean): boolean {
+  if (gm) return true;
+  if (!userId) return false;
+  return actor.characterId ? actor.ownerUserId === userId
+    : actor.controlSource === 'manual-v1' && actor.controllerUserId === userId;
 }
 
 /** Запись журнала боя: message — строка для общего журнала; targetCharacterId+payload —
@@ -127,9 +138,13 @@ export function applyEncounterEvent(state: EncounterState, ev: EncounterEvent): 
     combatants = combatants.filter((c) => !rm.has(c.actorId));
   }
   if (ev.patches?.length) {
+    const changes = new Map<string, Record<string, unknown>>();
+    for (const patch of ev.patches) {
+      changes.set(patch.actor_id, { ...changes.get(patch.actor_id), ...patch.set });
+    }
     combatants = combatants.map((c) => {
-      const p = ev.patches!.find((x) => x.actor_id === c.actorId);
-      return p ? ({ ...c, ...(p.set ?? {}) } as Combatant) : c;
+      const set = changes.get(c.actorId);
+      return set ? { ...c, ...set } : c;
     });
   }
   if (ev.add?.length) {

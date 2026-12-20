@@ -176,11 +176,13 @@ export function evaluateCondition(cond: Dict, ctx: EvalContext): boolean {
       return ctx.activeConditions?.has(String(cond.value)) ?? false;
     case 'concentrating':
       return ctx.state?.activeEffects.some((entry) => (entry.mechanics as Dict)?.kind === 'concentration') ?? false;
+    case 'hp_fraction_above':
     case 'hp_fraction_at_most': {
       const threshold = Number(cond.value);
       const hp = ctx.state?.hp;
       return Number.isFinite(threshold) && threshold >= 0 && threshold <= 1
-        && !!hp && hp.max > 0 && hp.current >= 0 && hp.current <= hp.max * threshold;
+        && !!hp && hp.max > 0 && hp.current >= 0
+        && (kind === 'hp_fraction_above' ? hp.current > hp.max * threshold : hp.current <= hp.max * threshold);
     }
     case 'hp_fraction_below': {
       const threshold=Number(cond.value),hp=ctx.state?.hp;

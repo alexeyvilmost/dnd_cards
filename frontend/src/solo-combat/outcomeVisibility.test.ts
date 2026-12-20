@@ -27,4 +27,8 @@ describe('shouldShowSoloCombatOutcome', () => {
   it('shows the result after every combat decision is resolved', () => {
     expect(shouldShowSoloCombatOutcome(completedState)).toBe(true);
   });
+  it.each(['pendingD20Interrupt','pendingAdditionalMovement','pendingCombatAreaTurnContinuation','pendingCombatAreaTriggers'])('holds the result for %s',key=>{
+    expect(shouldShowSoloCombatOutcome({...completedState,[key]:[{}]})).toBe(false);
+    expect(shouldShowSoloCombatOutcome({...completedState,pendingCombatAreaTriggers:[]})).toBe(true);
+  });
 });

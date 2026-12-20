@@ -7,8 +7,8 @@ import type {Card} from '../types';
 import type {RoguelikeRun,RoguelikeCommandType} from '../roguelike/api';
 import {roguelikeApi} from '../roguelike/api';
 import {runCharacters,runCombatURL,runSheetURL,notifyRunUpdated} from '../roguelike/navigation';
-import {useSiteSettings} from '../settings';
-import SheetActionLine from './SheetActionLine';
+import {useInventoryBatch} from '../character/useInventoryBatch';
+import InventoryBatchEditor,{BatchStatus} from './InventoryBatchEditor';
 import './RunPartyCamp.css';
 import HealingPulse from '../audio/HealingPulse';
 import UrvinJourney from './UrvinJourney';
@@ -17,14 +17,41 @@ import {runMoneyCopper} from '../roguelike/money';
 import RunParticipantArmorClass from './RunParticipantArmorClass';
 import { withoutLegacyRunSuffix } from '../character/familiarLabels';
 
-export default function RunPartyCamp({run,onUpdated}:{run:RoguelikeRun;onUpdated:(run:RoguelikeRun)=>void}){
-  const navigate=useNavigate(),settings=useSiteSettings();
+type PartyCampProps={run:RoguelikeRun;onUpdated:(run:RoguelikeRun)=>void};
+export default function RunPartyCamp(props:PartyCampProps){
+  return <PartyCamp key={props.run.user_id+':'+props.run.id} {...props}/>;
+}
+function PartyCamp({run,onUpdated}:PartyCampProps){
+  const navigate=useNavigate();
   const location=useLocation();
   const members=runCharacters(run),camp=run.phase==='camp'&&run.status==='active';
-  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [commandBusy,setBusy]=useState(false),[error,setError]=useState('');
   const [from,setFrom]=useState(run.character_id),[to,setTo]=useState(members[1]?.id??'');
-  const [cards,setCards]=useState<Card[]>([]),[item,setItem]=useState(''),[qty,setQty]=useState(1);
+  const [cards,setCards]=useState<Card[]>([]);
   const [transferOpen,setTransferOpen]=useState(false);
+  const [transferred,setTransferred]=useState('');
+  const refresh=async()=>{
+    onUpdated(await roguelikeApi.get(run.id));notifyRunUpdated();
+  };
+  const transfer=useInventoryBatch({
+    operation:'transfer',owner:run.user_id,scope:run.id,
+    commit:async request=>{
+      if(request.operation!=='transfer'||request.runId!==run.id||request.runRevision==null)throw Error('Проверьте забег');
+      return roguelikeApi.command(run.id,request.runRevision,'transfer_item',{
+        from_character_id:request.actorId,to_character_id:request.recipientId,lines:request.lines,
+        expected_runtime_revision:request.expectedRevision,expected_recipient_revision:request.recipientRevision,
+      },request.commandId);
+    },
+    accept:async(_,request)=>{
+      await refresh();
+      if(request.operation==='transfer'){
+        const receiver=members.find(member=>member.id===request.recipientId);
+        setTransferred(`Передано предметов — ${request.lines.reduce((sum,row)=>sum+row.quantity,0)}. Получатель — ${withoutLegacyRunSuffix(receiver?.name??'участник группы')}.`);
+      }
+    },
+    refresh,
+  });
+  const busy=commandBusy||transfer.busy||!!transfer.pending;
   const [classNames,setClassNames]=useState<Record<string,string>>({});
   useEffect(()=>{
     let active=true;
@@ -34,14 +61,15 @@ export default function RunPartyCamp({run,onUpdated}:{run:RoguelikeRun;onUpdated
     return()=>{active=false};
   },[]);
   const source=members.find(c=>c.id===from),rows=source?.inventory_items?.filter(r=>!r.container_id)??[];
-  const stock=rows.find(r=>r.card_id===item)?.qty??0;
+  const recipient=members.find(c=>c.id===to);
+  const sourceIds=rows.map(row=>row.card_id).sort().join(',');
   useEffect(()=>{
     if(!transferOpen)return;
-    let active=true;setItem('');setQty(1);
-    void Promise.all([...new Set(rows.map(r=>r.card_id))].map(id=>cardsApi.getCard(id))).then(next=>{if(active)setCards(next);})
+    let active=true;setCards([]);
+    void Promise.all(sourceIds?sourceIds.split(',').map(id=>cardsApi.getCard(id)):[]).then(next=>{if(active)setCards(next);})
       .catch(()=>{if(active)setError('Не удалось загрузить предметы');});
     return()=>{active=false};
-  },[from,run.revision,transferOpen]);
+  },[from,sourceIds,transferOpen]);
   const command=async(type:RoguelikeCommandType,payload:Record<string,unknown>={})=>{
     if(busy)return;setBusy(true);setError('');
     try{
@@ -61,6 +89,8 @@ export default function RunPartyCamp({run,onUpdated}:{run:RoguelikeRun;onUpdated
       <div className="roguelike-wallet"><strong>{formatCopper(runMoneyCopper(run))}</strong><span>в общем кошельке</span><strong>{run.supplies}</strong><span>комплектов припасов</span></div>
     </header>
     {error&&<p role="alert" className="roguelike-error">{error}</p>}
+    {transferred&&<p role="status">{transferred}</p>}
+    <BatchStatus error={transfer.error} pending={!!transfer.pending} busy={commandBusy||transfer.busy} onRetry={()=>void transfer.send()}/>
     {run.mode==='urvin'&&run.journey&&<UrvinJourney run={run} busy={busy} command={command}/>}
     <div className="run-party-controls">
       {camp?<>
@@ -91,13 +121,26 @@ export default function RunPartyCamp({run,onUpdated}:{run:RoguelikeRun;onUpdated
     </section>
     {camp&&transferOpen&&<section className="run-party-transfer" aria-label="Передача предметов">
       <h2>Из рюкзака в рюкзак</h2><p>Экипированные, настроенные и связанные предметы сначала нужно освободить. Содержимое контейнера не передаётся вместе с ним.</p>
-      <div className="run-party-transfer-fields"><label>Отправитель<select value={from} onChange={e=>setFrom(e.target.value)}>{members.map(c=><option key={c.id} value={c.id}>{withoutLegacyRunSuffix(c.name)}</option>)}</select></label>
-        <label>Получатель<select value={to} onChange={e=>setTo(e.target.value)}><option value="">Выберите участника</option>{members.filter(c=>c.id!==from).map(c=><option key={c.id} value={c.id}>{withoutLegacyRunSuffix(c.name)}</option>)}</select></label>
+      <div className="run-party-transfer-fields"><label>Отправитель<select disabled={busy} value={from} onChange={e=>{
+        const next=e.target.value;
+        if(next===to)setTo(from);
+        setFrom(next);setTransferred('');
+      }}>{members.map(c=><option key={c.id} value={c.id}>{withoutLegacyRunSuffix(c.name)}</option>)}</select></label>
+        <label>Получатель<select disabled={busy} value={to} onChange={e=>setTo(e.target.value)}><option value="">Выберите участника</option>{members.filter(c=>c.id!==from).map(c=><option key={c.id} value={c.id}>{withoutLegacyRunSuffix(c.name)}</option>)}</select></label>
       </div>
-      <div className="cs-action-tiles run-party-transfer-items">{cards.map(card=><SheetActionLine key={card.id} itemRef={card} name={card.name} imageUrl={card.image_url} variant={settings.entityDisplay.items} selected={item===card.id}
-        detail={`В рюкзаке: ${rows.find(r=>r.card_id===card.id)?.qty??0}`} onActivate={()=>{setItem(card.id);setQty(1)}}/>)}{!cards.length&&<p>Рюкзак пуст</p>}</div>
-      <label>Количество <input aria-label="Количество для передачи" type="number" min={1} max={stock} value={qty} onChange={e=>setQty(Number(e.target.value))}/></label>
-      <button className="roguelike-primary" disabled={busy||!item||!to||from===to||!Number.isInteger(qty)||qty<1||qty>stock} onClick={()=>void command('transfer_item',{from_character_id:from,to_character_id:to,card_id:item,quantity:qty})}>Передать</button>
+      {source&&<InventoryBatchEditor key={`${from}:${to}:${source.runtime_revision}:${recipient?.runtime_revision}:${run.revision}`}
+        action="Передать выбранное" disabled={busy}
+        rows={cards.map(card=>({card,quantity:rows.find(row=>row.card_id===card.id)?.qty??0,
+          reason:source.inventory_items?.some(row=>row.container_id===card.id)?'Сначала освободите контейнер':
+            (source.turn_state?.attuned_ids as string[]|undefined)?.includes(card.id)?'Сначала прекратите настройку':undefined}))}
+        validate={()=>!recipient||recipient.id===from?'Выберите получателя':
+          source.runtime_revision==null||recipient.runtime_revision==null?'Обновите список участников':null}
+        onConfirm={lines=>{
+          if(!recipient||recipient.runtime_revision==null||source.runtime_revision==null||busy)return;
+          setTransferred('');setError('');
+          void transfer.send({operation:'transfer',runId:run.id,runRevision:run.revision,actorId:from,
+            expectedRevision:source.runtime_revision,recipientId:recipient.id,recipientRevision:recipient.runtime_revision,lines});
+        }}/>}
     </section>}
   </main>;
 }

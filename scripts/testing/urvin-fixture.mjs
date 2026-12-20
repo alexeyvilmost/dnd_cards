@@ -41,7 +41,7 @@ export async function withUrvinFixture(stack, work) {
   const query=async text=>JSON.parse((await stack.database.query(text,undefined,{sensitive:true})).trim().split(/\r?\n/).at(-1));
   const owned=async()=>assert.equal(await query("SELECT to_json(current_database()||':'||run_id) FROM test_run_ownership;"),`${context.registry.runId}:${context.registry.runId}`);
   await owned();
-  const sourceFiles=['backend/migrations/materialize_roguelike_monsters_199.go','backend/migrations/urvin_run_273.go','backend/roguelikecontent/urvin.json','frontend/src/solo-combat/data/urvinMaps.json'];
+  const sourceFiles=['backend/migrations/materialize_roguelike_monsters_199.go','backend/migrations/urvin_run_273.go','backend/roguelikecontent/urvin.json','backend/roguelikecontent/urvin_expansion.json','backend/roguelikecontent/urvin_events.json','frontend/src/solo-combat/data/urvinMaps.json'];
   const sourceHashes=Object.fromEntries(await Promise.all(sourceFiles.map(async file=>[file,'sha256:'+createHash('sha256').update(await readFile(path.join(repositoryRoot,file))).digest('hex')])));
   const generated=await execute(resolveTool('go'),['run',path.join(repositoryRoot,'scripts/testing/export-urvin-fixture.go')],{
     cwd:path.join(repositoryRoot,'backend'),env:stack.env,signal:stack.signal});
@@ -80,13 +80,29 @@ export async function withUrvinFixture(stack, work) {
     assert.equal(changed,1,'Merchant fixture lost its setup ownership');settingsChanged=true;
     await writeFile(path.join(context.output,'urvin-fixture.json'),JSON.stringify(manifest,null,2)+'\n');
     const apiFixture={context,mode:seed.mode,manifest,query,owned,itemIds,
-      async arrangeRoom(run,owner,{kind,eventId}={}){
+      async arrangeRoom(run,owner,{kind,eventId,nextKind,historical=false}={}){
         await owned();assertUUID(run.id);assertUUID(owner);assert.equal(run.revision,0,'Only fresh command-free runs may be arranged');
         const journey=structuredClone(run.journey);assert.ok(journey.nodes.length);journey.nodes[0].kind=kind;
-        const rules=structuredClone(seed.mode);rules.event_combat_chance=0;rules.event_elite_chance=0;
-        if(eventId){rules.events=rules.events.filter(row=>row.id===eventId);assert.equal(rules.events.length,1);}
+        if(nextKind)journey.nodes.find(node=>node.id===journey.nodes[0].next[0]).kind=nextKind;
+        // Keep the new pack intact for ordinary scenarios. Historical fixtures
+        // exercise the unexpanded rules frozen by the original release.
+        const rules=historical?structuredClone(seed.mode):await query(`SELECT mode_rules FROM roguelike_runs WHERE id=${sqlLiteral(run.id)} AND user_id=${sqlLiteral(owner)};`);
+        if(historical){
+          assert.equal(run.characters.length,1);assertUUID(run.character_id);
+          journey.aura=rules.auras.find(aura=>aura.id===journey.aura.id);assert.ok(journey.aura);
+        }
+        if(eventId){
+          rules.event_combat_chance=0;rules.event_elite_chance=0;
+          rules.events=rules.events.filter(row=>row.id===eventId);assert.equal(rules.events.length,1);
+        }
         const changed=await query(`WITH changed AS (UPDATE roguelike_runs SET journey=${sqlLiteral(JSON.stringify(journey))}::jsonb,mode_rules=${sqlLiteral(JSON.stringify(rules))}::jsonb WHERE id=${sqlLiteral(run.id)} AND user_id=${sqlLiteral(owner)} AND revision=${run.revision} AND combat_envelope='{}'::jsonb AND journey_private='{}'::jsonb AND NOT EXISTS(SELECT 1 FROM roguelike_command_receipts WHERE run_id=${sqlLiteral(run.id)}) RETURNING id) SELECT to_json(count(*)) FROM changed;`);
         assert.equal(changed,1,'Room fixture refused changed, foreign or already active run');
+        if(historical){
+          const effects=structuredClone(run.character.active_effects);
+          effects.find(effect=>effect.id===journey.aura.id).mechanics=journey.aura.mechanics;
+          const rewound=await query(`WITH changed AS (UPDATE characters_v3 SET active_effects=${sqlLiteral(JSON.stringify(effects))}::jsonb WHERE id=${sqlLiteral(run.character_id)} AND user_id=${sqlLiteral(owner)} AND EXISTS(SELECT 1 FROM roguelike_runs WHERE id=${sqlLiteral(run.id)} AND user_id=${sqlLiteral(owner)} AND character_id=characters_v3.id AND revision=0 AND combat_envelope='{}'::jsonb AND NOT EXISTS(SELECT 1 FROM roguelike_command_receipts WHERE run_id=${sqlLiteral(run.id)})) RETURNING id) SELECT to_json(count(*)) FROM changed;`);
+          assert.equal(rewound,1,'Historical fixture requires a fresh owned run character');
+        }
         return journey.nodes[0].id;
       },
       async withCombatProfile(profile, initialize){

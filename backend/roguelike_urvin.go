@@ -47,12 +47,13 @@ type UrvinCheck struct {
 	DC      int    `json:"dc"`
 }
 type UrvinOutcome struct {
-	Reward      UrvinReward `json:"reward"`
-	Combat      string      `json:"combat,omitempty"`
-	EncounterID string      `json:"encounter_id,omitempty"`
-	Surprise    bool        `json:"surprise,omitempty"`
-	Healing     string      `json:"healing,omitempty"`
-	Damage      string      `json:"damage,omitempty"`
+	Effect      *UrvinEventEffect `json:"effect,omitempty"`
+	Reward      UrvinReward       `json:"reward"`
+	Combat      string            `json:"combat,omitempty"`
+	EncounterID string            `json:"encounter_id,omitempty"`
+	Surprise    bool              `json:"surprise,omitempty"`
+	Healing     string            `json:"healing,omitempty"`
+	Damage      string            `json:"damage,omitempty"`
 }
 type UrvinOption struct {
 	ID          string       `json:"id"`
@@ -76,11 +77,12 @@ type UrvinEncounter struct {
 	MaxLevel int      `json:"max_level"`
 	MapIDs   []string `json:"map_ids"`
 	Monsters []struct {
-		Slug             string  `json:"slug"`
-		Quantity         int     `json:"quantity"`
-		PerMember        bool    `json:"per_member"`
-		PerExtraMember   bool    `json:"per_extra_member"`
-		HPPerExtraMember float64 `json:"hp_per_extra_member"`
+		Slug             string    `json:"slug"`
+		Quantity         int       `json:"quantity"`
+		PerMember        bool      `json:"per_member"`
+		PerExtraMember   bool      `json:"per_extra_member"`
+		HPPerExtraMember float64   `json:"hp_per_extra_member"`
+		Phases           []JSONMap `json:"health_phases,omitempty"`
 	} `json:"monsters"`
 }
 type UrvinDefinition struct {
@@ -122,15 +124,17 @@ type UrvinEventProgress struct {
 	Finished   bool       `json:"finished"`
 }
 type UrvinJourney struct {
-	Version     int                 `json:"version"`
-	Name        string              `json:"name"`
-	Nodes       []UrvinNode         `json:"nodes"`
-	CurrentNode string              `json:"current_node"`
-	Aura        UrvinAura           `json:"aura"`
-	AuraActive  bool                `json:"aura_active"`
-	Event       *UrvinEventProgress `json:"event,omitempty"`
-	Rooms       []UrvinRoom         `json:"rooms"`
-	Stash       []JSONMap           `json:"stash,omitempty"`
+	Difficulty    string              `json:"difficulty,omitempty"`
+	ChallengeCode string              `json:"challenge_code,omitempty"`
+	Version       int                 `json:"version"`
+	Name          string              `json:"name"`
+	Nodes         []UrvinNode         `json:"nodes"`
+	CurrentNode   string              `json:"current_node"`
+	Aura          UrvinAura           `json:"aura"`
+	AuraActive    bool                `json:"aura_active"`
+	Event         *UrvinEventProgress `json:"event,omitempty"`
+	Rooms         []UrvinRoom         `json:"rooms"`
+	Stash         []JSONMap           `json:"stash,omitempty"`
 }
 
 func urvinRules(run *RoguelikeRun) (UrvinDefinition, error) {
@@ -202,6 +206,9 @@ func loadUrvinDefinition(tx *gorm.DB) (UrvinDefinition, error) {
 			return def, err
 		}
 		def.Auras[i].Key = key
+	}
+	if err := injectUrvinExpansion(&def); err != nil {
+		return def, err
 	}
 	return def, nil
 }
@@ -319,6 +326,10 @@ func configureRoguelikeMode(tx *gorm.DB, run *RoguelikeRun, request CreateRoguel
 	}
 	run.JourneyPrivate = JSONMap{}
 	j := UrvinJourney{Version: 1, Name: def.Name, Nodes: generateUrvinRoute(run.RunSeed, def), Aura: *chosen, AuraActive: true, Rooms: def.Rooms}
+	j.Difficulty = request.Difficulty
+	if request.ChallengeCode != "" {
+		j.ChallengeCode = request.ChallengeCode
+	}
 	if err = saveUrvinJourney(run, j); err != nil {
 		return err
 	}
@@ -644,7 +655,8 @@ func startUrvinEncounter(tx *gorm.DB, run *RoguelikeRun, kind string, surprise b
 			if err = tx.Where("slug = ?", entry.Slug).First(&m).Error; err != nil {
 				return err
 			}
-			m.MaxHP = int(math.Ceil(float64(m.MaxHP) * (1 + entry.HPPerExtraMember*float64(roguelikePartySize(run)-1))))
+			m.MaxHP = urvinMonsterHP(int(math.Ceil(float64(m.MaxHP)*(1+entry.HPPerExtraMember*float64(roguelikePartySize(run)-1)))), j.Difficulty)
+			applyEncounterPhases(&m, entry.Phases)
 			xp := 0
 			if m.AI != nil {
 				xp, _ = numberFromJSON((*m.AI)["experience"])
@@ -798,6 +810,7 @@ func rewardUrvinVictory(tx *gorm.DB, run *RoguelikeRun) error {
 	if err = grantUrvinReward(tx, run, reward, "combat"); err != nil {
 		return err
 	}
+	publishRoguelikeStats(run)
 	run.EncountersWon++
 	run.GameClockHours++
 	syncUrvinAura(run)

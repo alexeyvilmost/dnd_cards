@@ -1,0 +1,96 @@
+[
+  {
+    "id": "watchfire",
+    "name": "Пламя на перевале",
+    "description": "У дороги горит сигнальный костёр. В золе блестит серебряная печать дозорного. Старая надпись просит путника оставить дров и не брать чужого.",
+    "options": [
+      {
+        "id": "tend",
+        "name": "Купить дров и поддержать огонь",
+        "cost_gold": 5,
+        "description": "Действующий герой получит +2 к инициативе до долгого отдыха.",
+        "success": {
+          "effect": {
+            "card_number": "urvin-watchfire-ward",
+            "image_url": "/assets/urvin/events/watchfire-ward.svg",
+            "name": "Благословение дозорного",
+            "description": "До долгого отдыха вы получаете +2 к инициативе.",
+            "effect_type": "positive_effect",
+            "mechanics": {
+              "duration": {"type": "until_long_rest"},
+              "stack_id": "urvin-watchfire",
+              "activation": {"mode": "passive"},
+              "effects": [{"resolution": "auto", "result": [{"kind": "modifier", "applies_to": {"roll": "initiative"}, "op": "add", "value": 2}]}]
+            }
+          }
+        }
+      },
+      {
+        "id": "take",
+        "name": "Забрать серебро",
+        "description": "Группа получит 25 золотых. Действующий герой получит −2 к инициативе до долгого отдыха.",
+        "success": {
+          "reward": {"gold": [25,25]},
+          "effect": {
+            "card_number": "urvin-watchfire-curse",
+            "image_url": "/assets/urvin/events/watchfire-curse.svg",
+            "name": "Проклятие дозорного",
+            "description": "До долгого отдыха вы получаете −2 к инициативе.",
+            "effect_type": "negative_effect",
+            "mechanics": {
+              "duration": {"type": "until_long_rest"},
+              "stack_id": "urvin-watchfire",
+              "activation": {"mode": "passive"},
+              "effects": [{"resolution": "auto", "result": [{"kind": "modifier", "applies_to": {"roll": "initiative"}, "op": "add", "value": -2}]}]
+            }
+          }
+        }
+      },
+      {"id":"leave","name":"Пройти мимо","description":"Продолжить путь без награды и последствий.","success":{}}
+    ]
+  },
+  {
+    "id":"echoes",
+    "name":"Шёпот под аркой",
+    "description":"Плющ оплёл каменную арку. Если вслушаться, можно разобрать слова заклинания. Сберечь голос или ответить шёпоту?",
+    "options":[
+      {
+        "id":"answer",
+        "name":"Завершить заклинание",
+        "description":"До долгого отдыха действующий герой получит +1 ко всем спасброскам при успехе или −1 при провале.",
+        "checks":[{"skill":"arcana","ability":"int","dc":12}],
+        "success":{
+          "effect":{
+            "card_number":"urvin-echoes-ward",
+            "image_url":"/assets/urvin/events/echoes-ward.svg",
+            "name":"Благословение арки",
+            "description":"До долгого отдыха вы получаете +1 ко всем спасброскам.",
+            "effect_type":"positive_effect",
+            "mechanics":{
+              "duration":{"type":"until_long_rest"},
+              "stack_id":"urvin-echoes",
+              "activation":{"mode":"passive"},
+              "effects":[{"resolution":"auto","result":[{"kind":"modifier","applies_to":{"roll":"saving_throw"},"op":"add","value":1}]}]
+            }
+          }
+        },
+        "failure":{
+          "effect":{
+            "card_number":"urvin-echoes-curse",
+            "image_url":"/assets/urvin/events/echoes-curse.svg",
+            "name":"Проклятие арки",
+            "description":"До долгого отдыха вы получаете −1 ко всем спасброскам.",
+            "effect_type":"negative_effect",
+            "mechanics":{
+              "duration":{"type":"until_long_rest"},
+              "stack_id":"urvin-echoes",
+              "activation":{"mode":"passive"},
+              "effects":[{"resolution":"auto","result":[{"kind":"modifier","applies_to":{"roll":"saving_throw"},"op":"add","value":-1}]}]
+            }
+          }
+        }
+      },
+      {"id":"leave","name":"Обойти арку","description":"Продолжить путь без последствий.","success":{}}
+    ]
+  }
+]

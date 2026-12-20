@@ -1,3 +1,4 @@
+import { newRequestId } from '../api/requestId';
 import { useMemo, useRef, useState, type PointerEvent } from 'react';
 import { Crosshair, MapPin as PinIcon, Minus, Plus, X, EyeOff, Palette, Pencil, Trash2 } from 'lucide-react';
 import { campaignsApi } from './api';
@@ -32,7 +33,7 @@ export default function MapCanvas({ file, files, scope, editing, editable, onEdi
   function update(id: string, patch: Partial<MapPin>) { onChange(pins.map(pin => pin.id === id ? { ...pin, ...patch } : pin)); }
   function add(x: number, y: number) {
     if (!editable || pins.length >= 500) return;
-    const pin: MapPin = { id: crypto.randomUUID(), x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)), name: 'Новое место', icon: 'pin', color: 'sand', text: '', target: null, hidden: false };
+    const pin: MapPin = { id: newRequestId(), x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)), name: 'Новое место', icon: 'pin', color: 'sand', text: '', target: null, hidden: false };
     onEdit(); onChange([...pins, pin]); setSelected(pin.id); setPlacing(false);
   }
   function decorate(id: string) { onEdit(); setSelected(id); setAppearance(id); }

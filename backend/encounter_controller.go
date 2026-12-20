@@ -93,6 +93,11 @@ func opPayload(req ApplyRequest) JSONMap {
 	// expected_seq is command precondition metadata, not part of the replayable
 	// encounter operation delivered over SSE.
 	delete(m, "expected_seq")
+	delete(m, "command_id")
+	delete(m, "assign_creature")
+	delete(m, "revoke_user_id")
+	delete(m, "decision")
+	delete(m, "sheet")
 	return m
 }
 
@@ -273,6 +278,11 @@ func stateOfEncounter(enc *Encounter) map[string]interface{} {
 }
 
 func writeEncounterError(c *gin.Context, err error, fallback string) {
+	var runtimeConflict *characterRuntimeCommandError
+	if errors.As(err, &runtimeConflict) {
+		writeCharacterRuntimeCommandError(c, err)
+		return
+	}
 	var validationErr *characterEventValidationError
 	if errors.As(err, &validationErr) {
 		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_event", gin.H{"error": "неверное событие журнала", "details": validationErr.Error()})
@@ -419,6 +429,10 @@ func (ec *EncounterController) List(c *gin.Context) {
 		writeEncounterError(c, err, "Не удалось загрузить список боёв.")
 		return
 	}
+	if err := projectEncounterStates(ec.db.WithContext(c.Request.Context()), userID, encs); err != nil {
+		writeEncounterError(c, err, "Не удалось загрузить список боёв.")
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"encounters": encs})
 }
 
@@ -433,7 +447,12 @@ func (ec *EncounterController) Get(c *gin.Context) {
 		writeEncounterError(c, err, "Не удалось загрузить бой.")
 		return
 	}
-	if _, ok := requireEncounterParticipant(c, &enc); !ok {
+	viewer, ok := requireEncounterParticipant(c, &enc)
+	if !ok {
+		return
+	}
+	if err := projectEncounterStates(ec.db.WithContext(c.Request.Context()), viewer, []Encounter{enc}); err != nil {
+		writeEncounterError(c, err, "Не удалось загрузить бой.")
 		return
 	}
 	c.JSON(http.StatusOK, enc)
@@ -523,7 +542,8 @@ func (ec *EncounterController) Events(c *gin.Context) {
 		writeEncounterError(c, err, "Не удалось загрузить бой.")
 		return
 	}
-	if _, ok := requireEncounterParticipant(c, &enc); !ok {
+	viewer, ok := requireEncounterParticipant(c, &enc)
+	if !ok {
 		return
 	}
 	var events []EncounterEvent
@@ -533,6 +553,17 @@ func (ec *EncounterController) Events(c *gin.Context) {
 	}
 	for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
 		events[i], events[j] = events[j], events[i]
+	}
+	if err := ec.db.WithContext(c.Request.Context()).Select("owner_user_id", "member_user_ids").First(&enc, "id = ?", id).Error; err != nil {
+		writeEncounterError(c, err, "Не удалось проверить доступ.")
+		return
+	}
+	if !isEncounterParticipant(&enc, viewer) {
+		writeGameplayError(c, http.StatusForbidden, "encounter_forbidden", gin.H{"error": "нет доступа к этому бою"})
+		return
+	}
+	for _, event := range events {
+		projectEncounterEvent(event.Payload, viewer, viewer == enc.OwnerUserID)
 	}
 	c.JSON(http.StatusOK, gin.H{"events": events})
 }
@@ -564,7 +595,7 @@ func (ec *EncounterController) IssueInvite(c *gin.Context) {
 		writeGameplayError(c, http.StatusServiceUnavailable, "encounter_invite_unavailable", gin.H{"error": "приглашения в бой не настроены"})
 		return
 	}
-	token, expiresAt, err := ec.inviteService.Issue(enc.ID, enc.OwnerUserID)
+	token, expiresAt, err := ec.inviteService.issueGeneration(enc.ID, enc.OwnerUserID, inviteGeneration(&enc))
 	if err != nil {
 		if errors.Is(err, ErrEncounterInviteNotConfigured) {
 			writeGameplayError(c, http.StatusServiceUnavailable, "encounter_invite_unavailable", gin.H{"error": "приглашения в бой не настроены"})
@@ -629,9 +660,14 @@ func (ec *EncounterController) Join(c *gin.Context) {
 			if err := tx.Model(&Encounter{}).Where("id = ?", enc.ID).Update("member_user_ids", members).Error; err != nil {
 				return err
 			}
+			if ec.hub != nil {
+				if err := ec.hub.notify(tx, id.String(), 0); err != nil {
+					return err
+				}
+			}
 		}
 		result = enc
-		return nil
+		return projectEncounterStates(tx, userID, []Encounter{enc})
 	})
 	if txErr != nil {
 		writeEncounterError(c, txErr, "не удалось присоединиться к бою")
@@ -645,14 +681,36 @@ func (ec *EncounterController) Join(c *gin.Context) {
 // а добавить/убрать персонажа может его реальный контроллер. После проверки операция
 // бампит seq, персистит state, пишет событие и рассылает его через pg_notify → SSE.
 func (ec *EncounterController) Apply(c *gin.Context) {
+	ec.apply(c, false)
+}
+
+func (ec *EncounterController) ApplyOnce(c *gin.Context) {
+	ec.apply(c, true)
+}
+
+func (ec *EncounterController) apply(c *gin.Context, keyed bool) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_id", gin.H{"error": "неверный id"})
 		return
 	}
 	var req ApplyRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if keyed {
+		var raw []byte
+		raw, err = c.GetRawData()
+		if err == nil {
+			err = decodeEncounterCommand(raw, &req)
+		}
+	} else {
+		err = c.ShouldBindJSON(&req)
+	}
+	if err != nil {
 		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_operation", gin.H{"error": "неверные данные"})
+		return
+	}
+	if (keyed && (req.CommandID == nil || req.CommandID.Version() != 4 || req.CommandID.Variant() != uuid.RFC4122)) ||
+		(!keyed && (req.CommandID != nil || req.RevokeUserID != nil || req.AssignCreature != nil || req.Decision != nil || req.Sheet != nil)) {
+		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_command", gin.H{"error": "Проверьте код команды и адрес запроса."})
 		return
 	}
 	if req.ExpectedSeq == nil {
@@ -675,6 +733,8 @@ func (ec *EncounterController) Apply(c *gin.Context) {
 
 	var newState JSONMap
 	var newSeq int64
+	var replaySeq int64
+	var sheet *CharacterV3
 	changed := map[string]map[string]bool{}
 	characterOwners := map[string]uuid.UUID{}
 	journalCharacters := map[string]uuid.UUID{}
@@ -686,6 +746,26 @@ func (ec *EncounterController) Apply(c *gin.Context) {
 		}
 		if !isEncounterParticipant(&enc, caller) {
 			return &encounterAccessError{Status: http.StatusForbidden, Message: "нет доступа к этому бою"}
+		}
+		var hash string
+		if keyed {
+			var e error
+			hash, replaySeq, e = encounterReceipt(tx, caller, id, req)
+			if e != nil {
+				return e
+			}
+			if replaySeq > 0 {
+				if req.Sheet != nil {
+					sheet, e = readEncounterSheet(tx, id, caller, req.Sheet)
+					if e != nil {
+						return e
+					}
+				}
+				newState = stateOfEncounter(&enc)
+				newSeq = enc.Seq
+				enc.State = &newState
+				return projectEncounterStates(tx, caller, []Encounter{enc})
+			}
 		}
 		if enc.Seq != *req.ExpectedSeq {
 			return &encounterAccessError{
@@ -747,8 +827,26 @@ func (ec *EncounterController) Apply(c *gin.Context) {
 		if accessErr := validateEncounterApplyPolicy(&enc, caller, actors, addedControllers, req); accessErr != nil {
 			return accessErr
 		}
+		for _, characterID := range addedCharacterIDs {
+			ch := characters[characterID]
+			if ch.CharacterType == "dungeon_crawl" || characterSaleCombatActive(ch.TurnState) {
+				return &encounterAccessError{Status: http.StatusConflict, Message: "Нельзя перенести на общую доску персонажа забега или другого активного боя."}
+			}
+		}
 
 		normalizedReq := normalizeEncounterAdds(req, characters)
+		if err := applyEncounterSheet(tx, id, caller, actors, characters, normalizedReq, canManageEntityTags(c)); err != nil {
+			return err
+		}
+		if err := resolveEncounterDecision(tx, caller, combatants, actors, characters, &normalizedReq); err != nil {
+			return err
+		}
+		if err := expandEncounterControl(&enc, caller, state, actors, &normalizedReq); err != nil {
+			return err
+		}
+		if err := normalizeEncounterTurn(state, combatants, &normalizedReq); err != nil {
+			return err
+		}
 		before := characterIDsInState(state)
 		newState = JSONMap(applyOps(state, normalizedReq))
 		after := characterIDsInState(newState)
@@ -792,6 +890,7 @@ func (ec *EncounterController) Apply(c *gin.Context) {
 		enc.State = &newState
 		enc.Seq = newSeq
 		payload := opPayload(normalizedReq)
+		pinEncounterReaders(payload, normalizedReq, actors)
 		event := EncounterEvent{EncounterID: id, Seq: newSeq, Payload: &payload}
 		if err := tx.Save(&enc).Error; err != nil {
 			return err
@@ -838,12 +937,35 @@ func (ec *EncounterController) Apply(c *gin.Context) {
 		if err := syncCombatantsToCharacters(tx, newState, changed, characterOwners); err != nil {
 			return err
 		}
+		if req.Sheet != nil {
+			sheet, err = readEncounterSheet(tx, id, caller, req.Sheet)
+			if err != nil {
+				return err
+			}
+			if sheet.RuntimeRevision != *req.Sheet.Patch.ExpectedRuntimeRevision+1 {
+				return errors.New("encounter sheet revision was not advanced exactly once")
+			}
+		}
 		if err := writeCharacterJournal(tx, req.Log, journalCharacters); err != nil {
+			return err
+		}
+		if keyed {
+			if err := tx.Create(&CharacterRuntimeCommandRecord{
+				UserID: caller, CommandID: *req.CommandID, RequestHash: hash,
+				RulesetRef: JSONMap{"operation": "encounter-apply"}, Response: JSONMap{"encounter_id": id.String(), "seq": newSeq},
+			}).Error; err != nil {
+				return err
+			}
+		}
+		if err := projectEncounterStates(tx, caller, []Encounter{enc}); err != nil {
 			return err
 		}
 		// PostgreSQL delivers NOTIFY only after commit. A server crash between
 		// commit and the HTTP response must not strand the other participants.
 		if ec.hub != nil {
+			if req.RevokeUserID != nil {
+				return ec.hub.notify(tx, id.String(), 0)
+			}
 			return ec.hub.notify(tx, id.String(), newSeq)
 		}
 		return nil
@@ -852,7 +974,18 @@ func (ec *EncounterController) Apply(c *gin.Context) {
 		writeEncounterError(c, txErr, "не удалось применить операцию")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"seq": newSeq, "state": &newState})
+	response := gin.H{"seq": newSeq, "state": &newState}
+	if sheet != nil {
+		response["character"] = sheet
+	}
+	if keyed {
+		response["replayed"] = replaySeq > 0
+		response["committed_seq"] = newSeq
+		if replaySeq > 0 {
+			response["committed_seq"] = replaySeq
+		}
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // Stream — SSE-поток изменений боя. ?since=<seq> — реплей пропущенного (докачка), затем live.
@@ -868,7 +1001,8 @@ func (ec *EncounterController) Stream(c *gin.Context) {
 		writeEncounterError(c, err, "Не удалось загрузить бой.")
 		return
 	}
-	if _, ok := requireEncounterParticipant(c, &enc); !ok {
+	viewer, ok := requireEncounterParticipant(c, &enc)
+	if !ok {
 		return
 	}
 
@@ -896,6 +1030,16 @@ func (ec *EncounterController) Stream(c *gin.Context) {
 		writeGameplayError(c, http.StatusInternalServerError, "encounter_replay_failed", gin.H{"error": "Не удалось загрузить историю боя."})
 		return
 	}
+	canRead := func() bool {
+		var current Encounter
+		return ec.db.WithContext(c.Request.Context()).Select("owner_user_id", "member_user_ids").First(&current, "id = ?", id).Error == nil && isEncounterParticipant(&current, viewer)
+	}
+	// A revoke can commit between the initial membership check and subscribe.
+	// Recheck after reading history and before sending any live event.
+	if !canRead() {
+		writeGameplayError(c, http.StatusServiceUnavailable, "encounter_access_check", gin.H{"error": "Переподключитесь к бою."})
+		return
+	}
 	w := c.Writer
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -908,6 +1052,7 @@ func (ec *EncounterController) Stream(c *gin.Context) {
 		return
 	}
 	for _, e := range events {
+		projectEncounterEvent(e.Payload, viewer, viewer == enc.OwnerUserID)
 		if _, err := w.Write(sseBytes(e.Seq, e.Payload)); err != nil {
 			return
 		}
@@ -925,11 +1070,19 @@ func (ec *EncounterController) Stream(c *gin.Context) {
 			if !ok {
 				return
 			}
-			if _, err := w.Write(data); err != nil {
+			var ev EncounterEvent
+			if !canRead() || json.Unmarshal(data, &ev) != nil {
+				return
+			}
+			projectEncounterEvent(ev.Payload, viewer, viewer == enc.OwnerUserID)
+			if _, err := w.Write(sseBytes(ev.Seq, ev.Payload)); err != nil {
 				return
 			}
 			w.Flush()
 		case <-ping.C:
+			if !canRead() {
+				return
+			}
 			if _, err := w.Write([]byte(": ping\n\n")); err != nil {
 				return
 			}
@@ -1051,7 +1204,10 @@ func (h *EncounterHub) StartListener(db *gorm.DB) {
 }
 
 func (h *EncounterHub) listenLoop(db *gorm.DB) error {
-	ctx := context.Background()
+	return h.listenLoopContext(context.Background(), db)
+}
+
+func (h *EncounterHub) listenLoopContext(ctx context.Context, db *gorm.DB) error {
 	conn, err := pgx.Connect(ctx, h.dsn)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
@@ -1085,6 +1241,11 @@ func (h *EncounterHub) listenLoop(db *gorm.DB) error {
 			h.reconnectReaders(msg.EncounterID)
 			continue
 		}
-		h.publishLocal(msg.EncounterID, sseBytes(ev.Seq, ev.Payload))
+		data, err := json.Marshal(ev)
+		if err != nil {
+			h.reconnectReaders(msg.EncounterID)
+			continue
+		}
+		h.publishLocal(msg.EncounterID, data)
 	}
 }

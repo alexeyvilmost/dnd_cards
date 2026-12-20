@@ -3,11 +3,12 @@ import {checkUrvinAcceptance as runAcceptance} from '../testing/urvin-acceptance
 
 export const requiredUrvinChecks=[
   'aura-phoenix','aura-restoration','aura-ferocity','aura-wealth','aura-solitude',
-  'wealth-once','source-independent-copies','peer-ownership','route-and-room-gates','route-combat-reload-retry',
+  'wealth-once','source-independent-copies','peer-ownership','shared-challenge-isolated-heroes','route-and-room-gates','route-combat-reload-retry',
   'treasure-xp-loot-once','shop-buy-once-and-close','pass-canonical-rest-once','camp-canonical-rest-once',
   'elite-original-guardian-compiles','elite-actual-victory-reward-retry','boss-original-guardian-compiles','boss-actual-victory-reward-retry',
-  'event-sleeping-goblins-quiet','event-sleeping-goblins-force','event-drowned-purse-recover','event-wayside-healer-help',
-  'event-sealed-shrine-ritual','event-broken-bridge-balance','event-broken-bridge-repair','ambush-checkpoint-defeat-retry','source-sheets-unchanged',
+  'legacy-frozen-room-and-aura','event-party-actor-and-long-rest',
+  'event-watchfire-tend','event-watchfire-take','event-sleeping-goblins-quiet','event-sleeping-goblins-force','event-drowned-purse-recover','event-wayside-healer-help',
+  'event-sealed-shrine-ritual','event-broken-bridge-balance','event-broken-bridge-repair','event-echoes-answer','ambush-checkpoint-defeat-retry','source-sheets-unchanged',
 ];
 export function verifyUrvinReport(report,runId){
   assert.equal(report?.schemaVersion,1);assert.equal(report.status,'passed');assert.equal(report.execution,'native-owned-api');assert.equal(report.part,'all');

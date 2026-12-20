@@ -30,6 +30,22 @@ describe('combat actor inspector defenses', () => {
     expect(collectCombatDefenses([{ description: 'Иммунитет к огню' }])).toEqual([]);
   });
 
+  it('uses the frozen phase thresholds and fired markers, including after healing', () => {
+    const actor = {
+      name: 'Страж', ac: 14, character: {abilityMods: {}, baseSpeed: 30}, capabilities: {actionIds: []},
+      passives: [{name: 'Осколки', id: 'phase-a', healthPhaseThreshold: .6},
+        {name: 'Последний рубеж', id: 'phase-b', healthPhaseThreshold: .25}],
+      runtime: {hp: {current: 60, max: 67, temp: 0}, activeEffects: [], inventory: [], equipment: {},
+        resources: {}, maxResources: {}, firedByPeriod: {encounter: ['phase-a']}},
+    };
+    const state = {world: {actors: {actor}, grapples: {}}, actorPresentation: {}, tokens: {}, catalogActions: []
+    } as unknown as Parameters<typeof CombatActorInspector>[0]['state'];
+    const html = renderToStaticMarkup(createElement(CombatActorInspector, {state, actorId: 'actor', onClose: () => {}}));
+    expect(html).toContain('Сработала');
+    expect(html).toContain('≤ 16 хитов');
+    expect(html).not.toContain('≤ 40 хитов');
+  });
+
   it('renders Ray of Sickness condition rules, source, and duration on the mounted monster inspector', () => {
     const state = {
       world: {

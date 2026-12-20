@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {writeFile} from 'node:fs/promises';
+import {readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {withUrvinFixture, urvinHash, sqlLiteral, assertUUID} from './urvin-fixture.mjs';
 import {createScenarioAPI} from '../performance/scenarios.mjs';
@@ -31,7 +31,15 @@ export async function checkUrvinAcceptance(stack,{part='all'}={}){
     const offeredMode=(await api('GET','/roguelike/runs/modes')).mode;
     assert.equal(offeredMode.auras.length,5);
     const auraRules=rows=>rows.map(({id,key,mechanics})=>({id,key,mechanics}));
-    same(auraRules(offeredMode.auras),auraRules(mode.auras),'Public aura mechanics differ from installed declarations');
+    const pack=JSON.parse(await readFile(new URL('../../backend/roguelikecontent/urvin_expansion.json',import.meta.url),'utf8'));
+    const expectedAuras=structuredClone(mode.auras);
+    for (const {aura,description,modifier} of pack.synergies) {
+      const target=expectedAuras.find(row=>row.key===aura);
+      assert.ok(target, 'Unknown aura in encounter pack');
+      target.mechanics.equipment_synergy=description;
+      target.mechanics.effects.push({resolution:'auto',result:[{...modifier,requires_context:true}]});
+    }
+    same(auraRules(offeredMode.auras),auraRules(expectedAuras),'Public aura mechanics differ from installed declarations and expansion');
     const catalog=(await api('GET','/character-templates')).templates;
     assert.ok(catalog.length>=3,'Canonical template catalog is incomplete');
     const sourceSnapshots=new Map(),created=[];
@@ -69,9 +77,9 @@ export async function checkUrvinAcceptance(stack,{part='all'}={}){
       for(const key of ['mode_rules','journey_private','run_seed','checkpoint','combat_envelope'])assert.ok(!(key in run),'Private run data leaked');
       return connected(run);
     }
-    async function room(kind,eventId,{auraKey='ferocity',preset='line'}={}){
-      const run=await create({auraKey,preset});
-      const nodeId=await fixture.arrangeRoom(run.run,client.user.id,{kind,eventId});
+    async function room(kind,eventId,{auraKey='ferocity',preset='line',sources,nextKind,historical=false}={}){
+      const run=await create({auraKey,preset,sources});
+      const nodeId=await fixture.arrangeRoom(run.run,client.user.id,{kind,eventId,nextKind,historical});
       await run.reload();await run.command('enter_room',{node_id:nodeId});return run;
     }
     async function finishCombat(run,outcome){
@@ -100,6 +108,7 @@ export async function checkUrvinAcceptance(stack,{part='all'}={}){
         if(aura.key==='solitude')await api('POST','/roguelike/runs',{source_character_ids:[first.id,second.id],mode:'urvin',aura_id:aura.id},400);
         const run=await create({auraKey:aura.key,sources:aura.key==='solitude'?[first]:[first,second]});
         assert.equal(run.run.mode,'urvin');assert.equal(run.run.journey.aura.id,aura.id);assert.equal(run.run.journey.nodes.length,43);
+        same(run.run.journey.aura.mechanics,expectedAuras.find(row=>row.key===aura.key).mechanics,'Starting aura snapshot differs from the offered rules');
         assert.ok(run.run.characters.every(row=>row.active_effects.some(effect=>effect.id===aura.id)));
         auras.push({key:aura.key,run,source:first});mark('aura-'+aura.key,{party:run.run.characters.length});
       }
@@ -109,6 +118,41 @@ export async function checkUrvinAcceptance(stack,{part='all'}={}){
       assert.equal(second.run.source_character_id,first.source.id);assert.equal(classic.run.source_character_id,first.source.id);mark('source-independent-copies');
       const peer=await createScenarioAPI(context,{role:'peer'});
       await peer.request('GET',`/roguelike/runs/${first.run.run.id}`,undefined,{status:404,trace:false});mark('peer-ownership');
+      {
+        const preset=catalog.find(row=>row.preset_key==='archer');
+        const challenge=(await api('POST','/roguelike/runs',{mode:'urvin',challenge:true,difficulty:'hard',
+          aura_id:mode.auras[0].id,templates:[{template_id:preset.id,name:'ignored'}]},201)).run;
+        const code=challenge.journey.challenge_code;
+        assert.match(code,/^U1-[A-Z2-7]+$/);assert.equal(challenge.characters[0].name,preset.name);
+        assert.equal(challenge.journey.difficulty,'hard');
+        const recipe=await peer.request('GET',`/roguelike/runs/challenge?code=${code}`,undefined,{status:200,trace:false});
+        assert.equal(recipe.code,code);assert.deepEqual(recipe.templates,[{template_id:preset.id,name:preset.name}]);
+        const request={mode:'urvin',challenge_code:code};
+        for(const extra of [{difficulty:'easy'},{source_character_ids:[first.source.id]},{aura_id:mode.auras[1].id}]){
+          await api('POST','/roguelike/runs',{...request,...extra},400);
+        }
+        const replay=(await peer.request('POST','/roguelike/runs',request,{status:201,trace:false})).run;
+        assert.notEqual(challenge.user_id,replay.user_id);assert.notEqual(challenge.character_id,replay.character_id);
+        assert.equal(replay.characters[0].user_id,peer.user.id);
+        same(replay.journey,challenge.journey,'Frozen challenge route changed');
+        const match=connected(challenge);await match.command('enter_room',{node_id:'r0-l0'});
+        const other=(await peer.request('POST',`/roguelike/runs/${replay.id}/commands`,{command_id:randomUUID(),expected_revision:0,type:'enter_room',payload:{node_id:'r0-l0'}},{status:200,trace:false})).run;
+        same(match.run.encounter,other.encounter,'Challenge encounters differ');
+        await match.reload();assert.equal(match.run.journey.challenge_code,code);
+        for(const monster of match.run.encounter.catalog.monsters){
+          const hp=await query(`SELECT to_json(max_hp) FROM monsters WHERE id=${sqlLiteral(monster.id)};`);
+          assert.equal(monster.max_hp,Math.round(hp*1.2));
+        }
+        await fixture.withCombatProfile('passive',async()=>{
+          const before=await invariant(match.run.id);
+          await api('GET',`/roguelike/runs/challenge?code=${code}`,undefined,409);
+          await api('POST','/roguelike/runs',request,409);
+          await match.reload();same(match.run.encounter,other.encounter,'Content drift changed a drawn encounter');
+          same(await invariant(match.run.id),before,'Stale code affected a saved run');
+        });
+        same(await api('GET',`/roguelike/runs/challenge?code=${code}`),recipe,'Code did not recover after catalog restore');
+        mark('shared-challenge-isolated-heroes');
+      }
       const run=first.run;
       for(const type of ['start_encounter','long_rest','short_rest','buy','victory'])await run.command(type,{},409);
       await run.command('enter_room',{node_id:'r14-l0'},409);mark('route-and-room-gates');
@@ -140,16 +184,66 @@ export async function checkUrvinAcceptance(stack,{part='all'}={}){
       }
       for(const kind of ['elite','boss']){
         const original=await room(kind);assert.ok(original.run.encounter.roster.some(row=>row.monster_slug.startsWith('urvin-')));
+        for(const monster of original.run.encounter.catalog.monsters){
+          const phases=pack.encounters.find(row=>row.kind===kind&&row.slug===monster.slug)?.phases??[];
+          same(monster.ai?.health_phases??[],phases,'Encounter lost its phase definitions');
+        }
         await original.command('initialize_combat');assert.ok(original.run.combat_state.battleMap.id.startsWith('urvin-'));mark(kind+'-original-guardian-compiles');
         const run=await fixture.withCombatProfile('passive',async()=>{
           const run=await room(kind,undefined,{preset:'archer'});await run.command('initialize_combat');return run;
         });
         await finishCombat(run,'victory');await run.command('complete_encounter');assert.equal(run.run.encounters_won,1);assert.equal(run.run.last_reward.items.length,1);
+        const stats=run.run.last_reward.combat;
+        assert.ok(stats.round>0);assert.ok(stats.by_member[run.run.character_id].damage>0);
+        same(stats,run.run.journey.nodes[0].result.combat,'Room stats differ');
+        await run.reload();same(stats,run.run.last_reward.combat,'Combat stats changed on reload');
         const item=await api('GET',`/cards/${run.run.last_reward.items[0].card_id}`);
         assert.ok(['uncommon','rare','epic','legendary','artifact'].includes(item.rarity));if(kind==='boss')assert.notEqual(item.rarity,'uncommon');
         assert.equal(run.run.status,kind==='boss'?'victory':'active');mark(kind+'-actual-victory-reward-retry');
       }
-      for(const event of mode.events)for(const option of event.options.filter(row=>row.checks?.length)){
+      {
+        const legacy=await room('boss',undefined,{historical:true});
+        assert.ok(!legacy.run.journey.difficulty&&!legacy.run.journey.challenge_code);
+        assert.ok(!legacy.run.journey.aura.mechanics.equipment_synergy);
+        assert.ok(legacy.run.encounter.catalog.monsters.every(monster=>!monster.ai?.health_phases));
+        const frozen=()=>query(`SELECT mode_rules FROM roguelike_runs WHERE id=${sqlLiteral(legacy.run.id)};`);
+        same(await frozen(),mode,'Unexpanded journey definition changed on room entry');
+        const drawn=legacy.run.encounter;
+        await legacy.command('initialize_combat');await legacy.reload();
+        same(legacy.run.encounter,drawn,'Legacy encounter changed at initialization');
+        same(await frozen(),mode,'Initialized legacy combat acquired new rules');
+        const active=legacy.run.character.active_effects.find(effect=>effect.id===legacy.run.journey.aura.id);
+        assert.ok(active&&!active.mechanics.equipment_synergy);
+        mark('legacy-frozen-room-and-aura');
+      }
+      {
+        const run=await room('event','watchfire',{auraKey:'wealth',nextKind:'camp',sources:[await copy(),await copy('archer')]});
+        const actor=run.run.characters[1].id;
+        const name=run.run.journey.event.definition.options.find(row=>row.id==='tend').success.effect.name;
+        const recipients=()=>run.run.characters.filter(c=>c.active_effects.some(effect=>effect.name===name)).map(c=>c.id);
+        await run.command('event_choice',{character_id:actor,option_id:'tend'});await run.reload();
+        assert.deepEqual(recipients(),[actor]);assert.equal(run.run.last_reward.character_id,actor);
+        await run.command('enter_room',{node_id:run.run.journey.nodes[0].next[0]});
+        assert.deepEqual(recipients(),[actor]);
+        await run.command('long_rest',{preserve_preparation:true});await run.reload();
+        assert.deepEqual(recipients(),[]);assert.ok(run.run.characters.every(c=>c.active_effects.some(effect=>effect.id===run.run.journey.aura.id)));
+        mark('event-party-actor-and-long-rest');
+      }
+      for(const optionId of ['tend','take']){
+        const run=await room('event','watchfire',{auraKey:'wealth'});
+        const option=run.run.journey.event.definition.options.find(row=>row.id===optionId);
+        const gold=run.run.gold;
+        await run.command('event_choice',{option_id:optionId,character_id:run.run.character_id});
+        await run.reload();assert.ok(run.run.journey.nodes[0].completed);
+        const effect=run.run.character.active_effects.find(row=>row.name===option.success.effect.name);
+        assert.equal(effect.expiry,'long_rest');assert.equal(effect.mechanics.effects[0].result[0].value,optionId==='tend'?2:-2);
+        const preview=effect.mechanics.runtime_preview;
+        assert.equal(preview.source,run.run.journey.event.definition.name);
+        assert.equal(preview.description,option.success.effect.description);
+        assert.equal(preview.image_url,option.success.effect.image_url);
+        assert.equal(run.run.gold,gold+(optionId==='tend'?-5:25));mark('event-watchfire-'+optionId);
+      }
+      for(const event of offeredMode.events)for(const option of event.options.filter(row=>row.checks?.length)){
         const run=await room('event',event.id);await run.command('event_choice',{option_id:option.id,character_id:run.run.character_id});
         let transitions=0,heldChecks=0;
         while(!run.run.journey.event.finished){
@@ -176,6 +270,7 @@ export async function checkUrvinAcceptance(stack,{part='all'}={}){
         assert.ok(run.run.combat_state.initiative.filter(row=>row.actorId!==run.run.character_id).every(row=>row.roll.advantage==='disadvantage'));
         await finishCombat(run,'defeat');
         assert.equal(run.run.status,'defeat');assert.equal(run.run.phase,'ended');
+        assert.equal(run.run.last_reward.combat.outcome,'defeat');assert.ok(run.run.last_reward.combat.round>0);
         // The authoritative death-save acknowledgement finalizes defeat in
         // that same receipt; only victory has a separate reward command.
         await run.command('complete_encounter',{},409);const composition=run.run.encounter.composition_key;

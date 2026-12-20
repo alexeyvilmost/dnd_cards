@@ -1,3 +1,4 @@
+import { newRequestId } from '../api/requestId';
 import { readPersistedAuthToken } from '../api/authSession';
 import type { Campaign, CampaignFile, CampaignView, FileKind, RollResult, SessionRoll } from './types';
 
@@ -46,11 +47,11 @@ async function request<T>(path: string, method = 'GET', body?: unknown, retry = 
 }
 export const campaignsApi = {
   list: () => request<Campaign[]>('/campaigns'),
-  create: (name: string, description: string) => request<Campaign>('/campaigns', 'POST', { id: crypto.randomUUID(), name, description }),
+  create: (name: string, description: string) => request<Campaign>('/campaigns', 'POST', { id: newRequestId(), name, description }),
   view: (scope: string) => request<CampaignView>(scope),
   file: (scope: string, id: string) => request<CampaignFile>(`${scope}/files/${id}`),
   save: (scope: string, file: CampaignFile) => request<CampaignFile>(`${scope}/files/${file.id}`, 'PUT', file),
-  createFile: (scope: string, name: string, kind: FileKind, parent_id: string | null, content = {}, icon?: string | null) => request<CampaignFile>(`${scope}/files`, 'POST', { id: crypto.randomUUID(), name, kind, parent_id, content, icon }),
+  createFile: (scope: string, name: string, kind: FileKind, parent_id: string | null, content = {}, icon?: string | null) => request<CampaignFile>(`${scope}/files`, 'POST', { id: newRequestId(), name, kind, parent_id, content, icon }),
   remove: (scope: string, file: CampaignFile) => request<void>(`${scope}/files/${file.id}`, 'DELETE', { revision: file.revision }),
   upload: (scope: string, file: File, kind: FileKind, parent: string | null) => {
     const form = new FormData(); form.append('kind', kind); form.append('name', kind === 'page' ? file.name.replace(/\.md$/i, '') : file.name);

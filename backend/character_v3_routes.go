@@ -37,6 +37,7 @@ func registerCharacterV3Routes(
 		controller.PostCharacterEvents,
 	)
 	routes.PATCH("/:id/runtime", controller.PatchCharacterRuntime)
-	routes.POST("/:id/item-sales", JSONBodyLimitMiddleware(4096), RequestBodyLimitMiddleware(4096), controller.SellCharacterItem)
+	routes.POST("/:id/item-sales", JSONBodyLimitMiddleware(16384), RequestBodyLimitMiddleware(16384), controller.SellCharacterItem)
+	routes.POST("/:id/inventory-moves", JSONBodyLimitMiddleware(16384), RequestBodyLimitMiddleware(16384), controller.MoveInventoryBatch)
 	routes.POST("/:id/equipment-commands", JSONBodyLimitMiddleware(4096), RequestBodyLimitMiddleware(4096), controller.PostCharacterEquipmentIntent)
 }

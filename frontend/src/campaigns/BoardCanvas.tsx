@@ -1,3 +1,4 @@
+import { newRequestId } from '../api/requestId';
 import { useRef, useState, type PointerEvent } from 'react';
 import { ArrowUpRight, Crosshair, ImagePlus, Link2, MapPin, Minus, Palette, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { campaignsApi } from './api';
@@ -28,7 +29,7 @@ export default function BoardCanvas({ file, files, scope, editing, editable, onE
   function defaultPoint() { return { x: Math.max(0, Math.min(20000, (100 - view.x) / view.scale)), y: Math.max(0, Math.min(20000, (100 - view.y) / view.scale)) }; }
   function add(kind: 'card' | 'pin', point = defaultPoint(), image?: FileSummary) {
     if (!editable || nodes.length >= 300) return;
-    const node: BoardNode = { id: crypto.randomUUID(), kind, ...point, name: image?.name || (kind === 'pin' ? 'Новый пин' : 'Новая карточка'), text: '', icon: kind === 'pin' ? 'pin' : null, color: 'sand', image: image?.id || null, target: null, hidden: false };
+    const node: BoardNode = { id: newRequestId(), kind, ...point, name: image?.name || (kind === 'pin' ? 'Новый пин' : 'Новая карточка'), text: '', icon: kind === 'pin' ? 'pin' : null, color: 'sand', image: image?.id || null, target: null, hidden: false };
     onEdit(); onChange({ nodes: [...nodes, node], edges }); setSelected(node.id);
   }
   function remove(id: string) { onEdit(); onChange({ nodes: nodes.filter(node => node.id !== id), edges: edges.filter(edge => edge.from !== id && edge.to !== id) }); setSelected(undefined); }
@@ -37,7 +38,7 @@ export default function BoardCanvas({ file, files, scope, editing, editable, onE
   function connect(id: string) {
     if (!connecting || edges.length >= 600) return;
     if (!connecting.from) setConnecting({ ...connecting, from: id });
-    else if (connecting.from !== id) { onChange({ nodes, edges: [...edges, { id: crypto.randomUUID(), from: connecting.from, to: id, arrow: connecting.arrow, label: '' }] }); setConnecting(undefined); }
+    else if (connecting.from !== id) { onChange({ nodes, edges: [...edges, { id: newRequestId(), from: connecting.from, to: id, arrow: connecting.arrow, label: '' }] }); setConnecting(undefined); }
   }
   function update(id: string, patch: Partial<BoardNode>) { onChange({ nodes: nodes.map(node => node.id === id ? { ...node, ...patch } : node), edges }); }
   function down(event: PointerEvent<HTMLDivElement>, node: BoardNode) {
@@ -81,7 +82,7 @@ export default function BoardCanvas({ file, files, scope, editing, editable, onE
         <label>Связанный файл<select value={active.target || ''} onChange={event => update(active.id, { target: event.target.value || null })}><option value="">Без ссылки</option>{files.filter(other => other.kind !== 'folder' && other.id !== file.id).map(other => <option key={other.id} value={other.id}>{other.name}</option>)}</select></label>
         <div className="campaign-coordinate-fields">{(['x', 'y'] as const).map(axis => <label key={axis}>{axis.toUpperCase()}<input type="number" min={0} max={20000} value={Math.round(active[axis])} onChange={event => update(active.id, { [axis]: Math.max(0, Math.min(20000, Number(event.target.value))) })} /></label>)}</div>
         <label className="campaign-check"><input type="checkbox" checked={active.hidden} onChange={event => update(active.id, { hidden: event.target.checked })} />Скрытая карточка</label>
-        <fieldset><legend>Связь с карточкой</legend><label>Куда<select value={connectTo} onChange={event => setConnectTo(event.target.value)}><option value="">Выберите карточку</option>{nodes.filter(node => node.id !== active.id).map(node => <option value={node.id} key={node.id}>{node.name}</option>)}</select></label><label>Подпись<input value={label} maxLength={200} onChange={event => setLabel(event.target.value)} /></label><label className="campaign-check"><input type="checkbox" checked={arrow} onChange={event => setArrow(event.target.checked)} />Стрелка</label><button disabled={!connectTo || connectTo === active.id} onClick={() => { onChange({ nodes, edges: [...edges, { id: crypto.randomUUID(), from: active.id, to: connectTo, arrow, label }] }); setConnectTo(''); setLabel(''); }}>Соединить</button></fieldset>
+        <fieldset><legend>Связь с карточкой</legend><label>Куда<select value={connectTo} onChange={event => setConnectTo(event.target.value)}><option value="">Выберите карточку</option>{nodes.filter(node => node.id !== active.id).map(node => <option value={node.id} key={node.id}>{node.name}</option>)}</select></label><label>Подпись<input value={label} maxLength={200} onChange={event => setLabel(event.target.value)} /></label><label className="campaign-check"><input type="checkbox" checked={arrow} onChange={event => setArrow(event.target.checked)} />Стрелка</label><button disabled={!connectTo || connectTo === active.id} onClick={() => { onChange({ nodes, edges: [...edges, { id: newRequestId(), from: active.id, to: connectTo, arrow, label }] }); setConnectTo(''); setLabel(''); }}>Соединить</button></fieldset>
         {edges.filter(edge => edge.from === active.id || edge.to === active.id).map(edge => <button key={edge.id} className="campaign-danger" onClick={() => onChange({ nodes, edges: edges.filter(other => other.id !== edge.id) })}>Удалить связь: {edge.label || nodes.find(node => node.id === (edge.from === active.id ? edge.to : edge.from))?.name}</button>)}
         <button className="campaign-danger" onClick={() => remove(active.id)}>Удалить карточку</button></> : <><p className="campaign-prewrap">{active.text}</p>{active.target && <button onClick={() => onNavigate(active.target!)}>Открыть связанный файл →</button>}{editable && <button onClick={onEdit}><Pencil size={16} />Редактировать элемент</button>}</>}
     </aside>}</div>

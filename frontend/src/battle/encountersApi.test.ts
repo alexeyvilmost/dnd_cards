@@ -189,6 +189,21 @@ describe('authenticated encounter SSE', () => {
     expect(post.mock.calls.map(([url]) => url)).toEqual(['/api/encounters/create', '/api/encounters/create']);
   });
 
+  it('requires the keyed acknowledgement and never falls back to the legacy apply endpoint', async () => {
+    const op = { round: 2, command_id: 'f7fcc169-311b-4624-bf75-e2d6c719170a' };
+    const snapshot = { seq: 9, state: { combatants: [], round: 3, activeIndex: 0 } };
+    const post = vi.spyOn(apiClient, 'post')
+      .mockRejectedValueOnce(new Error('404'))
+      .mockResolvedValueOnce({ data: snapshot } as never)
+      .mockResolvedValueOnce({ data: { ...snapshot, committed_seq: 8, replayed: true } } as never);
+    await expect(encountersApi.apply('room', 7, { revoke_user_id: 'user' })).rejects.toThrow(RangeError);
+    expect(post).not.toHaveBeenCalled();
+    await expect(encountersApi.apply('room', 7, op)).rejects.toThrow('404');
+    await expect(encountersApi.apply('room', 7, op)).rejects.toThrow('не подтверждён');
+    await expect(encountersApi.apply('room', 7, op)).resolves.toMatchObject({ seq: 9, committed_seq: 8 });
+    expect(post.mock.calls.map(([url]) => url)).toEqual(Array(3).fill('/api/encounters/room/commands'));
+  });
+
   it('requires an explicit encounter version for Apply and sends it in the command body', async () => {
     const post = vi.spyOn(apiClient, 'post').mockResolvedValue({
       data: { seq: 8, state: { combatants: [], round: 1, activeIndex: 0 } },

@@ -1,3 +1,4 @@
+import { newRequestId } from '../api/requestId';
 export const INITIATIVE_COLORS = [
   { id: 'red', label: 'Красный', hex: '#ef4444', text: '#ffffff' },
   { id: 'orange', label: 'Оранжевый', hex: '#f97316', text: '#ffffff' },
@@ -99,7 +100,7 @@ export function rollInitiativeValue(bonus = 0): number {
 /** Базовое существо. По умолчанию — нейтральный монстр синего цвета (плейн «Добавить»). */
 export function createEmptyCharacter(overrides: Partial<InitiativeCharacter> = {}): InitiativeCharacter {
   return {
-    id: crypto.randomUUID(),
+    id: newRequestId(),
     name: '',
     color: NEUTRAL_COLOR,
     type: 'monster',
@@ -162,7 +163,7 @@ export function duplicateCharacter(
 ): InitiativeCharacter {
   return {
     ...source,
-    id: crypto.randomUUID(),
+    id: newRequestId(),
     color: pickCopyColor(source.color, usedColors),
     initiative: 0,
   };

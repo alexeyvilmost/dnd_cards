@@ -1,9 +1,12 @@
 import CanonicalPreview from '../components/CanonicalEntityPreview';
-import EntityReferences from '../components/EntityReferences';
+import EntityReferences, { ReferenceImpact } from '../components/EntityReferences';
+import DialogShell from '../components/DialogShell';
+import { useEntityDetail } from '../contexts/entityDetail';
+import { useOptionalAuth } from '../contexts/AuthContext';
 import EntityProgressionTable from '../components/EntityProgressionTable';
 import EntityOriginProfile from '../components/EntityOriginProfile';
 import type {Race,CharacterClass} from '../types';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { apiClient } from '../api/client';
 import { REVIEW_STATUS_CHANGED, type ReviewStatusChange } from '../api/contentReview';
@@ -66,7 +69,7 @@ const SPELL_FACT_SKIP = new Set(['level', 'school', 'casting_time', 'range', 'ar
 const MAIN_FIELDS = ['name', 'name_en', 'description', 'detailed_description', 'image_url', 'token_url', 'source'];
 const WEAPON_NAMES = new Map(allWeaponTypeOptions().map((option) => [option.id, option.label]));
 
-const isKind = (value: string | undefined): value is EntityKind => Boolean(value && value in LABELS);
+const isKind = (value: string | undefined): value is EntityKind => Boolean(value && Object.hasOwn(LABELS,value));
 const asText = (value: unknown) => typeof value === 'string' ? value : '';
 const imageOf = (entity: Entity) => asText(entity.image_url || entity.token_url || entity.image_cloudinary_url);
 const pagePath = (kind: EntityKind, id: string) => kind === 'spells' ? `/spell/${encodeURIComponent(id)}` : `/entity/${kind}/${encodeURIComponent(id)}`;
@@ -146,6 +149,15 @@ function SpellSummary({ spell }: { spell: Spell }) {
 export default function EntityPage({ fixedType }: { fixedType?: EntityKind }) {
   const { type, id } = useParams<{ type: string; id: string }>();
   const kind = fixedType ?? (isKind(type) ? type : null);
+  const auth = useOptionalAuth();
+  const { readOnly } = useEntityDetail();
+  // Neither draft fields nor a pending deletion may cross a route or an
+  // account switch. Never use an access token as a rendered key.
+  return <EntityDocument key={JSON.stringify([kind,id,auth?.user?.id,auth?.user?.is_admin,readOnly])}
+    kind={kind} id={id} readOnly={readOnly}/>;
+}
+
+function EntityDocument({kind,id,readOnly}:{kind:EntityKind|null;id?:string;readOnly?:boolean}) {
   const navigate = useNavigate();
   const { playerMode } = useSiteSettings();
   const { canEdit } = useContentPermissions();
@@ -153,14 +165,17 @@ export default function EntityPage({ fixedType }: { fixedType?: EntityKind }) {
   const [draft, setDraft] = useState<Entity | null>(null);
   const [complexText, setComplexText] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const activeDocument = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
+    activeDocument.current = true;
     setEntity(null); setDraft(null); setEditing(false); setError(null);
     if (kind && id) void loadEntity(kind, id).then((value) => { if (active) { setEntity(value); setDraft(value); } })
       .catch(() => { if (active) setError('Сущность не найдена или недоступна'); });
-    return () => { active = false; };
+    return () => { active = false; activeDocument.current = false; };
   }, [kind, id]);
 
   useEffect(() => {
@@ -176,8 +191,11 @@ export default function EntityPage({ fixedType }: { fixedType?: EntityKind }) {
     return () => window.removeEventListener(REVIEW_STATUS_CHANGED, onReviewChanged);
   }, [kind]);
 
-  const shown = (editing ? draft : entity) || entity;
-  const canManage = Boolean(shown && (kind === 'passives' ? canEdit({}) : canEdit(shown as { author?: string })));
+  const canManage = !readOnly && Boolean(entity && (kind === 'passives' ? canEdit({}) : canEdit(entity as { author?: string })));
+  const shown = (editing && canManage ? draft : entity) || entity;
+  useEffect(() => {
+    if (!canManage) { setEditing(false); setDeleting(false); }
+  }, [canManage]);
   const editKeys = useMemo(() => entity ? Object.keys(entity).filter((key) => !EDIT_SKIP.has(key) && !key.startsWith('image_cloudinary_')) : [], [entity]);
   const extraKeys = editKeys.filter((key) => !MAIN_FIELDS.includes(key));
   const setField = (key: string, value: unknown) => setDraft((current) => current ? { ...current, [key]: value } : current);
@@ -207,7 +225,7 @@ export default function EntityPage({ fixedType }: { fixedType?: EntityKind }) {
   };
 
   const save = async () => {
-    if (!kind || !id || !draft || !canManage) return;
+    if (!kind || !id || !draft || !canManage || !editing || busy) return;
     for (const raw of Object.values(complexText)) {
       try { JSON.parse(raw); } catch { setError('Проверьте формат JSON в дополнительных полях'); return; }
     }
@@ -224,11 +242,12 @@ export default function EntityPage({ fixedType }: { fixedType?: EntityKind }) {
     finally { setBusy(false); }
   };
   const remove = async () => {
-    if (!kind || !id || !canManage || kind === 'passives' || !window.confirm('Удалить эту сущность?')) return;
+    if (!kind || !id || !canManage || kind === 'passives' || !deleting || busy) return;
     setBusy(true); setError(null);
-    try { await apiClient.delete(`/api/${kind}/${encodeURIComponent(id)}`); navigate(libraryPath(kind)); }
+    try { await apiClient.delete(`/api/${kind}/${encodeURIComponent(id)}`); if (activeDocument.current) navigate(libraryPath(kind)); }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось удалить сущность'); setBusy(false); }
   };
+  const cancelDelete = () => { if (!busy) {setDeleting(false); setError(null);} };
   const openRelated = (type: string, refID: string) => {
     const relatedKind = SINGULAR_KIND[type];
     if (relatedKind) navigate(pagePath(relatedKind, refID));
@@ -238,6 +257,7 @@ export default function EntityPage({ fixedType }: { fixedType?: EntityKind }) {
   if (error && !entity) return <div className="entity-page entity-page--center">{error} <Link to={libraryPath(kind)}>Вернуться в библиотеку</Link></div>;
   if (!shown) return <div className="entity-page entity-page--center">Загрузка…</div>;
   const name = asText(shown.name) || 'Без названия';
+  const referenceId = asText(shown.id || shown.key) || id;
   const image = imageOf(shown);
   const technical = Object.fromEntries(Object.entries(shown).filter(([key, value]) =>
     value && typeof value === 'object' && !COMPLEX_SKIP.has(key),
@@ -251,15 +271,22 @@ export default function EntityPage({ fixedType }: { fixedType?: EntityKind }) {
           {['spells','actions','effects'].includes(kind)&&<Link className="entity-page__primary" to={`/handouts/new?source=${kind}&id=${encodeURIComponent(id)}`}>В раздатку</Link>}
           {canManage && <div className="entity-page__actions">
             {editing ? <><button type="button" onClick={() => { setDraft(entity); setComplexText({}); setEditing(false); setError(null); }} disabled={busy}>Отмена</button><button type="button" className="entity-page__primary" onClick={save} disabled={busy}>Сохранить</button></>
-              : <button type="button" onClick={() => setEditing(true)}>Редактировать</button>}
-            {!editing && kind !== 'passives' && <button type="button" className="entity-page__danger" onClick={remove} disabled={busy}>Удалить</button>}
+              : <button type="button" disabled={busy || deleting} onClick={() => setEditing(true)}>Редактировать</button>}
+            {!editing && kind !== 'passives' && <button type="button" className="entity-page__danger" aria-haspopup="dialog"
+              onClick={() => {setError(null);setDeleting(true);}} disabled={busy}>Удалить</button>}
           </div>}
         </div>
       </header>
-      {error && <p role="alert" className="entity-page__error">{error}</p>}
+      {canManage && deleting && <DialogShell wrap initialFocus="dialog" className="entity-page__delete" label={`Удаление «${name}»`} onCancel={cancelDelete}>
+        <h2>Удалить «{name}»?</h2>
+        {error && <p role="alert" className="entity-page__error">{error}</p>}
+        <ReferenceImpact type={TAG_KIND[kind]} id={referenceId} deletion={{busy,onCancel:cancelDelete,onConfirm:remove}}/>
+      </DialogShell>}
+      {error && !deleting && <p role="alert" className="entity-page__error">{error}</p>}
       <div className="entity-page__columns">
         <main className="entity-page__main">
-          {editing && <section className="entity-page__panel entity-page__editor"><h2>Изменить сущность</h2><p>Предпросмотр справа и описание ниже обновляются по мере ввода.</p>
+          {editing && canManage && <ReferenceImpact type={TAG_KIND[kind]} id={referenceId}/>}
+          {editing && canManage && <section className="entity-page__panel entity-page__editor"><h2>Изменить сущность</h2><p>Предпросмотр справа и описание ниже обновляются по мере ввода. Проверить связи черновика можно в блоке «Связи механик».</p>
             {MAIN_FIELDS.filter((key) => editKeys.includes(key)).map(editField)}
             <details><summary>Дополнительные поля и механика</summary>{extraKeys.map(editField)}</details>
           </section>}
@@ -284,7 +311,7 @@ export default function EntityPage({ fixedType }: { fixedType?: EntityKind }) {
             <div key={key}><span>{FIELD_LABELS[key] || key.replaceAll('_', ' ')}</span><strong>{key === 'price' && typeof value === 'number'
               ? <CurrencyPriceInline price={value} currency={asText(shown.price_currency)} abbreviate={shown.price_abbreviated !== false} iconClassName="entity-page__coin" />
               : visibleValue(key, value)}</strong></div>)}</section>
-          <EntityReferences type={TAG_KIND[kind]} id={asText(shown.id || shown.key) || id} draft={editing ? shown : undefined} author={asText(shown.author)} />
+          <EntityReferences type={TAG_KIND[kind]} id={referenceId} draft={editing && canManage ? shown : undefined} author={asText(shown.author)} newTab={editing}/>
           <ReviewStatusEditor entity={{type:TAG_KIND[kind],id:asText(shown.id || shown.key) || id,author:asText(shown.author),support:shown.support as EntitySupportCertification | undefined}} />
           {!playerMode && <section className="entity-page__panel"><EntityTags type={TAG_KIND[kind]} id={asText(shown.id || shown.key) || id} /></section>}
         </aside>

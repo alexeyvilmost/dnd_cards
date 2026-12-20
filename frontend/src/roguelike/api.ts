@@ -1,3 +1,4 @@
+import { newRequestId } from '../api/requestId';
 import type { CharacterEventRow } from '../character/api';
 import type { SoloCombatState } from '../solo-combat/types';
 import { apiClient, ApiRequestError } from '../api/client';
@@ -13,11 +14,15 @@ const combatReplies=createCombatReplyCache();
 
 export interface JourneyAura extends PassiveEffect {key:string;mechanics:NonNullable<PassiveEffect['mechanics']>}
 export interface JourneyRoom {id:string;name:string;description:string;icon:string}
-export interface JourneyNode {id:string;row:number;lane:number;kind:string;next:string[];completed:boolean;resolved_kind?:string}
+export interface JourneyNode {id:string;row:number;lane:number;kind:string;next:string[];completed:boolean;resolved_kind?:string;result?:RoguelikeReward}
 export interface JourneyCheck {skill:string;ability:string;dc:number}
 export interface JourneyOption {id:string;name:string;description:string;cost_gold?:number;checks?:JourneyCheck[]}
 export interface UrvinDefinition {id:string;name:string;description:string;auras:JourneyAura[]}
+export type UrvinDifficulty='easy'|'standard'|'hard';
+export interface UrvinChallenge {code:string;difficulty:UrvinDifficulty;aura_id:string;templates:Array<{template_id:string;name:string}>}
 export interface UrvinJourney {version:1;name:string;nodes:JourneyNode[];current_node:string;aura:JourneyAura;aura_active:boolean;rooms:JourneyRoom[];
+  difficulty?:UrvinDifficulty;
+  challenge_code?:string;
   stash?:Array<{card_id:string;name:string}>;
   event?:{definition:{id:string;name:string;description:string;options:JourneyOption[]};choice_id?:string;actor_id?:string;check_index:number;finished:boolean;
     pending?:{phase:'influence'|'boost'|'resolved';roll:RollLog;influences:RollInfluence[]};rolls:Array<{roll:RollLog}>};}
@@ -59,6 +64,9 @@ export interface RoguelikeEncounter {
 }
 
 export interface RoguelikeReward {
+  combat?: {outcome:'victory'|'defeat'; opponents?:string;round?:number;by_member?:Record<string,{damage:number;healing:number}>};
+  effect?:Pick<PassiveEffect,'card_number'|'effect_type'|'name'|'description'|'image_url'|'mechanics'>;
+  character_id?:string;
   experience?: number;
   gold?: number;
   total_experience?: number;
@@ -144,6 +152,7 @@ export const roguelikeApi = {
     }
   },
   modes: async ():Promise<UrvinDefinition> => (await apiClient.get<{mode:UrvinDefinition}>('/api/roguelike/runs/modes')).data.mode,
+  challenge: async (code:string):Promise<UrvinChallenge> => (await apiClient.get<UrvinChallenge>('/api/roguelike/runs/challenge',{params:{code}})).data,
   listSelection: async (): Promise<{runs: RoguelikeRun[]; unavailable_source_character_ids: string[]}> => {
     const {data} = await apiClient.get<{runs: RoguelikeRun[]; unavailable_source_character_ids?: string[]}>('/api/roguelike/runs');
     return {runs: data.runs ?? [], unavailable_source_character_ids: data.unavailable_source_character_ids ?? []};
@@ -163,7 +172,7 @@ export const roguelikeApi = {
     combatReplies.clear(id);
     notifyRunUpdated();
   },
-  create: async (sourceCharacterId: string | string[], options?:{mode?:string;aura_id?:string;templates?:Array<{template_id:string;name:string}>}): Promise<RoguelikeRun> => {
+  create: async (sourceCharacterId: string | string[], options?:{mode?:string;aura_id?:string;difficulty?:UrvinDifficulty;challenge?:boolean;challenge_code?:string;templates?:Array<{template_id:string;name:string}>}): Promise<RoguelikeRun> => {
     const { data } = await apiClient.post<{ run: RoguelikeRun }>('/api/roguelike/runs', {
       ...(Array.isArray(sourceCharacterId)?{source_character_ids:sourceCharacterId}:{source_character_id: sourceCharacterId}),
       ...options,
@@ -175,7 +184,7 @@ export const roguelikeApi = {
     revision: number,
     type: RoguelikeCommandType,
     payload: Record<string, unknown> = {},
-    commandId: string = crypto.randomUUID(),
+    commandId: string = newRequestId(),
   ): Promise<RoguelikeRun> => {
     const request={
       command_id: commandId,

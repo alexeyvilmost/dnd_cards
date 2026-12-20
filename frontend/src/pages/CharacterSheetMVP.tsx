@@ -19,6 +19,9 @@ import {
   type CharacterEventRow,
 } from '../character/api';
 import { useEncounterStream } from '../battle/useEncounterStream';
+import { cacheDecision, decisionStorageKey, prepareEncounterDecision, type EncounterDecisionDraft } from '../battle/encounterDecision';
+import { useEncounterDecisions } from '../battle/useEncounterDecisions';
+import { canPay } from '../engine/cost';
 import type { PendingSave, PendingAttack } from '../battle/encounterTypes';
 import {
   isPendingAttackNegated,
@@ -182,12 +185,13 @@ const CharacterSheetMVP = () => {
   // чтобы (а) показывать индикатор «в бою», (б) отражать боевое HP/temp/состояния на листе в
   // реальном времени (даже если урон нанесли с другого устройства), (в) синхронизировать
   // собственные изменения листа обратно в комбатант. id боя также идёт в панели действий.
-  const encId = character?.current_encounter_id ?? null;
+  const encId = !readOnly && character?.id === id ? character?.current_encounter_id ?? null : null;
   const {
     meta: encMeta,
     state: encState,
     seq: encSeq,
     apply: applyEncounter,
+    accessLost, error: encounterError, streamError, reload: reloadEncounter,
   } = useEncounterStream(encId ?? undefined);
   const activeEncounter = encId ? { id: encId, name: encMeta?.name ?? 'Бой' } : null;
   const soloCombatEnvelope = character?.turn_state?.solo_combat_v1;
@@ -198,24 +202,25 @@ const CharacterSheetMVP = () => {
       && (soloCombatEnvelope as Record<string, unknown>).outcome === 'active',
   );
   const combatLocked = Boolean(activeEncounter || activeSoloCombat);
+  const ownActor = encMeta && id ? encState.combatants.find(actor => actor.characterId === id) : undefined;
+  const waitingForDecision = ownActor?.pendingSaves?.length || ownActor?.pendingAttacks?.length
+    ? 'Сначала завершите входящий спасбросок или реакцию.' : undefined;
   const sheetActionDisabledReason = activeSoloCombat
     ? 'Персонаж находится в активном одиночном бою. Применяйте действия и эффекты на поле боя.'
     : undefined;
   const coordinatedSheetActionDisabledReason = sheetActionDisabledReason
+    ?? waitingForDecision
     ?? (sheetRuntimeBusy ? 'Сохраняется новый ход, отдых или состояние листа' : undefined);
   const coordinatedSheetRuntimeDisabledReason = sheetActionsBusy
     ? 'Сохраняется результат действия'
-    : undefined;
+    : waitingForDecision;
   const encStateRef = useRef(encState);
   encStateRef.current = encState;
   const encSeqRef = useRef(encSeq);
   encSeqRef.current = encSeq;
-  const ownSigRef = useRef('');            // последняя применённая на лист боевая сигнатура
-  const pendingSelfRef = useRef<string | null>(null); // ожидаемая сигнатура после собственного пуша
-  const handledPendingRef = useRef<Set<string>>(new Set()); // id уже обработанных pending-спасбросков
-  const handledAttackRef = useRef<Set<string>>(new Set()); // id уже обработанных pending-«атакован»
-  const resolvingSaveRef = useRef(false); // сериализация: один диалог спасброска за раз (единый resolver)
-  const resolvingSaveIdRef = useRef<string | null>(null); // id разрешаемого спаса — ждём его снятия из state
+  const decisionScope = encId && id && character?.id === id && !readOnly
+    ? decisionStorageKey(character.user_id, encId, id) : undefined;
+  const journalRead = useRef(0);
   const [paperTheme, setPaperTheme] = useState<boolean>(() => {
     try { return localStorage.getItem('sheet-theme') === 'paper'; } catch { return false; }
   });
@@ -258,9 +263,11 @@ const CharacterSheetMVP = () => {
     }
   }, []);
   const loadJournal = useCallback(async (characterId: string, opts?: { toast?: boolean }) => {
+    const request = ++journalRead.current;
     setJournalLoading(true);
     try {
       const rows = await charactersV3Api.getEvents(characterId);
+      if (request !== journalRead.current) return;
       // Первая пришедшая загрузка (гонка mount ↔ live-эффект) только засеивает — без тостов.
       const firstLoad = !journalSeededRef.current;
       journalSeededRef.current = true;
@@ -275,7 +282,7 @@ const CharacterSheetMVP = () => {
     } catch (e) {
       console.error('journal load', e);
     } finally {
-      setJournalLoading(false);
+      if (request === journalRead.current) setJournalLoading(false);
     }
   }, []);
 
@@ -311,46 +318,55 @@ const CharacterSheetMVP = () => {
     return () => { stale = true; };
   }, [id, loadJournal]);
 
-  // Сигнатура боевого состояния для сравнения. НЕ используем JSON.stringify(activeEffects):
-  // Go отдаёт ключи jsonb в алфавитном порядке, а лист — в порядке полей структуры, поэтому
-  // строки не совпали бы и сравнение всегда ложно-«изменилось». Берём стабильный порядок —
-  // отсортированные id:name эффектов (достаточно для детекта добавления/снятия).
-  const combatantSig = (c: { hp: number; temp?: number; activeEffects?: unknown[] }) => {
-    const eff = (c.activeEffects ?? [])
-      .map((e) => { const o = e as { id?: string; name?: string }; return `${o?.id ?? ''}:${o?.name ?? ''}`; })
-      .sort().join('|');
-    return `${c.hp}|${c.temp ?? 0}|${eff}`;
+  // The committed room projection is the source of truth for HP and effects.
+  // Never publish speculative saves, reactions, or results to the sheet.
+  useEffect(() => {
+    if (!encId || !id || character?.id !== id) return;
+    if (accessLost || (encMeta && !ownActor)) {
+      if (decisionScope) cacheDecision(decisionScope, null);
+      setCharacter(prev => prev?.id === id && prev.current_encounter_id === encId ? { ...prev, current_encounter_id: null } : prev);
+      return;
+    }
+    if (!ownActor) return;
+    setCharacter(prev => prev?.id === id && prev.current_encounter_id === encId ? {
+      ...prev, current_hp: ownActor.hp, active_effects: ownActor.activeEffects ?? [],
+      turn_state: { ...(prev.turn_state ?? {}), temp_hp: ownActor.temp ?? 0 },
+    } : prev);
+    void loadJournal(id, { toast: true });
+  }, [encId, id, character?.id, ownActor, encMeta, accessLost, decisionScope, loadJournal]);
+
+  const refreshDecisionSheet = async () => {
+    if (!id || !encId) return;
+    const updated = await charactersV3Api.get(id);
+    const actor = encStateRef.current.combatants.find(c => c.characterId === id);
+    if (actor && updated.current_encounter_id === encId) {
+      updated.current_hp = actor.hp;
+      updated.active_effects = actor.activeEffects ?? [];
+      updated.turn_state = { ...updated.turn_state, temp_hp: actor.temp ?? 0 };
+    }
+    setCharacter(prev => prev?.id === id && prev.current_encounter_id === encId
+      && (updated.runtime_revision ?? 0) >= (prev.runtime_revision ?? 0) ? updated : prev);
+    await loadJournal(id, { toast: true });
   };
 
-  // Room→sheet (live): на каждое событие боя сверяем свой комбатант и, если боевое HP/temp/
-  // состояния изменились, отражаем их на листе и подтягиваем журнал (мог получить серверные
-  // записи об уроне извне). Читаем истину из комбатанта, поэтому лист верен даже если запись
-  // персонажа ещё не догнали write-through'ом. pendingSelfRef — не откатывать оптимистичное
-  // собственное изменение, пока наш пуш не долетел (иначе чужое событие в зазоре мигнёт старым HP).
+  // A board write advances the linked character revision too. Never guess
+  // that revision from the room sequence or reuse it with stale resources.
   useEffect(() => {
-    if (!encId || !id) return;
-    const own = encState.combatants.find((c) => c.characterId === id);
-    if (!own) return;
-    const sig = combatantSig(own);
-    if (pendingSelfRef.current) {
-      if (sig === pendingSelfRef.current) pendingSelfRef.current = null; // наш пуш долетел
-      else return; // ждём собственный пуш — не трогаем лист
-    }
-    if (sig === ownSigRef.current) return;
-    ownSigRef.current = sig;
-    setCharacter((prev) => prev ? {
-      ...prev,
-      current_hp: own.hp,
-      active_effects: (own.activeEffects ?? []) as unknown[],
-      turn_state: { ...(prev.turn_state ?? {}), temp_hp: own.temp ?? 0 },
-    } : prev);
-    loadJournal(id, { toast: true }); // новые боевые записи → всплывающая подсказка
-  }, [encSeq, encId, id, encState, loadJournal]);
+    if (!ownActor || !encId || !id || accessLost) return;
+    let active = true;
+    void charactersV3Api.get(id).then(updated => {
+      if (!active || updated.current_encounter_id !== encId) return;
+      setCharacter(prev => prev?.id === id && prev.current_encounter_id === encId
+        && (updated.runtime_revision ?? 0) > (prev.runtime_revision ?? 0) ? updated : prev);
+    }).catch(() => { /* An outdated revision is rejected on save. */ });
+    return () => { active = false; };
+  }, [ownActor, encId, id, accessLost]);
 
   // Runtime panels persist encounter-owned fields through persistCharacterRuntime,
   // which routes them to the version-aware encounter Apply command.
   const handleCharacterUpdated = useCallback((next: ForgeCharacter) => {
-    setCharacter(next);
+    setCharacter(prev => prev?.current_encounter_id && prev.id === next.id
+      && (prev.runtime_revision ?? 0) > (next.runtime_revision ?? 0) ? prev : next);
   }, []);
 
   const handleManualEntityUpdated = useCallback(async (next: ForgeCharacter) => {
@@ -516,8 +532,8 @@ const CharacterSheetMVP = () => {
       const totalModifier = mod + collected.modifiers.reduce((sum, item) => sum + item.value, 0);
       const plan = plannedD20Dice(rollLabel, 'incoming-save', collected.advantage, totalModifier);
       plan.push(...plannedD20BonusDice(collected.rules, rollLabel, 'incoming-save'));
-      // Отмена/клик мимо трактуем как автобросок — спас должен разрешиться (нельзя «зависнуть» в бою).
       const decision = await diceDialog.request(plan, `Входящий спасбросок — ${p.actionName}`, preview);
+      if (decision.mode === 'cancel') throw new Error('Спасбросок отложен. Вернитесь к нему, когда будете готовы.');
       const rng = decision.mode === 'manual' ? plannedValuesRng(plan, decision.values) : () => Math.random();
       const roll = rollD20({
         advantage: collected.advantage,
@@ -533,10 +549,7 @@ const CharacterSheetMVP = () => {
     // иначе затёрли бы урон, прилетевший от другого атакующего, пока открыт диалог.
     const own = encStateRef.current.combatants.find((c) => c.characterId === id);
     if (!own) return;
-    const newHp = Math.max(0, own.hp + (out.hpDelta ?? 0));
-    const newTemp = Math.max(0, (own.temp ?? 0) + (out.tempDelta ?? 0));
     const addEff = out.addEffects ?? [];
-    const newEff = [...(own.activeEffects ?? []), ...addEff];
     const hpDmg = Math.max(0, -(out.hpDelta ?? 0));
     // журнал цели: бросок спаса + результат + урон/состояния (атрибуция — кастер)
     const journal: EngineEvent[] = [
@@ -544,66 +557,12 @@ const CharacterSheetMVP = () => {
       ...(hpDmg > 0 ? [{ type: 'damage', amount: hpDmg, damageType: out.damageType ?? 'урон', source: p.sourceName } as EngineEvent] : []),
       ...addEff.map((c) => ({ type: 'condition_applied', condition: c.name, source: p.sourceName } as EngineEvent)),
     ];
-    pushToast(journal);
-    if (!journalOpen) setUnseen((u) => u + journal.length);
-    try {
-      const savedRows = await charactersV3Api.postEvents(id, journal.map((e) => ({ type: e.type, payload: e })));
-      savedRows.forEach((r) => seenEventIdsRef.current.add(r.id)); // свой бросок — не тостить повторно из боя
-      setJournal((prev) => [...prev, ...savedRows]);
-    } catch { /* журнал best-effort */ }
-    // применяем к себе: лист + комбатант (hp/temp/эффекты) + снимаем pending (+ строка в журнал боя)
-    setCharacter((prev) => prev ? { ...prev, current_hp: newHp, active_effects: newEff as unknown[], turn_state: { ...(prev.turn_state ?? {}), temp_hp: newTemp } } : prev);
-    const sig = combatantSig({ hp: newHp, temp: newTemp, activeEffects: newEff });
-    ownSigRef.current = sig; pendingSelfRef.current = sig; // лист уже показывает исход — не откатывать
-    // remaining — из СВЕЖЕГО own (encStateRef обновлён после диалога); снятие сериализовано эффектом
-    // ниже (ждём эхо снятия), поэтому whole-array RMW не воскрешает соседние pending.
-    const remaining = (own.pendingSaves ?? []).filter((x) => x.id !== p.id);
-    try {
-      await applyEncounter({
-        patches: [{ actor_id: own.actorId, set: { hp: newHp, temp: newTemp, activeEffects: newEff, pendingSaves: remaining } }],
-        log: [{ message: `${character?.name ?? 'Персонаж'}: спасбросок ${abilLabel} — ${saved ? 'успех' : 'провал'}${hpDmg ? `, урон ${hpDmg}` : ''}` }],
-      }, encSeqRef.current);
-    } catch {
-      // Пуш не прошёл — не вешаем очередь спасбросков: освобождаем сериализатор (спас останется
-      // помеченным обработанным, урон уже отражён локально).
-      pendingSelfRef.current = null;
-      resolvingSaveRef.current = false;
-      resolvingSaveIdRef.current = null;
-    }
+    return prepareEncounterDecision({
+      field: 'pendingSaves', pending: p, savePassed: saved,
+      own, seq: encSeqRef.current, events: journal,
+      message: `${character?.name ?? 'Персонаж'}: спасбросок ${abilLabel} — ${saved ? 'успех' : 'провал'}${hpDmg ? `, урон ${hpDmg}` : ''}`,
+    });
   };
-
-  // Обнаружение входящих pending-спасбросков на своём комбатанте. Разрешаем ПО ОДНОМУ (единый
-  // resolver диалога): resolvingSaveRef сериализует; ждём, пока снятие предыдущего отразится в
-  // состоянии (эхо), прежде чем брать следующий (иначе whole-array RMW воскресил бы снятый).
-  useEffect(() => {
-    if (readOnly || !encId || !id || !ruleState) return;
-    const own = encState.combatants.find((c) => c.characterId === id);
-    const pendings = own?.pendingSaves ?? [];
-    if (resolvingSaveRef.current) {
-      if (resolvingSaveIdRef.current && pendings.some((p) => p.id === resolvingSaveIdRef.current)) return; // ещё не снят — ждём
-      resolvingSaveRef.current = false;
-      resolvingSaveIdRef.current = null;
-    }
-    if (!own) return;
-    const next = pendings.find((p) => !handledPendingRef.current.has(p.id));
-    if (!next) return;
-    handledPendingRef.current.add(next.id); // до await — чтобы тик SSE не перезапустил тот же спас
-    resolvingSaveRef.current = true;
-    resolvingSaveIdRef.current = next.id;
-    void resolveIncomingSave(next);
-  }, [encSeq, encState, id, encId, ruleState, readOnly]);
-
-  // Детект входящих pending-«атакован» (реакции на попадание). Хук ОБЯЗАН стоять до раннего return
-  // (правила хуков); сам резолвер — в ref (использует значения, вычисляемые ниже).
-  const resolveIncomingAttackRef = useRef<(pa: PendingAttack) => void>(() => {});
-  useEffect(() => {
-    if (readOnly || !encId || !id || !ruleState) return;
-    const own = encState.combatants.find((c) => c.characterId === id);
-    const next = (own?.pendingAttacks ?? []).find((p) => !handledAttackRef.current.has(p.id));
-    if (!next) return;
-    handledAttackRef.current.add(next.id);
-    void resolveIncomingAttackRef.current(next);
-  }, [encSeq, encState, id, encId, ruleState, readOnly]);
 
   // Механики выданных предметами эффектов для числового канала (breakdown листа + панель действий).
   const itemGrantedPassives = useMemo(
@@ -731,6 +690,14 @@ const CharacterSheetMVP = () => {
     return [...map.entries()].sort((a, b) => a[0] - b[0]);
   }, [assembled?.spells]);
 
+  const resolveIncomingAttackRef = useRef<(pa: PendingAttack) => Promise<EncounterDecisionDraft | undefined>>(async () => undefined);
+  const decisionIssue = useEncounterDecisions({
+    enabled: Boolean(decisionScope && ownActor && !loading && !error && !encounterError && !streamError
+      && sheetCtx && runtimeState && ruleState && !sheetRuntimeBusy && !sheetActionsBusy && !pendingAtomicRetry),
+    scope: decisionScope, own: ownActor, seq: encSeq, apply: applyEncounter, refresh: refreshDecisionSheet,
+    save: resolveIncomingSave, attack: pending => resolveIncomingAttackRef.current(pending),
+  });
+
   if (loading) {
     return (
       <div className={rootCls}>
@@ -774,15 +741,14 @@ const CharacterSheetMVP = () => {
     if (!encId || !id || !runtimeState || !sheetCtx) return;
     const own = encStateRef.current.combatants.find((c) => c.characterId === id);
     if (!own) return;
-    const clearPending = async () => {
-      const remaining = (own.pendingAttacks ?? []).filter((x) => x.id !== pa.id);
-      try { await applyEncounter({ patches: [{ actor_id: own.actorId, set: { pendingAttacks: remaining } }] }, encSeqRef.current); } catch { /* best-effort */ }
-    };
+    const resources = { ...runtimeState.resources, reaction: runtimeState.resources.reaction ?? 1 };
     // Подбираем подходящую реакцию, которую можно оплатить; реакцию как ресурс не жёстко требуем.
     let chosen: { mechanics: Record<string, unknown>; slotIdx: number; level?: number } | null = null;
     for (const react of incomingReactions) {
       const cost = ((react.mechanics.activation as Record<string, unknown>)?.cost ?? []) as Record<string, unknown>[];
       const slotIdx = cost.findIndex((c) => String(c.resource) === 'spell_slot' && c.level != null);
+      if (cost.some(c => c.resource === 'item')) continue;
+      if (!canPay({ ...runtimeState, resources }, cost.filter((_, index) => index !== slotIdx)).ok) continue;
       let level: number | undefined;
       if (slotIdx >= 0) {
         const base = Number(cost[slotIdx].level) || 1;
@@ -796,7 +762,10 @@ const CharacterSheetMVP = () => {
       );
       if (res.decision === 'accept') { chosen = { mechanics: react.mechanics, slotIdx, level }; break; }
     }
-    if (!chosen) { await clearPending(); return; }
+    if (!chosen) {
+      const current = encStateRef.current.combatants.find(c => c.actorId === own.actorId);
+      return current && prepareEncounterDecision({ field: 'pendingAttacks', pending: pa, own: current, seq: encSeqRef.current });
+    }
 
     const { mechanics, slotIdx, level } = chosen;
     const reactName = String(mechanics.name ?? 'Реакция');
@@ -807,7 +776,8 @@ const CharacterSheetMVP = () => {
     // The prompt is asynchronous. Re-read the encounter snapshot so a hit,
     // heal, or temporary-HP change received while the dialog was open is not
     // overwritten with the stale `own` captured before the prompt.
-    const currentOwn = encStateRef.current.combatants.find((c) => c.actorId === own.actorId) ?? own;
+    const currentOwn = encStateRef.current.combatants.find((c) => c.actorId === own.actorId);
+    if (!currentOwn) return;
     const currentActiveEffects = (currentOwn.activeEffects
       ?? runtimeState.activeEffects) as RuntimeState['activeEffects'];
     // Лист может не трекать реакцию как ресурс — гарантируем её, чтобы оплата прошла (реакция тратится).
@@ -819,12 +789,11 @@ const CharacterSheetMVP = () => {
         temp: currentOwn.temp ?? 0,
       },
       activeEffects: currentActiveEffects,
-      resources: { ...runtimeState.resources, reaction: runtimeState.resources.reaction ?? 1 },
+      resources,
     };
-    let out;
-    try {
-      out = executeAction(runtimeForCast, rmech, { character: sheetCtx, passives, rng: () => Math.random(), selfId: id } as import('../mvp/contracts').ExecuteContext & { passives: typeof passives });
-    } catch { await clearPending(); return; }
+    const out = executeAction(runtimeForCast, rmech, {
+      character: sheetCtx, passives, rng: () => Math.random(), selfId: id,
+    } as import('../mvp/contracts').ExecuteContext & { passives: typeof passives });
 
     // Реакция уже материализовала свой modifier КД в out.state. Поэтому величина
     // бонуса остаётся данными заклинания/эффекта, а rollback лишь сравнивает итог.
@@ -850,33 +819,11 @@ const CharacterSheetMVP = () => {
         ? `${reactName}: КД ${ac}→${newAc} — атака «${pa.attackName}» (${pa.attackTotal}) промахивается, урон ${pa.damage} возвращён.`
         : `${reactName}: КД ${ac}→${newAc} — атака ${pa.attackTotal} всё же попадает.` },
     ];
-    pushToast(journal);
-    if (!journalOpen) setUnseen((u) => u + journal.length);
-    try {
-      const saved = await charactersV3Api.postEvents(id, journal.map((e) => ({ type: e.type, payload: e })));
-      saved.forEach((r) => seenEventIdsRef.current.add(r.id));
-      setJournal((prev) => [...prev, ...saved]);
-    } catch { /* журнал best-effort */ }
-    setCharacter((prev) => prev ? {
-      ...prev,
-      current_hp: finalHp,
-      resources: nextState.resources,
-      active_effects: nextState.activeEffects as unknown[],
-      turn_state: nextTurnState,
-    } : prev);
-    try {
-      await charactersV3Api.patchRuntime(id, {
-        resources: nextState.resources,
-        turn_state: nextTurnState,
-      });
-    } catch { /* best-effort */ }
-    const remaining = (currentOwn.pendingAttacks ?? []).filter((x) => x.id !== pa.id);
-    try {
-      await applyEncounter({
-        patches: [{ actor_id: own.actorId, set: { hp: finalHp, temp: finalTemp, activeEffects: nextState.activeEffects, pendingAttacks: remaining } }],
-        log: [{ message: `${character?.name ?? 'Персонаж'}: ${reactName}${negated ? ` — атака отражена, урон ${pa.damage} возвращён` : ''}` }],
-      }, encSeqRef.current);
-    } catch { /* best-effort */ }
+    return prepareEncounterDecision({
+      field: 'pendingAttacks', pending: pa, own: currentOwn, seq: encSeqRef.current, events: journal,
+      message: `${character.name}: ${reactName}${negated ? ` — атака отражена, урон ${pa.damage} возвращён` : ''}`,
+      reaction: { before: runtimeForCast, after: nextState, previousTurn: character.turn_state, nextTurn: nextTurnState, negated },
+    });
   };
 
   // Резолвер входящей атаки хранится в ref: детектирующий useEffect стоит ДО раннего return
@@ -1184,6 +1131,20 @@ const CharacterSheetMVP = () => {
       {roguelikeRunId && (
         <SheetRunPanel runId={roguelikeRunId} characterId={character.id} onLoaded={setSheetRun} />
       )}
+      {encId && (encounterError || streamError) && (
+        <div className="forge-note" role="alert">
+          {encounterError || streamError}{' '}
+          <button type="button" className="forge-btn ghost" onClick={() => void reloadEncounter()}>Обновить бой</button>
+        </div>
+      )}
+      {decisionIssue && <div className="forge-note" role="alert">
+        {decisionIssue.message}{' '}
+        <button type="button" className="forge-btn ghost" disabled={!decisionIssue.enabled} onClick={decisionIssue.retry}>
+          {decisionIssue.action === 'refresh' ? 'Обновить лист' : decisionIssue.action === 'reopen' ? 'Вернуться к решению' : 'Подтвердить без нового броска'}
+        </button>
+        {decisionIssue.decline && <button type="button" className="forge-btn ghost" disabled={!decisionIssue.enabled}
+          onClick={decisionIssue.decline}>Пропустить реакцию</button>}
+      </div>}
 
       {preferences?.temporary && <p className="forge-note" role="status">Браузер не смог сохранить порядок блоков и избранное. Изменения действуют до закрытия листа.</p>}
       {renderedV2 ? (
@@ -1212,7 +1173,7 @@ const CharacterSheetMVP = () => {
           readOnly={readOnly}
           encounterApply={applyEncounter}
           combatActive={combatLocked}
-          sheetActionDisabledReason={sheetActionDisabledReason}
+          sheetActionDisabledReason={coordinatedSheetActionDisabledReason}
           onRollInitiative={rollInitiative}
           rollingInitiative={rollingInit}
         />

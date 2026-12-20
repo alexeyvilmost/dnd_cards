@@ -1,3 +1,4 @@
+import { newRequestId } from '../api/requestId';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Grid3X3, LayoutGrid, ShoppingCart } from 'lucide-react';
@@ -194,7 +195,7 @@ const ShopDetail = () => {
         const items=cartRows.map(row=>({offer_id:row.id,quantity:row.quantity}));
         const signature=JSON.stringify([runId,items]);
         if(!pendingCart.current){try{pendingCart.current=JSON.parse(localStorage.getItem('boh:shop-pending:'+basketKey)||'null')}catch{/* storage unavailable */}}
-        if(pendingCart.current?.signature!==signature){const fresh=await roguelikeApi.get(runId);pendingCart.current={signature,revision:fresh.revision,commandId:crypto.randomUUID()};}
+        if(pendingCart.current?.signature!==signature){const fresh=await roguelikeApi.get(runId);pendingCart.current={signature,revision:fresh.revision,commandId:newRequestId()};}
         try{localStorage.setItem('boh:shop-pending:'+basketKey,JSON.stringify(pendingCart.current))}catch{/* storage unavailable */}
         const pending=pendingCart.current!;
         await roguelikeApi.command(runId,pending.revision,'buy_cart',{items},pending.commandId);

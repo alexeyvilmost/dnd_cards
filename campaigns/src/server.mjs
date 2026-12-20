@@ -22,6 +22,7 @@ const MAX_UPLOAD = 128 * 1024 * 1024;
 const MAX_CAMPAIGN = 2 * 1024 * 1024 * 1024;
 
 export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || './data',
+  enabled = process.env.CAMPAIGNS_ENABLED === '1',
   maxTotalUploadBytes = process.env.CAMPAIGNS_MAX_TOTAL_UPLOAD_BYTES,
   identityURL = process.env.BAG_API_URL || 'http://127.0.0.1:8080', authenticate } = {}) {
   directory = resolve(directory);
@@ -46,7 +47,7 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
       const { user_version: schema } = db.prepare('PRAGMA user_version').get();
       db.prepare('SELECT id,page_type FROM files LIMIT 1').get();
       if (schema !== 3) throw new Error('Unexpected schema');
-      res.json({ status: 'ok', service: 'campaigns', schema, database: 'ok', enabled: process.env.CAMPAIGNS_ENABLED === '1' });
+      res.json({ status: 'ok', service: 'campaigns', schema, database: 'ok', enabled: enabled === true });
     } catch {
       res.status(503).json({ status: 'error', service: 'campaigns', database: 'error' });
     }

@@ -18,6 +18,34 @@ export interface CompiledMonsterInstance {
   actions: RuleActionDefinition[];
 }
 
+// Phases are ordinary listeners. The engine already owns post-mitigation
+// damage, one-shot decisions, persistence and roll attribution.
+function healthPhaseListeners(monster: Monster): Record<string, unknown>[] {
+  const phases = monster.ai.health_phases;
+  if (phases === undefined) return [];
+  const invalid = () => new Error(`Некорректная смена фазы у «${monster.name}»`);
+  if (!Array.isArray(phases) || phases.length > 8) throw invalid();
+  const seen = new Set<string>();
+  return phases.map(({id, name, threshold, modifier}) => {
+    if (!/^[\w-]{1,64}$/.test(id) || typeof id !== 'string' || seen.has(id)
+      || typeof name !== 'string' || !name.trim()
+      || !Number.isFinite(threshold) || threshold <= 0 || threshold >= 1
+      || !['attack', 'damage', 'saving_throw', 'speed'].includes(modifier?.roll)
+      || !Number.isSafeInteger(modifier.value) || modifier.value <= 0 || modifier.value > 30) throw invalid();
+    seen.add(id);
+    return {
+      id: `health-phase:${id}`, name, healthPhaseThreshold: threshold, uses: {per: 'encounter'},
+      activation: {mode: 'triggered', trigger: {
+        event: 'damage_taken', timing: 'after', subject: 'self',
+        circumstances: [{kind: 'hp_fraction_above', value: 0}, {kind: 'hp_fraction_at_most', value: threshold}],
+      }},
+      effects: [{resolution: 'auto', who: 'self', result: [{
+        kind: 'modifier', applies_to: {roll: modifier.roll}, op: 'add', value: modifier.value,
+      }]}],
+    };
+  });
+}
+
 export function compileMonsterInstance(input: {
   monster: Monster;
   instanceId: string;
@@ -115,6 +143,7 @@ export function compileMonsterInstance(input: {
   };
   const aiPassives: Record<string, unknown>[] = [
     { id: 'monster-ai-profile', kind: 'monster_ai', ...input.monster.ai },
+    ...healthPhaseListeners(input.monster),
     ...(input.monster.ai.pack_tactics ? [{
       id: 'monster-pack-tactics', kind: 'modifier', name: 'Тактика стаи', op: 'advantage',
       applies_to: {roll: 'attack', filter: {nearbyEligibleAllyToTarget: true}},

@@ -139,7 +139,8 @@ export async function runSuite(argv,{frontendPlanning}={}) {
     }
     if (needsStack||goGroups.length) {
       await check('isolated-stack',async()=>{
-        stack=await startTestStack({dbOnly:!needsStack,profile:'integration',isolatedBuild:Boolean(args.shard),reuseBuild:args['reuse-ui-build']===true,go:args.go,pgBin:args['pg-bin'],equipmentIntent:args.suite==='extended',initiativeOptions:args.suite==='extended',workerMirrors:args.suite==='extended',catalogBatch:args.suite==='extended',preparationCache:args.suite==='extended',performance:args.suite==='extended'});
+        const includeCampaigns=browserGroups.some(group=>group.files.includes('frontend/e2e-local/campaigns.spec.ts'));
+        stack=await startTestStack({dbOnly:!needsStack,profile:'integration',includeCampaigns,isolatedBuild:Boolean(args.shard),reuseBuild:args['reuse-ui-build']===true,go:args.go,pgBin:args['pg-bin'],equipmentIntent:args.suite==='extended',initiativeOptions:args.suite==='extended',workerMirrors:args.suite==='extended',catalogBatch:args.suite==='extended',preparationCache:args.suite==='extended',performance:args.suite==='extended'});
         stack.env.OAUTH_TEST_DSN=stack.database.dsn;
         if(args.race){stack.env.TEST_GO_RACE='1';stack.env.CGO_ENABLED='1';}
         stack.env.CONTENT_MIGRATION_TEST_BOOTSTRAP='1';

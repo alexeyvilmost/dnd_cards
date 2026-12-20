@@ -44,10 +44,16 @@ export function execute(executable, args, {cwd = repositoryRoot, env = cleanEnvi
     });
   });
 }
-export async function freePort() {
-  const server = net.createServer();
+export async function reservePort() {
+  const server = net.createServer(socket => socket.destroy());
   await new Promise((resolve, reject) => {server.once('error', reject); server.listen(0, '127.0.0.1', resolve);});
-  const {port} = server.address(); await new Promise(resolve => server.close(resolve)); return port;
+  const {port} = server.address();
+  return {port, release: () => new Promise(resolve => server.close(resolve))};
+}
+export async function freePort() {
+  const reservation = await reservePort();
+  await reservation.release();
+  return reservation.port;
 }
 export async function writeRegistry(registry) {
   await mkdir(registry.directory, {recursive: true});

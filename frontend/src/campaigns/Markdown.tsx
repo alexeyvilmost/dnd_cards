@@ -1,3 +1,4 @@
+import { newRequestId } from '../api/requestId';
 import { useRef, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -22,7 +23,7 @@ function DiceButton({ formula, scope, fileId }: { formula: string; scope: string
   async function cast() {
     if (busy) return;
     setBusy(true); setError('');
-    command.current ??= crypto.randomUUID();
+    command.current ??= newRequestId();
     persist({ result, command: command.current });
     try { const rolled = await campaignsApi.roll(scope, fileId, formula, command.current); setResult(rolled); command.current = undefined; persist({ result: rolled }); }
     catch (reason) { setError((reason as Error).message); }

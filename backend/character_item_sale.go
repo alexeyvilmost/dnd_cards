@@ -10,14 +10,15 @@ import (
 	"gorm.io/gorm/clause"
 	"io"
 	"net/http"
-	"os"
 )
 
 type CharacterItemSaleRequest struct {
-	CommandID               string `json:"command_id"`
-	ExpectedRuntimeRevision int64  `json:"expected_runtime_revision"`
-	CardID                  string `json:"card_id"`
-	Quantity                int    `json:"quantity"`
+	CommandID               string               `json:"command_id"`
+	ExpectedRuntimeRevision int64                `json:"expected_runtime_revision"`
+	CardID                  string               `json:"card_id,omitempty"`
+	Quantity                int                  `json:"quantity,omitempty"`
+	Lines                   []inventoryBatchLine `json:"lines,omitempty"`
+	ExpectedCopper          *int                 `json:"expected_copper,omitempty"`
 }
 
 // A sale is computed from locked, server-owned inventory and card data. Its
@@ -49,12 +50,13 @@ func (cc *CharacterV3Controller) SellCharacterItem(c *gin.Context) {
 		return
 	}
 	commandID, err := uuid.Parse(request.CommandID)
-	if err != nil || commandID == uuid.Nil || request.ExpectedRuntimeRevision < 0 || request.Quantity < 1 || request.Quantity > 10000 {
+	if err != nil || commandID == uuid.Nil || request.ExpectedRuntimeRevision < 0 {
 		c.JSON(400, gin.H{"error": "неверная команда продажи"})
 		return
 	}
-	_, canonical, err := canonicalizeRawJSON(raw)
-	if err != nil {
+	decoded, canonical, err := canonicalizeRawJSON(raw)
+	object, valid := decoded.(map[string]any)
+	if err != nil || !valid || object["expected_runtime_revision"] == nil {
 		c.JSON(400, gin.H{"error": "неверная команда продажи"})
 		return
 	}
@@ -63,6 +65,11 @@ func (cc *CharacterV3Controller) SellCharacterItem(c *gin.Context) {
 	err = cc.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", userID.String()+":"+commandID.String()).Error; err != nil {
 			return err
+		}
+		var character CharacterV3
+		if err := characterV3OwnerScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}), c, userID).
+			Where("id = ?", characterID).First(&character).Error; err != nil {
+			return roguelikeError(403, "sale_forbidden", "Нет доступа к персонажу")
 		}
 		var receipt CharacterRuntimeCommandRecord
 		lookup := tx.Where("user_id = ? AND command_id = ?", userID, commandID).First(&receipt)
@@ -77,11 +84,6 @@ func (cc *CharacterV3Controller) SellCharacterItem(c *gin.Context) {
 		if !errors.Is(lookup.Error, gorm.ErrRecordNotFound) {
 			return lookup.Error
 		}
-		var character CharacterV3
-		if err := characterV3OwnerScope(tx.Clauses(clause.Locking{Strength: "UPDATE"}), c, userID).
-			Where("id = ?", characterID).First(&character).Error; err != nil {
-			return roguelikeError(403, "sale_forbidden", "Нет доступа к персонажу")
-		}
 		if character.CharacterType == "dungeon_crawl" {
 			return roguelikeError(409, "run_shop_required", "Продавайте предметы через магазин забега")
 		}
@@ -91,7 +93,7 @@ func (cc *CharacterV3Controller) SellCharacterItem(c *gin.Context) {
 		if character.RuntimeRevision != request.ExpectedRuntimeRevision {
 			return roguelikeError(409, "runtime_revision_conflict", "Состояние персонажа изменилось: обновите магазин")
 		}
-		next, amount, err := projectOwnedItemSale(c.Request.Context(), tx, roguelikeWorkerClient{URL: os.Getenv("RULES_WORKER_URL"), Token: os.Getenv("RULES_WORKER_TOKEN")}, &character, JSONMap{"card_id": request.CardID, "quantity": request.Quantity})
+		next, amount, err := projectOwnedItemSale(c.Request.Context(), tx, inventoryClient(), &character, JSONMap(object))
 		if err != nil {
 			return err
 		}

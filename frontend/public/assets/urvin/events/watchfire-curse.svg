@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <radialGradient id="ash"><stop stop-color="#7c3029"/><stop offset="1" stop-color="#22171d"/></radialGradient>
+    <linearGradient id="ember" x2="0" y2="1"><stop stop-color="#ffcb9d"/><stop offset="1" stop-color="#ee5e51"/></linearGradient>
+  </defs>
+  <circle cx="32" cy="32" r="32" fill="url(#ash)"/>
+  <g stroke="url(#ember)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M32 6c1 10-10 14-7 23-4-1-6-4-6-7-8 12-1 22 13 22s21-12 12-23c1 5-2 8-4 9 2-9-3-18-8-24Z" fill="#982d28"/>
+    <path d="M21 33q11-12 22 0-11 13-22 0Z" fill="#401923"/>
+    <path d="m17 54 30-10m-30 0 30 10M10 28l3 2m-1-12 4 2m35 10 3-2m-6-8 4-2"/>
+  </g>
+  <path fill="#ffd7aa" d="m32 27 3 6-3 6-3-6Z"/>
+</svg>

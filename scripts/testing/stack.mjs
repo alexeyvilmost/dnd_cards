@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {spawn} from 'node:child_process';
+import {createRequire} from 'node:module';
 import {createWriteStream, existsSync} from 'node:fs';
 import {mkdir, readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
@@ -7,7 +8,7 @@ import {randomBytes, createHash} from 'node:crypto';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {assertRunId, assertLocalOrigin, assertTestDsn, assertOwnedPath, assertRealOwnedPath, localFetch} from './guards.mjs';
-import {repositoryRoot, runsRoot, cleanEnvironment, execute, resolveTool, freePort, writeRegistry, readRegistry} from './runtime.mjs';
+import {repositoryRoot, runsRoot, cleanEnvironment, execute, resolveTool, freePort, reservePort, writeRegistry, readRegistry} from './runtime.mjs';
 import {startNativePostgres, stopNativePostgres} from './postgres.mjs';
 import {legacyBootstrapSQL, newAccounts, seedAccounts, seedCanonicalTemplates} from './fixtures.mjs';
 import {startTestUI} from './ui-server.mjs';
@@ -31,7 +32,8 @@ export async function waitReady(origin, resource, validate = () => true, timeout
   }
   throw new Error(`Local readiness timeout: ${resource}`);
 }
-export async function startTestStack({dbOnly = false, databaseLocale = 'C', pgBin = process.env.TEST_PG_BIN, go = process.env.TEST_GO, reuseBuild = false, isolatedBuild = false, reactProfile = false, catalogSnapshot, recoverySnapshot, recoveryWorkerArtifact, profile = 'fresh', performance: performanceEnabled = false, catalogBatch = false, catalogPrefetch = false, equipmentIntent = false, initiativeOptions = false, workerMirrors = false, preparationCache = false, compactReceipts = false, frozenCatalogs = false, combatAsync = false} = {}) {
+export async function startTestStack({dbOnly = false, databaseLocale = 'C', pgBin = process.env.TEST_PG_BIN, go = process.env.TEST_GO, reuseBuild = false, isolatedBuild = false, reactProfile = false, catalogSnapshot, recoverySnapshot, recoveryWorkerArtifact, profile = 'fresh', performance: performanceEnabled = false, catalogBatch = false, catalogPrefetch = false, equipmentIntent = false, initiativeOptions = false, workerMirrors = false, preparationCache = false, compactReceipts = false, frozenCatalogs = false, combatAsync = false, includeCampaigns = false} = {}) {
+  if (includeCampaigns && (profile !== 'integration' || dbOnly)) throw Error('Campaigns tests require the owned integration stack');
   if (!['fresh', 'integration'].includes(profile) || catalogSnapshot && profile !== 'fresh') throw new Error('Choose fresh, integration, or one explicit catalog snapshot; profiles cannot be combined');
   if (recoverySnapshot && (catalogSnapshot || profile !== 'fresh' || dbOnly) || recoveryWorkerArtifact && !recoverySnapshot) throw Error('Owned recovery cannot be combined with another bootstrap profile');
   const runId = assertRunId(`test_${randomBytes(12).toString('hex')}`);
@@ -39,7 +41,7 @@ export async function startTestStack({dbOnly = false, databaseLocale = 'C', pgBi
     createdAt: new Date().toISOString(), performanceEnabled: Boolean(performanceEnabled), ports: {}, processes: [], fixture: null};
   await mkdir(registry.directory, {recursive: true});
   const children = [], servers = [];
-  let database, cleanupPromise;
+  let database, cleanupPromise, campaigns;
   const controller = new AbortController();
   const interrupt = () => controller.abort(new Error('Local test stack interrupted'));
   process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
@@ -48,6 +50,7 @@ export async function startTestStack({dbOnly = false, databaseLocale = 'C', pgBi
     controller.abort();
     const errors = [];
     for (const server of servers.reverse()) {server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve));}
+    try { campaigns?.close(); } catch {errors.push('Unable to close the campaigns database');}
     for (const child of children.reverse()) {
       if (child.exitCode !== null) continue;
       const stopped = new Promise(resolve => child.once('close', resolve));
@@ -112,17 +115,37 @@ export async function startTestStack({dbOnly = false, databaseLocale = 'C', pgBi
     registry.uiBuild = {reused: reuseBuild && !isolatedBuild && !reactProfile, isolatedBuild, reactProfile, ...await snapshotTestUI(uiSource, registry)};
     const workerToken = randomBytes(32).toString('hex'), jwtSecret = randomBytes(32).toString('hex');
     const accounts = newAccounts();
-    for (const service of ['worker', 'api', 'ui', 'outbound']) registry.ports[service] = await freePort();
-    registry.origins = Object.fromEntries(['worker', 'api', 'ui', 'outbound'].map(name => [name, `http://127.0.0.1:${registry.ports[name]}`]));
+    registry.origins = {};
+    const register = (name, port) => {
+      registry.ports[name] = port;
+      registry.origins[name] = `http://127.0.0.1:${port}`;
+    };
     // This proxy rejects external HTTP/HTTPS without contacting the target.
     const deny = createServer((_req, res) => {res.writeHead(503); res.end('External calls are disabled in local tests');});
     deny.on('connect', (_req, socket) => socket.end('HTTP/1.1 503 Local test egress disabled\r\n\r\n'));
-    await new Promise(resolve => deny.listen(registry.ports.outbound, '127.0.0.1', resolve)); servers.push(deny);
+    await new Promise((resolve, reject) => {deny.once('error', reject); deny.listen(0, '127.0.0.1', resolve);});
+    servers.push(deny);
+    register('outbound', deny.address().port);
     const artifactFile = recoveryWorkerArtifact ? await assertRealOwnedPath(runsRoot, recoveryWorkerArtifact) : path.join(workerOutput, 'artifact.cjs');
     const artifactHash = `sha256:${createHash('sha256').update(await readFile(artifactFile)).digest('hex')}`;
+    register('worker', await freePort());
     const worker = await startProcess('worker', process.execPath, [path.join(frontend, 'worker/server.mjs')], cleanEnvironment({PORT: String(registry.ports.worker), LISTEN_HOST: '127.0.0.1', RULES_WORKER_TOKEN: workerToken, RULES_ARTIFACT_FILE: artifactFile, RULES_ARTIFACTS_DIR: path.join(registry.directory, 'rules-artifacts'), SOURCE_COMMIT: 'local-test', ...(performanceEnabled ? {RULES_PERFORMANCE_ENABLED: '1'} : {})}));
     await waitReady(registry.origins.worker, '/health', async response => (await response.json()).artifactHash === artifactHash, 30_000, () => worker.exitCode === null);
     registry.artifactHash = artifactHash;
+    // Both origins must be known before API startup (CORS). Bind the real UI
+    // now, keeping the API port reserved until the child can take ownership.
+    const reservation = await reservePort();
+    try {
+      register('api', reservation.port);
+      if (includeCampaigns) {
+        const {tsImport} = createRequire(path.join(repositoryRoot, 'campaigns/package.json'))('tsx/esm/api');
+        const {createApp} = await tsImport('../../campaigns/src/server.mjs', import.meta.url);
+        campaigns = await createApp({directory: path.join(registry.directory, 'campaigns'), enabled: true, identityURL: registry.origins.api});
+      }
+      const ui = await startTestUI({root: registry.uiBuild.directory, apiOrigin: registry.origins.api, cacheAssets: performanceEnabled, campaigns});
+      servers.push(ui);
+      register('ui', ui.address().port);
+    } finally { await reservation.release(); }
     const backendEnv = cleanEnvironment({DATABASE_URL: database.dsn, PORT: String(registry.ports.api), LISTEN_HOST: '127.0.0.1', JWT_SECRET: jwtSecret, DB_COMPACT_RECEIPTS: compactReceipts ? '1' : '0', DB_FROZEN_CATALOGS: frozenCatalogs ? '1' : '0', RULES_COMBAT_ASYNC_PERSIST_ENABLED: combatAsync ? '1' : '0',
       RULES_WORKER_URL: registry.origins.worker, RULES_WORKER_TOKEN: workerToken, CONTENT_ADMIN_USER_IDS: accounts.admin.id,
       CORS_ALLOWED_ORIGINS: registry.origins.ui, OPENAI_API_KEY: '', OPENAI_BASE_URL: `${registry.origins.outbound}/v1`, HTTPS_PROXY: registry.origins.outbound, HTTP_PROXY: registry.origins.outbound,
@@ -149,7 +172,6 @@ export async function startTestStack({dbOnly = false, databaseLocale = 'C', pgBi
       const response = await localFetch(registry.origins.api, '/api/auth/login', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({username: account.username, password: account.password})});
       if (!response.ok) throw new Error('Seeded local test account cannot log in');
     }
-    const ui = await startTestUI({root: registry.uiBuild.directory, apiOrigin: registry.origins.api, port: registry.ports.ui, cacheAssets: performanceEnabled}); servers.push(ui);
     await waitReady(registry.origins.ui, '/', async response => (await response.text()).includes('<html'));
     await waitReady(registry.origins.ui, '/api/health');
     Object.assign(env, {TEST_API_ORIGIN: registry.origins.api, TEST_UI_ORIGIN: registry.origins.ui, TEST_WORKER_ORIGIN: registry.origins.worker, TEST_WORKER_TOKEN: workerToken,

@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"dnd-cards-backend/roguelikecontent"
 	"encoding/hex"
 	"encoding/json"
@@ -523,12 +524,19 @@ func (rc *RoguelikeController) Create(c *gin.Context) {
 		return
 	}
 	var request CreateRoguelikeRunRequest
-	if err := c.ShouldBindJSON(&request); err != nil || (request.SourceCharacterID == uuid.Nil && len(request.SourceCharacterIDs) == 0 && len(request.Templates) == 0) {
+	if err := c.ShouldBindJSON(&request); err != nil || (request.SourceCharacterID == uuid.Nil && len(request.SourceCharacterIDs) == 0 && len(request.Templates) == 0 && request.ChallengeCode == "") {
 		writeGameplayError(c, http.StatusBadRequest, "source_required", gin.H{"error": "выберите персонажа для забега"})
 		return
 	}
 	var created *RoguelikeRun
+	var options []*sql.TxOptions
+	if request.Challenge || request.ChallengeCode != "" {
+		options = append(options, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	}
 	err := rc.db.Transaction(func(tx *gorm.DB) error {
+		if err := prepareUrvinRequest(tx, &request); err != nil {
+			return err
+		}
 		if len(request.Templates) > 0 {
 			ids := request.SourceCharacterIDs
 			if request.SourceCharacterID != uuid.Nil {
@@ -538,7 +546,7 @@ func (rc *RoguelikeController) Create(c *gin.Context) {
 				ids = []uuid.UUID{request.SourceCharacterID}
 			}
 			var err error
-			created, err = createRoguelikePartyWithTemplates(tx, userID, ids, request.Templates)
+			created, err = createRoguelikePartyFromSelection(tx, userID, ids, request.Templates, request.ChallengeCode)
 			if err == nil {
 				err = configureRoguelikeMode(tx, created, request)
 			}
@@ -617,7 +625,7 @@ func (rc *RoguelikeController) Create(c *gin.Context) {
 		run.Character.AccessMode = characterV3AccessOwner
 		created = run
 		return configureRoguelikeMode(tx, run, request)
-	})
+	}, options...)
 	if err != nil {
 		writeRoguelikeError(c, err)
 		return
@@ -791,6 +799,10 @@ func startRoguelikeEncounter(tx *gorm.DB, run *RoguelikeRun) error {
 	names := []string{}
 	for _, member := range selected.Members {
 		member.Quantity *= partySize
+		if run.Mode == urvinMode {
+			difficulty, _ := run.Journey["difficulty"].(string)
+			member.Monster.MaxHP = urvinMonsterHP(member.Monster.MaxHP, difficulty)
+		}
 		selectedMonsters = append(selectedMonsters, member.Monster)
 		roster = append(roster, map[string]any{"monster_id": member.Monster.ID,
 			"monster_slug": member.Entry.Slug, "monster_name": member.Monster.Name,
@@ -1016,6 +1028,7 @@ func rewardRoguelikeVictory(tx *gorm.DB, run *RoguelikeRun) error {
 	if err != nil {
 		return err
 	}
+	publishRoguelikeStats(run)
 	history := roguelikeEncounterHistory(run.Checkpoint)
 	if key, ok := run.Encounter["composition_key"].(string); ok {
 		history = append(history, key)
@@ -1041,16 +1054,21 @@ func completeRoguelikeEncounter(tx *gorm.DB, run *RoguelikeRun) error {
 		return roguelikeError(http.StatusConflict, "trusted_combat_missing", "серверный бой ещё не инициализирован")
 	}
 	outcome := combatOutcome(run.Character)
+	var state map[string]any
 	if len(run.CombatEnvelope) > 0 {
-		outcome = ""
-		if state, ok := run.CombatEnvelope["state"].(map[string]any); ok {
-			outcome, _ = state["outcome"].(string)
-		}
+		state, _ = combatWireMap(run.CombatEnvelope["state"])
+		outcome, _ = state["outcome"].(string)
+	} else if run.Character != nil && run.Character.TurnState != nil {
+		state, _ = combatWireMap((*run.Character.TurnState)[SOLO_COMBAT_KEY])
+	}
+	if roguelikeDecisionPending(state) {
+		return roguelikeError(409, "combat_decision_pending", "Сначала завершите все решения и броски в бою")
 	}
 	switch outcome {
 	case "victory":
 		return rewardRoguelikeVictory(tx, run)
 	case "defeat":
+		publishRoguelikeStats(run)
 		run.Status = RoguelikeStatusDefeat
 		run.Phase = RoguelikePhaseEnded
 		return nil

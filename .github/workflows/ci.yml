@@ -131,7 +131,7 @@ jobs:
         working-directory: frontend
         run: npm ci --ignore-scripts
       - name: Install campaigns test dependencies
-        if: matrix.shard == 'unit'
+        if: matrix.shard == 'unit' || matrix.shard == 'flows'
         working-directory: campaigns
         run: npm ci --ignore-scripts --include=dev
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093

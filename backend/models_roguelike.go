@@ -99,6 +99,9 @@ type RoguelikeCombatEvent struct {
 func (RoguelikeCombatEvent) TableName() string { return "roguelike_combat_events" }
 
 type CreateRoguelikeRunRequest struct {
+	Difficulty         string                    `json:"difficulty"`
+	Challenge          bool                      `json:"challenge"`
+	ChallengeCode      string                    `json:"challenge_code"`
 	Templates          []RoguelikeTemplateSource `json:"templates"`
 	Mode               string                    `json:"mode"`
 	AuraID             string                    `json:"aura_id"`

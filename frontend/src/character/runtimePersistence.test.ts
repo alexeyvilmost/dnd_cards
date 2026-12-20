@@ -1,4 +1,6 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiRequestError } from '../api/client';
 import { encountersApi, type EncounterApply } from '../battle/encountersApi';
 import { charactersV3Api } from './api';
 import { persistCharacterRuntime } from './runtimePersistence';
@@ -11,6 +13,9 @@ import { SOLO_COMBAT_SCHEMA_VERSION, type SoloCombatState } from '../solo-combat
 const character = (linked = true): ForgeCharacter => ({
   id: 'character-1',
   name: 'Hero',
+  access_mode: 'owner',
+  user_id: 'player',
+  runtime_revision: 10,
   current_hp: 10,
   max_hp: 10,
   active_effects: [{ id: 'old', name: 'Old' }],
@@ -18,7 +23,7 @@ const character = (linked = true): ForgeCharacter => ({
   current_encounter_id: linked ? 'encounter-1' : null,
 } as unknown as ForgeCharacter);
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { sessionStorage.clear(); vi.restoreAllMocks(); });
 
 describe('persistCharacterRuntime encounter ownership', () => {
   it('uses only CharacterV3 PATCH when no encounter owns the runtime', async () => {
@@ -31,22 +36,21 @@ describe('persistCharacterRuntime encounter ownership', () => {
     expect(getEncounter).not.toHaveBeenCalled();
   });
 
-  it('routes protected fields through version-aware encounter Apply and keeps unrelated PATCH fields', async () => {
+  it('sends protected fields and costs together and never sends the compatibility PATCH first', async () => {
     const linked = character(true);
-    vi.spyOn(charactersV3Api, 'patchRuntime').mockResolvedValue({
-      ...linked,
-      resources: { action: 0 },
-      turn_state: { temp_hp: 2, death_saves: { failures: 1 } },
-    });
+    const patch = vi.spyOn(charactersV3Api, 'patchRuntime');
     vi.spyOn(encountersApi, 'get').mockResolvedValue({
       id: 'encounter-1', name: 'Fight', owner_user_id: 'owner', seq: 12,
       state: {
-        combatants: [{ actorId: 'hero-actor', characterId: 'character-1', name: 'Hero', hp: 10, maxHp: 10, temp: 2 }],
+        combatants: [{ actorId: 'hero-actor', characterId: 'character-1', name: 'Hero', hp: 10, maxHp: 10, temp: 2, activeEffects: [{ id: 'old', name: 'Old' }] }],
         round: 1, activeIndex: 0,
       },
     });
     const apply = vi.fn<EncounterApply>().mockResolvedValue({
       seq: 13,
+      committed_seq: 13,
+      character: { ...linked, runtime_revision: 11, current_hp: 6, resources: { action: 0 },
+        active_effects: [{ id: 'new', name: 'New' }], turn_state: { temp_hp: 4, death_saves: { failures: 1 } } },
       state: {
         combatants: [{
           actorId: 'hero-actor', characterId: 'character-1', name: 'Hero', hp: 6, maxHp: 10, temp: 4,
@@ -63,7 +67,10 @@ describe('persistCharacterRuntime encounter ownership', () => {
       turn_state: { temp_hp: 4, death_saves: { failures: 1 } },
     }, apply);
 
+    expect(patch).not.toHaveBeenCalled();
     expect(apply).toHaveBeenCalledWith({
+      command_id: expect.any(String),
+      sheet: { character_id: linked.id, patch: { expected_runtime_revision: 10, resources: { action: 0 }, turn_state: { death_saves: { failures: 1 } } } },
       patches: [{ actor_id: 'hero-actor', set: {
         hp: 6,
         activeEffects: [{ id: 'new', name: 'New' }],
@@ -76,6 +83,69 @@ describe('persistCharacterRuntime encounter ownership', () => {
       active_effects: [{ id: 'new', name: 'New' }],
       turn_state: { temp_hp: 4, death_saves: { failures: 1 } },
     });
+  });
+
+  it('reuses the same id and both versions on explicit repeat, with no private fields in storage', async () => {
+    const linked = character();
+    const get = vi.spyOn(encountersApi, 'get').mockResolvedValue({
+      id: 'encounter-1', name: 'Fight', owner_user_id: 'owner', seq: 12,
+      state: { combatants: [{ actorId: 'player', characterId: linked.id, hp: 10, maxHp: 10, name: linked.name }], round: 1, activeIndex: 0 },
+    });
+    const patch = vi.spyOn(charactersV3Api, 'patchRuntime');
+    const updated = { ...linked, current_hp: 4, runtime_revision: 12, resources: { private_use: 0 } };
+    const apply = vi.fn<EncounterApply>().mockRejectedValueOnce(new ApiRequestError('Сеть'))
+      .mockResolvedValueOnce({ seq: 14, committed_seq: 13, replayed: true, character: updated,
+        state: { combatants: [], round: 1, activeIndex: 0 } });
+    const send = () => persistCharacterRuntime(linked, { current_hp: 8, resources: { private_use: 0 } }, apply);
+    await expect(send()).rejects.toThrow('Сеть');
+    expect(apply).toHaveBeenCalledOnce();
+    expect(JSON.stringify(sessionStorage)).not.toContain('private_use');
+    await expect(send()).resolves.toEqual(updated);
+    expect(apply.mock.calls[0]).toEqual(apply.mock.calls[1]);
+    expect(get).toHaveBeenCalledOnce();
+    expect(patch).not.toHaveBeenCalled();
+    expect(sessionStorage.length).toBe(0);
+    apply.mockRejectedValueOnce(new ApiRequestError('Устарело', 409, 'encounter_revision_conflict'));
+    await expect(send()).rejects.toThrow('Устарело');
+    expect(patch).not.toHaveBeenCalled();
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('fails closed without a current revision, endpoint or matching sheet acknowledgement', async () => {
+    const linked = character();
+    const get = vi.spyOn(encountersApi, 'get').mockResolvedValue({
+      id: 'encounter-1', name: 'Fight', owner_user_id: 'owner', seq: 12,
+      state: { combatants: [{ actorId: 'player', characterId: linked.id, hp: 10, maxHp: 10, name: linked.name }], round: 1, activeIndex: 0 },
+    });
+    const patch = vi.spyOn(charactersV3Api, 'patchRuntime');
+    const apply = vi.spyOn(encountersApi, 'apply').mockRejectedValueOnce(new ApiRequestError('Старая версия', 404))
+      .mockResolvedValueOnce({ seq: 13, committed_seq: 13, character: { ...linked, id: 'wrong-sheet', runtime_revision: 11 },
+        state: { combatants: [], round: 1, activeIndex: 0 } });
+    const payload = { current_hp: 8, resources: { action: 0 } };
+    await expect(persistCharacterRuntime({ ...linked, runtime_revision: undefined }, payload)).rejects.toThrow('версию персонажа');
+    expect(get).not.toHaveBeenCalled();
+    await expect(persistCharacterRuntime(linked, payload)).rejects.toThrow('Старая версия');
+    expect(apply).toHaveBeenCalledOnce();
+    await expect(persistCharacterRuntime(linked, payload)).rejects.toThrow('не подтвердил');
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it('does not republish stale HP for an unrelated expense or charge the sheet for a known conflict', async () => {
+    const linked = character();
+    const apply = vi.fn<EncounterApply>();
+    const patch = vi.spyOn(charactersV3Api, 'patchRuntime').mockResolvedValue({ ...linked, current_hp: 3 });
+    const get = vi.spyOn(encountersApi, 'get').mockResolvedValue({
+      id: 'encounter-1', name: 'Fight', owner_user_id: 'owner', seq: 12,
+      state: { combatants: [{ actorId: 'hero', characterId: linked.id, hp: 3, maxHp: 10, name: linked.name }], round: 1, activeIndex: 0 },
+    });
+    const same = { current_hp: 10, resources: { action: 0 }, turn_state: { temp_hp: 2 }, active_effects: [{ name: 'Old', id: 'old' }] };
+    await expect(persistCharacterRuntime(linked, same, apply)).resolves.toMatchObject({ current_hp: 3 });
+    expect(get).not.toHaveBeenCalled();
+    await expect(persistCharacterRuntime(linked, { ...same, current_hp: 8 }, apply)).rejects.toThrow('изменилось');
+    expect(get).toHaveBeenCalledOnce();
+    expect(patch).toHaveBeenCalledOnce();
+    expect(apply).not.toHaveBeenCalled();
   });
 
   it('keeps HP and temporary HP aligned with an active dedicated combat envelope', async () => {

@@ -3,6 +3,10 @@ import {prepareSheetEquipmentCommand} from '../character/sheetEquipmentCommand';
 import {loadSheetCombatParticipant} from '../character/sheetCombatTargetRuntime';
 import {newSheetRuntimeCommandId} from '../character/sheetCombatSession';
 import { useSheetEquipmentSave } from '../character/useSheetEquipmentSave';
+import {useInventoryBatch} from '../character/useInventoryBatch';
+import type {InventoryMove} from '../character/inventoryBatch';
+import {currentRuntimeCommandCharacters} from '../character/sheetRuntimeCommand';
+import {BatchButton,BatchStatus} from './InventoryBatchEditor';
 import {characterV3ErrorMessage} from '../character/api';
 import { previewAnchor } from '../utils/previewAnchor';
 import { containerTransferIssue } from '../character/containerCapacity';
@@ -93,7 +97,7 @@ type Dialog =
 
 export default function SheetEquipmentPanel(props: Props) {
   // Inventory dialogs and immutable pending requests belong to one character.
-  return <CharacterEquipmentPanel key={props.character.id} {...props} />;
+  return <CharacterEquipmentPanel key={props.character.user_id+':'+props.character.id} {...props} />;
 }
 
 function CharacterEquipmentPanel({
@@ -120,10 +124,51 @@ function CharacterEquipmentPanel({
   const [attuneOpen, setAttuneOpen] = useState(false);
   const [showEmptySlots, setShowEmptySlots] = useState(false);
   const [containerOpen,setContainerOpen]=useState<Card|null>(null);
+  const [bulkContainer,setBulkContainer]=useState(false);
+  const [runRevision,setRunRevision]=useState<number>();
   const [transfer,setTransfer]=useState<{card:Card;containerId:string;direction:'in'|'out'}|null>(null);
   const transferSaving=useRef(false);
 
   const runtime = useMemo(() => forgeToRuntimeState(character), [character]);
+  const runId=character.character_type==='dungeon_crawl'?activeRunId():undefined;
+  const [batchMessage,setBatchMessage]=useState('');
+  const batch=useInventoryBatch({
+    owner:character.user_id,scope:character.id,operation:'move',
+    commit:async request=>{
+      if(request.operation!=='move'||request.actorId!==character.id||request.runId!==runId)throw Error('Проверьте персонажа');
+      return charactersV3Api.moveItems(character.id,{
+        command_id:request.commandId,expected_runtime_revision:request.expectedRevision,
+        direction:request.direction,container_id:request.containerId,lines:request.lines,
+        ...(runId?{roguelike_run_id:runId,expected_run_revision:request.runRevision}:{}),
+      });
+    },
+    accept:async(response,command)=>{
+      const current=await currentRuntimeCommandCharacters({
+        request:{command_id:command.commandId,events:[],participants:[{character_id:command.actorId,expected_runtime_revision:command.expectedRevision}]},
+        response,loadCurrent:charactersV3Api.get,
+      });
+      onUpdated(current[character.id]);setContainerOpen(null);setBulkContainer(false);
+      setBatchMessage(`Перемещено предметов — ${command.lines.reduce((sum,row)=>sum+row.quantity,0)}`);
+      if(runId)notifyRunUpdated();
+    },
+    refresh:async()=>{
+      onUpdated(await charactersV3Api.get(character.id));
+      setContainerOpen(null);setBulkContainer(false);
+      if(runId)notifyRunUpdated();
+    },
+  });
+  useEffect(()=>{
+    setRunRevision(undefined);
+    if(!containerOpen||!runId||readOnly)return;
+    let active=true;
+    void roguelikeApi.get(runId).then(run=>{
+      if(!active)return;
+      if(run.phase!=='camp'||run.status!=='active')setError('Перемещать несколько предметов можно только в лагере.');
+      else if(runCharacter(run,character.id)?.runtime_revision!==character.runtime_revision)setError('Инвентарь изменился. Обновите лист.');
+      else setRunRevision(run.revision);
+    }).catch(()=>{if(active)setError('Не удалось проверить состояние забега. Откройте контейнер заново.');});
+    return ()=>{active=false;};
+  },[containerOpen,runId,readOnly,character.id,character.runtime_revision]);
   void passives; void ruleState; // КД/оружие считаются в шапке листа
 
   const cardIds = useMemo(() => {
@@ -156,7 +201,7 @@ function CharacterEquipmentPanel({
   const cardMap = cards;
   const equipmentSave = useSheetEquipmentSave({
     characterId: character.id,
-    disabled: readOnly || otherBusy,
+    disabled: readOnly || otherBusy || batch.busy || !!batch.pending,
     prepare: async (operation) => {
       const runId = activeRunId();
       const [run, authority] = await Promise.all([runId ? roguelikeApi.get(runId) : Promise.resolve(null), charactersV3Api.equipmentAuthority()]);
@@ -176,7 +221,17 @@ function CharacterEquipmentPanel({
     onUpdated,
   });
   const pendingEquipment = equipmentSave.pending;
-  const busy = otherBusy || equipmentSave.saving;
+  const busy = otherBusy || equipmentSave.saving || batch.busy || !!batch.pending;
+  const allowBatch=!readOnly && character.access_mode==='owner' && !character.current_encounter_id &&
+    character.runtime_revision!=null && (character.character_type!=='dungeon_crawl'||!!runId);
+  const moveMany=async(move:InventoryMove)=>{
+    if(!allowBatch||busy||pendingEquipment||(runId&&runRevision==null))return;
+    setBatchMessage('');setError(null);
+    // Close the dialog only on success or an unknown outcome. In both cases
+    // the sheet owns the receipt and can reconcile it even after a reload.
+    await batch.send({operation:'move',actorId:character.id,expectedRevision:character.runtime_revision!,
+      runId,runRevision,containerId:move.containerId,direction:move.direction,lines:move.lines});
+  };
   // Контейнеры-цели «убрать в контейнер»: носимые предметы type='container' на верхнем уровне.
   // Используются и в списке (индикатор), и в диалоге предмета (перенос «в контейнер»).
   const containerTargets = useMemo(
@@ -197,7 +252,7 @@ function CharacterEquipmentPanel({
   const previewInterface = itemPreview === 'interface';
 
   const persist = useCallback(async (next: RuntimeState) => {
-    if (readOnly||pendingEquipment) return false;
+    if (readOnly||pendingEquipment||batch.busy||batch.pending) return false;
     const equipmentIssue=itemEquipmentChangeIssue(runtime,next,[...cardMap.values()]);
     if(equipmentIssue){setError(equipmentIssue);return false;}
     setBusy(true);
@@ -219,7 +274,7 @@ function CharacterEquipmentPanel({
     } finally {
       setBusy(false);
     }
-  }, [character, encounterApply, onUpdated, readOnly, runtime, cardMap,pendingEquipment]);
+  }, [character, encounterApply, onUpdated, readOnly, runtime, cardMap,pendingEquipment,batch.busy,batch.pending]);
 
   // S5 контейнеры: положить предмет в контейнер / достать обратно (хелперы S4 + общий persist).
   const transferQuantity=(request:NonNullable<typeof transfer>)=>runtime.inventory.find(r=>r.cardId===request.card.id&&(request.direction==='in'?!r.containerId:r.containerId===request.containerId))?.qty??0;
@@ -480,6 +535,8 @@ function CharacterEquipmentPanel({
     <>
       {(error || equipmentSave.error) && <p className="issues">{error || equipmentSave.error}</p>}
       {combatRedirect&&<a href={combatRedirect}>Вернуться в бой</a>}
+      {allowBatch&&<BatchStatus error={batch.error} pending={!!batch.pending} busy={batch.busy||otherBusy||equipmentSave.saving} onRetry={()=>void batch.send()}/>}
+      {batchMessage&&<p role="status" className="forge-note">{batchMessage}</p>}
       {pendingEquipment&&<p className="issues">Изменение экипировки ожидает подтверждения. <button type="button" disabled={busy||readOnly} onClick={()=>void commitEquipment()}>Повторить сохранение</button></p>}
 
       <div className="sheet-equip-topbar">
@@ -528,7 +585,12 @@ function CharacterEquipmentPanel({
       </div>
 
       <div className="sheet-group">
-        <h3 className="sheet-h3">Инвентарь</h3>
+        <div className="sheet-group-heading">
+          <h3 className="sheet-h3">Инвентарь</h3>
+          {allowBatch&&containerTargets.length>0&&<BatchButton disabled={busy||!!pendingEquipment} onClick={()=>{
+            setHoveredItem(null);setError(null);setBatchMessage('');setBulkContainer(true);setContainerOpen(containerTargets[0]);
+          }}>Переместить несколько</BatchButton>}
+        </div>
         {!character.inventory_items?.length && (
           <p className="forge-note">Инвентарь пуст — используйте «Добавить» вверху листа.</p>
         )}
@@ -575,7 +637,12 @@ function CharacterEquipmentPanel({
         />
       )}
 
-      {containerOpen&&!transfer&&<ContainerInventoryDialog container={containerOpen} runtime={runtime} cards={cardMap} busy={busy||readOnly} error={error} onClose={()=>setContainerOpen(null)} onOpenContainer={setContainerOpen} onTransfer={(card,direction)=>beginTransfer(card,containerOpen.id,direction)}/>}
+      {containerOpen&&!transfer&&(!batch.pending||batch.busy)&&<ContainerInventoryDialog containers={containerTargets}
+        container={containerOpen} runtime={runtime} cards={cardMap} busy={busy||readOnly||!!pendingEquipment} error={error||batch.error}
+        onClose={()=>{setContainerOpen(null);setBulkContainer(false);}} onOpenContainer={setContainerOpen}
+        initialDirection={bulkContainer?'in':undefined} revision={character.runtime_revision}
+        onBatch={allowBatch&&(!runId||runRevision!=null)?moveMany:undefined}
+        onTransfer={(card,direction)=>beginTransfer(card,containerOpen.id,direction)}/>}
       {transfer&&<QuantityTransferDialog key={`${transfer.card.id}:${transfer.containerId}:${transfer.direction}`} card={transfer.card} max={transferMax} from={transfer.direction==='in'?'Инвентарь':cardMap.get(transfer.containerId)?.name??'Контейнер'} to={transfer.direction==='out'?'Инвентарь':cardMap.get(transfer.containerId)?.name??'Контейнер'} busy={busy} error={error} onConfirm={quantity=>void confirmTransfer(quantity)} onClose={()=>setTransfer(null)}/>}
 
       {attuneOpen && (

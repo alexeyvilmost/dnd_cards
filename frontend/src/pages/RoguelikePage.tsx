@@ -7,7 +7,9 @@ import CharacterTemplateLibrary from '../components/CharacterTemplateLibrary';
 import RunPartyCamp from '../components/RunPartyCamp';
 import {UrvinStash} from '../components/UrvinJourney';
 import type { ForgeCharacter } from '../character/types';
-import { roguelikeApi, type RoguelikeRun, type UrvinDefinition } from '../roguelike/api';
+import { roguelikeApi, type RoguelikeRun, type UrvinDefinition, type UrvinDifficulty } from '../roguelike/api';
+import {ChallengeLookup, UrvinConditions, UrvinDifficultyPicker} from '../components/UrvinChallenge';
+import {RunCombatHistory} from '../components/RunCombatStats';
 import SheetActionLine from '../components/SheetActionLine';
 import {useSiteSettings} from '../settings';
 import '../components/UrvinJourney.css';
@@ -35,6 +37,11 @@ function RunList() {
   const settings=useSiteSettings();
   const [mode,setMode]=useState<'classic'|'urvin'>('classic'),[definition,setDefinition]=useState<UrvinDefinition>(),[aura,setAura]=useState('');
   const [modeError,setModeError]=useState('');
+  const [difficulty,setDifficulty]=useState<UrvinDifficulty>('standard');
+  const [play,setPlay]=useState<'normal'|'challenge'|'code'>('normal');
+  const [lookup,setLookup]=useState({code:'',revision:0});
+  const creatingChallenge=mode==='urvin' && play==='challenge';
+  const usingCode=mode==='urvin' && play==='code';
   const loadModes=()=>{setModeError('');void roguelikeApi.modes().then(setDefinition).catch(()=>setModeError('Не удалось загрузить ауры.'));};
   useEffect(loadModes,[]);
   const [manageShop,setManageShop]=useState(false),[shopSettingsOpen,setShopSettingsOpen]=useState(false);
@@ -50,7 +57,7 @@ function RunList() {
   const [names, setNames] = useState<Record<string, string>>({});
   const [naming, setNaming] = useState(false);
   const dialogRef = useCombatDialogFocus(naming);
-  const count = selected.length + presets.length;
+  const count = (creatingChallenge?0:selected.length) + presets.length;
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const auraReady = mode !== 'urvin' || auraAllowsParty(definition?.auras.find(item => item.id === aura), count);
@@ -75,6 +82,8 @@ function RunList() {
     if ('reason' in party) return party.reason;
     setError(null);
     setMode(party.mode);
+    setPlay('normal');
+    setDifficulty(run.journey?.difficulty??'standard');
     setAura(party.aura);
     setSelected(party.selected);
     setPresets(party.presets);
@@ -84,14 +93,15 @@ function RunList() {
     heading.current?.focus();
     heading.current?.scrollIntoView?.({block:'start'});
   };
-  const create = async () => {
-    if (!count || count > 6 || busy || !auraReady || presets.some(preset => !names[preset.id]?.trim())) return;
+  const create = async (challengeCode?:string) => {
+    if (busy || (!challengeCode && (!count || count > 6 || !auraReady || (!creatingChallenge && presets.some(preset => !names[preset.id]?.trim()))))) return;
     setBusy(true);
     setError(null);
     try {
-      const options = {...(mode === 'urvin' ? {mode, aura_id: aura} : {}),
-        ...(presets.length ? {templates: presets.map(preset => ({template_id: preset.id, name: names[preset.id].trim()}))} : {})};
-      const run = Object.keys(options).length ? await roguelikeApi.create(selected, options) : await roguelikeApi.create(selected);
+      const options = {...(mode === 'urvin' ? {mode, aura_id: aura, ...(difficulty!=='standard'?{difficulty}:{}), ...(creatingChallenge?{challenge:true}:{})} : {}),
+        ...(presets.length ? {templates: presets.map(preset => ({template_id: preset.id, name: creatingChallenge?preset.name:names[preset.id]?.trim()}))} : {})};
+      const run = challengeCode ? await roguelikeApi.create([],{mode:'urvin',challenge_code:challengeCode})
+        : Object.keys(options).length ? await roguelikeApi.create(creatingChallenge?[]:selected, options) : await roguelikeApi.create(selected);
       navigate(`/roguelike/${run.id}`);
     } catch (reason) {
       setError(errorMessage(reason));
@@ -129,7 +139,17 @@ function RunList() {
               </HoverCard>
             </div>
             {repeatNotice && <p className="run-repeat-notice" role="status">{repeatNotice}</p>}
-            {mode==='urvin'&&<section className="urvin-aura-picker"><h3>Стартовая аура</h3>
+            {mode==='urvin'&&<div className="urvin-settings">
+              <div role="group" aria-label="Условия старта" className="urvin-mode-switch">
+                {(['normal','challenge','code'] as const).map((value,index)=><button type="button" key={value} disabled={busy}
+                  aria-pressed={play===value} onClick={()=>{setPlay(value);setRepeatNotice('');setError(null);if(value!=='code')setLookup({code:'',revision:0});}}>
+                  {['Своя группа','Создать испытание','По коду'][index]}</button>)}
+              </div>
+              {creatingChallenge&&<p>Выберите пресеты и ауру. После старта можно поделиться кодом. Он повторит состав, сложность и маршрут. Броски у всех свои.</p>}
+              {usingCode&&<ChallengeLookup key={lookup.revision} initialCode={lookup.code} definition={definition} presets={availablePresets} busy={busy} onStart={code=>void create(code)}/>}
+              {!usingCode&&<UrvinDifficultyPicker difficulty={difficulty} onChange={setDifficulty} disabled={busy}/>}
+            </div>}
+            {mode==='urvin'&&!usingCode&&<section className="urvin-aura-picker"><h3>Стартовая аура</h3>
               {!definition?<p>{modeError||'Загружаем ауры…'}{modeError&&<button onClick={loadModes}>Повторить</button>}</p>:<div className="cs-action-tiles">{definition.auras.map(effect=>{
                 return <SheetActionLine key={effect.id} effectRef={effect} name={effect.name} imageUrl={effect.image_url}
                   description={effect.description} variant={settings.entityDisplay.effects} iconShape="round" selected={aura===effect.id}
@@ -137,10 +157,10 @@ function RunList() {
               })}</div>}
               <p>{aura&&!auraReady?'Выберите другую ауру для этой группы.':definition?.auras.find(a=>a.id===aura)?.description??'Выберите одну ауру. Она действует на всю группу.'}</p>
             </section>}
-            <CharacterTemplateLibrary forRun runSelection={{selectedIds: presets.map(preset => preset.id), full: count >= 6, busy, onLoaded: setAvailablePresets,
+            <div hidden={usingCode}><CharacterTemplateLibrary forRun runSelection={{selectedIds: presets.map(preset => preset.id), full: count >= 6, busy, onLoaded: setAvailablePresets,
               onToggle: preset => {setPresets(rows => rows.some(row => row.id === preset.id) ? rows.filter(row => row.id !== preset.id) : [...rows, preset]);
-                setNames(current => ({...current, [preset.id]: current[preset.id] ?? preset.name}));}}} />
-            <div className="run-selection-divider"><h3>Ваши персонажи</h3></div>
+                setNames(current => ({...current, [preset.id]: current[preset.id] ?? preset.name}));}}} /></div>
+            {!usingCode && !creatingChallenge&&<><div className="run-selection-divider"><h3>Ваши персонажи</h3></div>
             {characters.length ? (
               <>
                 <div className="run-party-selection" role="group" aria-label="Состав группы">
@@ -151,15 +171,18 @@ function RunList() {
               </>
             ) : (
               <p>Нет свободных подходящих персонажей. Выберите пресеты выше или <Link to="/character-forge">создайте персонажа</Link>.</p>
-            )}
-            <div className="run-start-footer"><span>Выбрано {count} / 6</span>
-              <button type="button" className="roguelike-primary" disabled={busy || !count || !auraReady} onClick={() => presets.length ? setNaming(true) : void create()}>
-                {busy ? 'Создаём…' : `Начать забег · ${count}`}
+            )}</>}
+            {!usingCode&&<div className="run-start-footer"><span>Выбрано {count} / 6</span>
+              <button type="button" className="roguelike-primary" disabled={busy || !count || count>6 || !auraReady} onClick={() => presets.length&&!creatingChallenge ? setNaming(true) : void create()}>
+                {busy ? 'Создаём…' : creatingChallenge?`Начать испытание · ${count}`:`Начать забег · ${count}`}
               </button>
-            </div>
+            </div>}
           </section>
 
-          <RoguelikeHistory runs={runs} busy={busy} onRemove={removeRun} onRepeat={repeatParty}/>
+          <RoguelikeHistory runs={runs} busy={busy} onRemove={removeRun} onRepeat={repeatParty} onChallenge={code=>{
+            setMode('urvin');setPlay('code');setLookup(current=>({code,revision:current.revision+1}));setRepeatNotice('');setError(null);
+            heading.current?.focus();heading.current?.scrollIntoView?.({block:'start'});
+          }}/>
         </div>
       )}
       {manageShop&&<button className="roguelike-secondary run-shop-settings" onClick={()=>setShopSettingsOpen(true)}>Настройки магазина забега</button>}
@@ -243,6 +266,7 @@ function RunCamp({ id }: { id: string }) {
           <SheetActionLine effectRef={run.journey.aura} name={run.journey.aura.name} imageUrl={run.journey.aura.image_url}
             description={run.journey.aura.description} variant={settings.entityDisplay.effects} iconShape="round" onActivate={()=>{}}/>
         </div>}
+        {run.mode==='urvin'&&run.journey&&<UrvinConditions journey={run.journey}/>}
         <div className="roguelike-ending-stats" aria-label="Результат забега">
           <span><strong>{run.experience.toLocaleString('ru-RU')}</strong><small>опыта каждому</small></span>
           <span><strong>{run.encounters_won}</strong><small>выиграно боёв</small></span>
@@ -253,6 +277,7 @@ function RunCamp({ id }: { id: string }) {
             ? <span><strong>{run.journey.nodes.filter(node => node.completed).length}</strong><small>пройдено комнат</small></span>
             : Number.isInteger(run.supplies) && <span><strong>{run.supplies}</strong><small>осталось припасов</small></span>}
         </div>
+        <RunCombatHistory run={run}/>
       </>}
       <div className="roguelike-ending-actions">
         {run?.status === 'defeat' && <button type="button" className="roguelike-primary" onClick={() => void retry()}>

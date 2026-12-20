@@ -42,6 +42,29 @@ describe('ActiveEffectCard', () => {
     expect(container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.getAttribute('aria-label')).toBe(name);
   });
 
+  it.each([
+    ['/assets/urvin/events/echoes-ward.svg', true],
+    ['https://example.test/remote.svg', false],
+    ['/assets/../private.png', false],
+  ] as const)('uses the saved description and limits temporary effect art to local assets (%s)', async (image_url,local) => {
+    const request = vi.spyOn(effectsApi,'getEffect');
+    const group:ActiveEffectDisplayGroup={key:'temporary',name:'Благословение',duration:'до долгого отдыха',
+      source:'Благословение',instructions:[],effects:[{id:'temporary',name:'Благословение',source:'Благословение',mechanics:{
+        runtime_preview:{image_url,description:'Бонус +1 к спасброскам.',effect_type:'positive_effect',source:'Древняя арка'},
+      }}]};
+    await act(async()=>root.render(<ActiveEffectCard group={group} variant="row"/>));
+    expect(container.textContent).toContain('Бонус +1 к спасброскам.');
+    expect(container.textContent).toContain('Источник: Древняя арка');
+    await act(async()=>root.render(<ActiveEffectCard group={group} variant="icon"/>));
+    expect(container.querySelector('img')?.getAttribute('src')).toEqual(local?image_url:undefined);
+    await act(async()=>container.querySelector<HTMLButtonElement>('button[aria-label="Благословение"]')!.click());
+    const dialog=document.body.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('Бонус +1 к спасброскам.');
+    expect(dialog.textContent).toContain('Древняя арка');
+    expect(dialog.textContent).toContain('до долгого отдыха');
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it('loads the exact library effect identity carried by runtime data', async () => {
     const request = vi.spyOn(effectsApi, 'getEffect').mockResolvedValue({
       id: 'effect:bardic', card_number: 'EFFECT-bardic-inspiration',

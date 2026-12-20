@@ -98,7 +98,10 @@ export async function rollout(argv, options = {}) {
 
   async function mainReady(allowed) {
     const main = privateFile(join(root, 'active.json'));
-    assert(main.status === 'active' && main.manifest?.releaseCommit === sourceCommit, 'Main release mismatch');
+    // A later main release may continue using the separately pinned service.
+    // Verification still requires the exact original service receipt and image.
+    assert(main.status === 'active' && COMMIT.test(main.manifest?.releaseCommit)
+      && (command === 'verify' || main.manifest.releaseCommit === sourceCommit), 'Main release mismatch');
     const api = await inspect('container', backend);
     const edge = await inspect('network', network);
     assert(api.Name === '/' + backend && api.State.Running && api.State.Health?.Status === 'healthy'
@@ -268,12 +271,12 @@ export async function rollout(argv, options = {}) {
     const free = (options.freeSpace ?? freeSpace)(home);
     assert(free >= previousBytes * 3 + quota + 1024 ** 3, 'Insufficient space for snapshot, rehearsal, live copy and reserve');
     mkdirSync(run, { mode: 0o700 });
-    mkdirSync(store, { mode: 0o700 });
-    if (!options.testMount) chownSync(store, 1000, 1000);
     const intent = { deploymentId, sourceCommit, imageDigest, imageId: candidate.Id, previousId: prior?.deploymentId ?? null, startedAt: now() };
-    write(join(run, 'intent.json'), intent);
     let stopped = false, live;
     try {
+      mkdirSync(store, { mode: 0o700 });
+      if (!options.testMount) chownSync(store, 1000, 1000);
+      write(join(run, 'intent.json'), intent);
       let source;
       if (prior) {
         source = liveData(prior.deploymentId);

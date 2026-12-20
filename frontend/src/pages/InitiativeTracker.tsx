@@ -1,3 +1,4 @@
+import { newRequestId } from '../api/requestId';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Swords, RotateCcw, SkipForward, Play, Download, BookOpen, Share2 } from 'lucide-react';
 import InitiativeCharacterBlock from '../components/initiative/InitiativeCharacterBlock';
@@ -178,7 +179,7 @@ const InitiativeTracker: React.FC = () => {
   const importToLibrary = useCallback(async (url: string) => {
     const data = await importFromTtgClubUrl(url);
     const creature: LibraryCreature = {
-      id: crypto.randomUUID(),
+      id: newRequestId(),
       name: data.name,
       type: 'monster',
       color: COLOR_BY_TYPE.monster,

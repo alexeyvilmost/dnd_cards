@@ -18,6 +18,11 @@
 .campaign-session-block h2, .campaign-session-index h2 { font-size: 21px; margin: 0; }
 .campaign-session-block h3 { margin: 20px 0 9px; color: var(--site-gold); font-size: 14px; font-weight: 500; }
 .campaign-session-entry { padding-block: 6px; border-top: 1px solid var(--site-line); }
+.session-party, .session-party-ready { padding: 0 0 12px; font-size: 13px; }
+.session-party button { margin: 4px 6px 0 0; }
+.session-party p { margin: 4px 0; }
+.session-party ul { padding-inline-start: 18px; list-style: disc; color: var(--site-gold); }
+.session-party-ready { color: var(--site-gold); }
 .campaign-session-entry > :first-child { flex: 1; background: none; padding: 6px 0; min-width: 0; text-align: left; justify-content: flex-start; border: 0; }
 .campaign-session-entry > :first-child:hover, .campaign-session a:hover { color: var(--site-gold); text-decoration: underline; text-underline-offset: 4px; }
 .campaign-session-entry img { width: 80px; height: 55px; object-fit: cover; border-radius: 4px; }
