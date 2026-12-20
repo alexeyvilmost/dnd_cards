@@ -1,0 +1,102 @@
+[
+  {
+    "id": "186c5141-3613-5821-a9eb-a03035e8b15e",
+    "card_number": "SPELL-VAR-SPELL-0309-cha",
+    "before": "71c8b6bb3a009150c872418c73f645a55e6c01bb59b05cbed00e3fe985c1b18e",
+    "after": "9f2e5f0bf4f45f1ab69af049dd419c2c86ca5ca6bfe91329f230e3ff1b3b505b",
+    "edits": [
+      {
+        "path": "effects,0,who",
+        "value": "target"
+      }
+    ]
+  },
+  {
+    "id": "222767ca-4a15-4b52-b08a-e4678e9df0dc",
+    "card_number": "otto_irresistible_dance",
+    "before": "1357033bebc4ec0553ed5242dc15ff5b7cde29d0882cdec6c464e13635d9d1b6",
+    "after": "dda2f4531a5ac04bd130835a9e7d85347f672f8cbfb30982b61c177080ca2df2",
+    "edits": [
+      {
+        "path": "effects,0,on_fail,0,duration,concentration",
+        "value": true
+      }
+    ]
+  },
+  {
+    "id": "4abefac8-329b-4c70-a59a-84dca2d194d3",
+    "card_number": "SPELL-0199",
+    "before": "15d53f1ba6da1d35890f68c28b9b8d8416e304bf44b0dbf592e7d03b45ea138b",
+    "after": "960443f4817ce2b9e6e7a52549c6e1f3d6f19355a8c8b82195c35a95e66955e5",
+    "edits": [
+      {
+        "path": "effects,0,on_fail,0,duration,concentration",
+        "value": true
+      },
+      {
+        "path": "effects,0,on_fail,1,duration,concentration",
+        "value": true
+      }
+    ]
+  },
+  {
+    "id": "5dd0fb4a-aa4e-46ec-ae64-c2a7e1c1718b",
+    "card_number": "flesh_to_stone",
+    "before": "b6d2b122239c9a55236b3871d5089c968c3fdab54caeeee7d02a7a11c2d38aef",
+    "after": "26bb0ce64826083209ef91684c7e810ee59f3f15da6856ded6cc2b28960ec58e",
+    "edits": [
+      {
+        "path": "effects,0,on_fail,0,duration,concentration",
+        "value": true
+      }
+    ]
+  },
+  {
+    "id": "afee6aec-f388-5145-afd9-d2248b11f041",
+    "card_number": "SPELL-VAR-SPELL-0309-dex",
+    "before": "04867928bc7d4f9a9d2198f22e03d1a8fba32add39fac3f6cca62f852e8b8cc5",
+    "after": "e5503ac3a9e8ea1a1f9380cf9124bcdcbc61d64b6e9e0918f196ca5d15016f28",
+    "edits": [
+      {
+        "path": "effects,0,who",
+        "value": "target"
+      }
+    ]
+  },
+  {
+    "id": "b90cfc4d-8b5b-5fce-a2d1-6253a66e3245",
+    "card_number": "SPELL-VAR-SPELL-0309-str",
+    "before": "8d460656359ff981b93c34627a7fea32fc5ce899ae35734f40f381e5f1911a92",
+    "after": "451f9564252b283db0ecb0dbcc34cdc2793be8eba6c3fffea3e87c4d04c7125b",
+    "edits": [
+      {
+        "path": "effects,0,who",
+        "value": "target"
+      }
+    ]
+  },
+  {
+    "id": "dc418112-dc22-5528-a621-36a275704cca",
+    "card_number": "SPELL-VAR-SPELL-0309-wis",
+    "before": "1b7350bf30cd348bda45996ec67962133f31ef8d5d871c0f9f87ab1babf0c4d5",
+    "after": "9aa04cb80ae9deb97320599e47d972226824fa1de86c7bc093ee0d613dfd16d3",
+    "edits": [
+      {
+        "path": "effects,0,who",
+        "value": "target"
+      }
+    ]
+  },
+  {
+    "id": "e0964be4-192b-53c2-aa0c-329f5f0e7a12",
+    "card_number": "SPELL-VAR-SPELL-0309-int",
+    "before": "81deeccb3807d67e40b479ff5d14eb375009516cb7370e110763b824d46ddd60",
+    "after": "5cf2bf01ec898ad289b198dc29535e99dbf21c4e569c9bd5ad2e892d06f3665e",
+    "edits": [
+      {
+        "path": "effects,0,who",
+        "value": "target"
+      }
+    ]
+  }
+]

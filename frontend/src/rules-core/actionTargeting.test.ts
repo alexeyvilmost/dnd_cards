@@ -135,6 +135,23 @@ describe('compileMechanicsTargeting', () => {
 });
 
 describe('materializeDeclaredMechanicsTargeting', () => {
+  it('adapts explicit world points without inferring missing areas or actor targets', () => {
+    const point = { shape: 'point', domain: 'world', actor_targets: false, range_ft: 5 };
+    const compiled = materializeDeclaredMechanicsTargeting({ targeting: point });
+    expect(compileDeclaredMechanicsTargeting(compiled)).toMatchObject({
+      minTargets: 0, maxTargets: 0, allowedRelations: [], rangeFt: 5,
+    });
+    expect(point.shape).toBe('point');
+    for (const bad of [{ actor_targets: true }, { domain: 'actor' }, { range_ft: undefined },
+      { allowed_relations: ['enemy'] }, { max_targets: 1 }, { filter: 'ally' }]) {
+      expect(() => materializeDeclaredMechanicsTargeting({ targeting: { ...point, ...bad } }))
+        .toThrow(ActionTargetingDefinitionError);
+    }
+    expect(() => compileDeclaredMechanicsTargeting(
+      materializeDeclaredMechanicsTargeting({ targeting: { ...point, shape: 'area' } }),
+    )).toThrow(ActionTargetingDefinitionError);
+  });
+
   it('preserves an already strict declaration including supported shape aliases', () => {
     const declared: JsonObject = {
       targeting: {

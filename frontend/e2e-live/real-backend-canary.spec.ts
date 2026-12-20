@@ -1596,7 +1596,7 @@ test('required production spine: empty Forge reaches sheet and dedicated combat 
     await expect(attackLog, 'the resolved roll keeps its data-owned action identity')
       .toContainText(rangedAction.name);
     await expect(attackLog.locator('.combat-log-detail--roll').first(), 'the target selection resolves an attack roll')
-      .toContainText('Атака против КЗ');
+      .toContainText('Атака против КД');
 
     character = await checkedJSON<CharacterResponse>(
       auth.api,

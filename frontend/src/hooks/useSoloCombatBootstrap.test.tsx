@@ -9,13 +9,17 @@ import type {Action} from '../types';
 import {useSoloCombatBootstrap} from './useSoloCombatBootstrap';
 import {ApiRequestError} from '../api/client';
 
-const mocks=vi.hoisted(()=>({character:vi.fn(),run:vi.fn(),command:vi.fn(),initiative:vi.fn(),participant:vi.fn(),refresh:vi.fn(),create:vi.fn()}));
+const mocks=vi.hoisted(()=>({character:vi.fn(),run:vi.fn(),command:vi.fn(),initiative:vi.fn(),participant:vi.fn(),refresh:vi.fn(),create:vi.fn(),prepare:vi.fn()}));
+vi.mock('../solo-combat/laboratoryLevel',()=>({prepareLaboratoryCharacter:mocks.prepare}));
 vi.mock('../character/api',()=>({charactersV3Api:{get:mocks.character}}));
 vi.mock('../roguelike/api',()=>({roguelikeApi:{get:mocks.run,command:mocks.command,initiativeOptions:mocks.initiative}}));
 vi.mock('../api/client',async original=>({...await original<typeof import('../api/client')>(),actionsApi:{getActions:async()=>({actions:[]})}}));
 vi.mock('../utils/cardsIndex',()=>({getCardsIndex:async()=>new Map()}));
 vi.mock('../character/sheetCombatTargetRuntime',()=>({loadSheetCombatParticipant:mocks.participant}));
-vi.mock('../solo-combat/persistence',()=>({readSoloCombatState:(turn:ForgeCharacter['turn_state'])=>turn?.solo_combat_v1}));
+vi.mock('../solo-combat/persistence',()=>({
+  readSoloCombatState:(turn:ForgeCharacter['turn_state'])=>turn?.solo_combat_v1,
+  writeSoloCombatState:(_:unknown,scene:SoloCombatState|null)=>({solo_combat_v1:scene}),
+}));
 vi.mock('../solo-combat/engine',async original=>({...await original<typeof import('../solo-combat/engine')>(),refreshSoloCombatParticipants:mocks.refresh,createSoloCombatState:mocks.create}));
 vi.mock('../monsters/api',()=>({monstersApi:{get:async(id:string)=>({id,action_ids:[],effect_ids:[]})}}));
 (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
@@ -39,7 +43,46 @@ describe('combat route bootstrap ownership',()=>{
       setCharacter:vi.fn(),setParticipantCharacters:vi.fn(),setOpeningState:vi.fn(),setState,setBusy,setStaleRulesSnapshot:vi.fn(),setError};
     container=document.createElement('div');document.body.append(container);root=createRoot(container);
   });
-  afterEach(async()=>{await act(async()=>root.unmount());container.remove();});
+  afterEach(async()=>{await act(async()=>root.unmount());container.remove();localStorage.clear();});
+
+  it.each([false,true])('reopens a laboratory setup URL without replacing a saved attempt unless confirmed (%s)',async replace=>{
+    const saved={...state('a'),runtimeRevision:3};
+    localStorage.setItem('bagofholding:combat-lab:a',JSON.stringify({version:1,characters:{a:character('a')},turnState:{solo_combat_v1:saved}}));
+    options.laboratory=true;options.replaceLaboratory=replace;options.laboratoryLevel=11;
+    mocks.prepare.mockImplementation(async (row,level)=>({...row,level}));
+    options.initialRequestedRef.current=[{id:'monster',quantity:1}];
+    mocks.create.mockResolvedValue(state('a'));
+    await render('a',null);
+    if(replace) {
+      expect(mocks.prepare).toHaveBeenCalledOnce();
+      expect(options.characterRef.current?.level).toBe(11);
+      expect(persist).toHaveBeenCalledExactlyOnceWith(state('a'),true);
+      expect(navigate).toHaveBeenCalledExactlyOnceWith('/combat-lab/a',{replace:true});
+    } else {
+      expect(mocks.prepare).not.toHaveBeenCalled();
+      expect(persist).not.toHaveBeenCalled();
+      expect(mocks.create).not.toHaveBeenCalled();
+      expect(setState).toHaveBeenLastCalledWith(saved);
+    }
+    expect(mocks.command).not.toHaveBeenCalled();
+  });
+
+  it.each([true,false])('projects only the main character on fresh laboratory routes (%s)',async laboratory=>{
+    const hero={...character('a'),level:2};
+    const ally={...character('ally'),level:3};
+    mocks.character.mockImplementation(async id=>id==='a'?hero:ally);
+    mocks.prepare.mockImplementation(async (row,level)=>({...row,level}));
+    mocks.create.mockResolvedValueOnce(state('a'));
+    options.laboratory=laboratory;options.laboratoryLevel=17;
+    options.initialRequestedRef.current=[{id:'monster',quantity:1}];
+    options.initialAlliesRef.current=['ally'];
+    await render('a',null);
+    expect(mocks.prepare).toHaveBeenCalledTimes(laboratory?1:0);
+    expect(options.participantCharactersRef.current.a.level).toBe(laboratory?17:2);
+    expect(options.participantCharactersRef.current.ally.level).toBe(3);
+    expect(hero.level).toBe(2);
+    expect(mocks.command).not.toHaveBeenCalled();
+  });
 
   it('does not let a late previous character response replace the current owned battle',async()=>{
     const first=deferred<ForgeCharacter>();mocks.character.mockImplementation((id:string)=>id==='a'?first.promise:Promise.resolve(character(id)));

@@ -28,6 +28,8 @@ describe('shared settings categories',()=>{
     const before=getSettings();
     await click('Звук и музыка');
     expect(container.textContent).toContain('Включить звук');
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Фоновая музыка"]')?.value).toBe('0');
+    expect(before.audioEffects).toBeGreaterThan(0);
     const enabled=()=>container.querySelector<HTMLInputElement>('#settings-section-audio input[type="checkbox"]')!;
     await act(async()=>enabled().click());
     expect(getSettings()).toEqual({...before,audioEnabled:false});

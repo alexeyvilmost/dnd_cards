@@ -1,0 +1,68 @@
+.combat-lab-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.combat-lab-actions > p { flex-basis: 100%; margin: 0; color: #e3c587; }
+.lab-replay {
+  margin: 0 20px 18px;
+  padding: 14px;
+  background: linear-gradient(110deg, #392919, #231b13);
+  border: 1px solid #8a693e;
+  border-radius: 11px;
+}
+.lab-replay h3, .lab-replay button, .lab-replay > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lab-replay h3 { margin: 0; color: #ebca8b; font: 700 17px Pangolin; }
+.lab-replay p { margin: 8px 0; color: #d3bfa4; font-size: 13px; line-height: 1.45; }
+.lab-replay > div { flex-wrap: wrap; margin-top: 12px; }
+.lab-replay button {
+  min-height: 34px;
+  border: 1px solid #836541;
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: #efdabe;
+  background: #1b150f;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+.lab-replay button.lab-replay__primary { background: #d7b67a; color: #271a0e; }
+.lab-replay button:hover:not(:disabled), .lab-replay button:focus-visible { border-color: #ffe0a6; }
+.lab-replay p[role="status"] { color: #f0dfc0; }
+.lab-replay p[role="alert"] { color: #ffaf92; }
+.lab-replay__dice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 8px 0 0;
+  min-width: 0;
+  border: 0;
+  border-top: 1px solid #81633d;
+}
+.lab-replay__dice legend { padding: 0 8px 0 0; color: #ebca8b; }
+.lab-replay .lab-replay__dice label { display: grid; flex: 1; gap: 4px; font-size: 13px; color: #d3bfa4; }
+.lab-replay .lab-replay__dice select {
+  font-size: 13px;
+  min-height: 34px;
+  padding: 6px;
+  border: 1px solid #836541;
+  border-radius: 6px;
+  background: #1b150f;
+  color: #efdabe;
+}
+.lab-replay__dice button { align-self: end; }
+.lab-replay__dice p { flex-basis: 100%; margin: 0; }
+.combat-topbar__navigation.is-laboratory { display:grid; justify-items:start; gap:3px; font-size:13px; }
+.combat-topbar__navigation.is-laboratory .lab-dice-indicator { color:#f8ce81; font-size:12px; }
+@media (max-width:760px) {
+  .combat-topbar__navigation.is-laboratory svg { display:none; }
+  .combat-topbar__navigation.is-laboratory { font-size:11px; }
+  .combat-topbar__navigation.is-laboratory .lab-dice-indicator { font-size:10px; }
+}

@@ -67,7 +67,7 @@ const DEFAULTS: SiteSettings = {
   hideUnavailableActions: true,
   audioEnabled: true,
   audioMaster: .65,
-  audioMusic: .3,
+  audioMusic: 0,
   audioEffects: .8,
   audioUI: .35,
   combat3d: false,

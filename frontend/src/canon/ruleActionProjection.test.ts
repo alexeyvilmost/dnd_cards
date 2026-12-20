@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, Spell } from '../types';
+import { validateMechanics } from '../engine/validateMechanics';
+import { materializeCatalogActionMechanics } from './ruleActionProjectionCompatibility';
 import {
   applySpellCastingOverride,
   declaredSpellCastingOverride,
@@ -55,6 +57,40 @@ function declaredMechanics(): Dict {
 }
 
 describe('shared declarative rule-action projection', () => {
+  it.each(['melee', 'ranged'])('materializes legacy fixed %s attacks without mutating source rows', (mode) => {
+    const attack = { resolution: 'attack_roll', vs: 'ac', ability: 'dex', attack_bonus_override: 3,
+      attack_kind: mode, on_hit: [{ kind: 'damage', amount: '1d4', type: 'piercing' }] };
+    const mechanics = { ...declaredMechanics(), requires_active_effect: 'form', effects: [attack] };
+    const meta = { id: 'natural', name: 'Natural attack', kind: 'action' as const };
+    const action: Action = {
+      id: meta.id, name: meta.name, card_number: 'test', mechanics, description: '',
+      rarity: 'common', action_type: 'class_feature', resource: 'action', created_at: '', updated_at: '',
+    };
+    expect(validateMechanics(mechanics, meta).valid).toBe(true);
+    expect(projectRuleAction(action).mechanics.effects).toMatchObject([{ attack_kind: `weapon_${mode}` }]);
+    expect(materializeCatalogActionMechanics(mechanics, action.id).effects)
+      .toMatchObject([{ attack_kind: `weapon_${mode}` }]);
+    expect(attack.attack_kind).toBe(mode);
+    expect(projectRuleAction(spell(mechanics)).mechanics.effects).toEqual([attack]);
+    expect(validateMechanics(mechanics, { ...meta, kind: 'spell' }).valid).toBe(false);
+    expect(validateMechanics({ ...mechanics, requires_active_effect: undefined }, meta).valid).toBe(false);
+    for (const bad of [{ attack_bonus_override: undefined }, { ability: 'int' }, { attack_kind: 'unknown' },
+      { on_hit: [{ kind: 'damage', dice: 'weapon' }] }]) {
+      expect(validateMechanics({ ...mechanics, effects: [{ ...attack, ...bad }] }, meta).valid).toBe(false);
+    }
+  });
+
+  it('only adapts targetless rows at the catalog boundary', () => {
+    const source = { activation: { mode: 'active', cost: [] }, effects: [{ resolution: 'auto', who: 'self' }] };
+    expect(() => projectRuleAction(spell(source))).toThrow(/requires explicit mechanics.targeting/);
+    expect(materializeCatalogActionMechanics(source, 'test').targeting)
+      .toMatchObject({ domain: 'world', max_targets: 0, allowed_relations: [] });
+    for (const effect of [{ resolution: 'attack_roll' }, { resolution: 'save' }, { result: [{ who: 'target' }] }]) {
+      expect(() => materializeCatalogActionMechanics({ ...source, effects: [effect] }, 'test'))
+        .toThrow(/no mechanics.targeting/);
+    }
+  });
+
   it('takes spell-list identity only from mechanics, never localized display classes', () => {
     const first = projectRuleAction(spell(declaredMechanics(), ['волшебник']));
     const renamed = projectRuleAction(spell(declaredMechanics(), ['совсем другой текст']));

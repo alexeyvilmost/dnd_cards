@@ -2192,8 +2192,8 @@
     },
     {
       "path": "frontend/src/schemas/mechanics.schema.json",
-      "sha256": "sha256:2c9c82543ba1e667a7d0d6fec02f415e6dc5e48aeb7eb8c598d0db6aaf4f4308",
-      "bytes": 167179
+      "sha256": "sha256:f885cfbcec47d0dbd0d3c1ef0c08af39d685ffe3fe8ba48191251d9e28a21392",
+      "bytes": 183878
     },
     {
       "path": "frontend/src/solo-combat/data/battleMapSprites.json",

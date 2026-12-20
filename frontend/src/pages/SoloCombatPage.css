@@ -598,13 +598,13 @@
   padding: 0;
   list-style: none;
 }
-.combat-log-dice li {
+.combat-log-dice [role=listitem] {
   padding: 1px 4px;
   border: 1px solid #574a39;
   border-radius: 4px;
   color: #ddd0bd;
 }
-.combat-log-dice li.is-discarded {
+.combat-log-dice .is-discarded {
   opacity: 0.55;
   text-decoration: line-through;
 }

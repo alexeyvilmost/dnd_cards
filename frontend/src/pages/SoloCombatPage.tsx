@@ -1,6 +1,6 @@
 import { ArrowLeft, ChevronLeft, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { actionsApi, ApiRequestError, effectsApi, formatRequestError } from '../api/client';
 import { charactersV3Api, type CharacterRuntimeCommandRequest } from '../character/api';
 import { acceptedRuntimeCommandReceipt } from '../character/sheetRuntimeCommand';
@@ -27,6 +27,7 @@ import { combatRollInfluences } from '../solo-combat/engine';
 import { maximumActorLongJumpFt } from '../solo-combat/jump';
 import { persistedRollPresentation } from '../solo-combat/persistedRollPresentation';
 import { availableCombatSpellLevels } from '../solo-combat/spellCastChoices';
+import {performLaboratoryAction, type LaboratoryDice} from '../solo-combat/laboratoryAction';
 import {laboratoryCharacter} from '../solo-combat/laboratorySession';
 
 import { useCombatAudio } from '../audio/useCombatAudio';
@@ -121,14 +122,20 @@ function initiativeLabel(entry: SoloCombatState['initiative'][number]): string {
 export default function SoloCombatPage({laboratory = false}: {laboratory?: boolean}) {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
+  const [dice, setDice] = useState<LaboratoryDice>({});
+  const [attempt, setAttempt] = useState(0);
   const roguelikeRunId = laboratory ? null : searchParams.get('roguelike');
-  return <CombatSession key={`${id}:${roguelikeRunId}:${laboratory}`} id={id} laboratory={laboratory} roguelikeRunId={roguelikeRunId} searchParams={searchParams}/>;
+  return <CombatSession key={`${id}:${roguelikeRunId}:${laboratory}:${attempt}`} id={id} laboratory={laboratory} roguelikeRunId={roguelikeRunId} searchParams={searchParams}
+    dice={dice} onDice={setDice} onLaboratoryRestore={() => setAttempt(value => value + 1)} />;
 }
 
-function CombatSession({id, laboratory, roguelikeRunId, searchParams}: {
+function CombatSession({id, laboratory, roguelikeRunId, searchParams, onLaboratoryRestore, dice, onDice}: {
   id: string | undefined; laboratory: boolean; roguelikeRunId: string | null; searchParams: URLSearchParams;
+  onLaboratoryRestore: () => void;
+  dice: LaboratoryDice; onDice: (dice: LaboratoryDice) => void;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const choiceDialog = useChoiceDialog();
   const [character, setCharacter] = useState<ForgeCharacter | null>(null);
   const [participantCharacters, setParticipantCharacters] = useState<Record<string, ForgeCharacter>>({});
@@ -207,7 +214,7 @@ function CombatSession({id, laboratory, roguelikeRunId, searchParams}: {
 
   const {persist, apply, resetStaleCombat} = useSoloCombatPersistence({id, laboratory, roguelikeRunId, characterRef, participantCharactersRef, setCharacter, setParticipantCharacters, setState, setBusy, setError: setRequestError, navigate});
 
-  useSoloCombatBootstrap({id, laboratory, roguelikeRunId, navigate, persist, requestChoice: choiceDialog.request, initialRequestedRef, initialAlliesRef, characterRef, trustedRunRef, participantCharactersRef, setCharacter, setParticipantCharacters, setOpeningState, setState, setBusy, setStaleRulesSnapshot, setError: setRequestError});
+  useSoloCombatBootstrap({id, laboratory, laboratoryLevel: location.state?.laboratoryLevel, replaceLaboratory: laboratory && location.state?.replaceScene === id, roguelikeRunId, navigate, persist, requestChoice: choiceDialog.request, initialRequestedRef, initialAlliesRef, characterRef, trustedRunRef, participantCharactersRef, setCharacter, setParticipantCharacters, setOpeningState, setState, setBusy, setStaleRulesSnapshot, setError: setRequestError});
 
   const acceptCombatRun = useCallback((accepted: RoguelikeRun) => {
     if (!accepted.combat_state || !accepted.character) throw new Error('Сервер не вернул состояние боя');
@@ -219,6 +226,7 @@ function CombatSession({id, laboratory, roguelikeRunId, searchParams}: {
     setState(accepted.combat_state);
   }, []);
   const applyIntent = useCombatCommandDispatch({sessionKey: `${id ?? ''}:${roguelikeRunId ?? ''}`, runRef: trustedRunRef, presentationBlockedRef,
+    applyLaboratory: laboratory && state ? command => apply(performLaboratoryAction(state, command, dice), {before:state, command}) : undefined,
     applyLocal: apply, onAccepted: acceptCombatRun, setBusy, setError: setRequestError});
 
   const upgradeCombatRules = async () => {
@@ -401,7 +409,7 @@ function CombatSession({id, laboratory, roguelikeRunId, searchParams}: {
     const rows = { ...participantCharactersRef.current, [row.id]: row };
     participantCharactersRef.current = rows;
     setParticipantCharacters(rows);
-    apply(next);
+    apply(next, null);
   };
 
   const addSceneMonster = async (monsterId: string) => {
@@ -411,7 +419,7 @@ function CombatSession({id, laboratory, roguelikeRunId, searchParams}: {
       Promise.all(monster.action_ids.map((actionId) => actionsApi.getAction(actionId))),
       Promise.all(monster.effect_ids.map((effectId) => effectsApi.getEffect(effectId))),
     ]);
-    apply(addSoloCombatMonster({ state, monster, actions, effects }));
+    apply(addSoloCombatMonster({ state, monster, actions, effects }), null);
   };
 
   const finish = async () => {
@@ -567,7 +575,13 @@ function CombatSession({id, laboratory, roguelikeRunId, searchParams}: {
       {settingsOpen && <SheetSettingsDialog initialPage="combat" onClose={() => setSettingsOpen(false)} />}
       <MonsterTurnController state={state} disabled={(laboratory && sceneConstructorOpen) || presentation.blocked || Boolean(trustedRunRef.current) || busy || Boolean(pendingTurnStart) || Boolean(state.pendingAlertSwapActorIds?.length) || Boolean(state.pendingInterception) || Boolean(pendingD20Interrupt)} onTransition={apply} onError={setError} />
       <header className="combat-topbar">
-        <div className="combat-topbar__navigation"><Link to={laboratory ? '/combat-lab' : roguelikeRunId ? `/roguelike/${roguelikeRunId}` : `/characters-v3/${id}`}><ArrowLeft size={18} /> {laboratory ? 'Тестовый бой' : roguelikeRunId ? 'Забег' : 'Лист'}</Link>{!roguelikeRunId && <button type="button" onClick={() => setSceneConstructorOpen(true)}><SlidersHorizontal size={16} /> Сцена</button>}</div>
+        <div className={`combat-topbar__navigation${laboratory ? ' is-laboratory' : ''}`}>
+          <Link to={laboratory ? '/combat-lab' : roguelikeRunId ? `/roguelike/${roguelikeRunId}` : `/characters-v3/${id}`}><ArrowLeft size={18} /> {laboratory ? 'Лаборатория' : roguelikeRunId ? 'Забег' : 'Лист'}</Link>
+          {!roguelikeRunId && <button type="button" onClick={() => setSceneConstructorOpen(true)}><SlidersHorizontal size={16} /> Сцена</button>}
+          {laboratory && (dice.d20 || dice.other) && <button className="lab-dice-indicator" type="button" onClick={() => setSceneConstructorOpen(true)}>
+            {[dice.d20 && `к20 = ${dice.d20}`, dice.other && (dice.other === 'max' ? 'макс.' : 'мин.')].filter(Boolean).join(' · ')}
+          </button>}
+        </div>
         <div className="initiative-ribbon initiative-ribbon--tokens-only" aria-label="Порядок инициативы">
           {displayState.initiative.map((entry) => {
             const participant = displayState.world.actors[entry.actorId];
@@ -720,9 +734,12 @@ function CombatSession({id, laboratory, roguelikeRunId, searchParams}: {
       )}
       {sceneConstructorOpen && <CombatSceneConstructor
         laboratory={laboratory}
+        onLaboratoryRestore={onLaboratoryRestore}
+        setLaboratoryBusy={setBusy}
         state={state}
         busy={busy}
-        onApply={apply}
+        dice={dice} onDice={onDice}
+        onApply={next => apply(next, null)}
         onAddCharacter={addSceneCharacter}
         onAddMonster={addSceneMonster}
         onClose={() => setSceneConstructorOpen(false)}
@@ -796,7 +813,11 @@ function CombatSession({id, laboratory, roguelikeRunId, searchParams}: {
       {!rewardRun && !presentation.blocked && shouldShowSoloCombatOutcome(state) && !(roguelikeRunId && state.outcome === 'victory' && !rewardTransitionFailed) && <div className="combat-outcome"><section><p>БОЙ ЗАВЕРШЁН</p><h1>{state.outcome === 'victory' ? 'Победа' : 'Поражение'}</h1><p>{state.outcome === 'victory' ? rewardTransitionFailed ? 'Не удалось открыть награды. Можно повторить попытку.' : 'Все противники уничтожены.' : controlledCharacterIds(state).some(actorId => {
         const actor = state.world.actors[actorId];
         return actor?.runtime.deathSaves?.dead || (actor?.runtime.deathSaves?.failures ?? 0) >= 3 || actor?.lifecycle?.status === 'dead';
-      }) ? roguelikeRunId ? 'Один из участников погиб. Забег завершён поражением.' : 'Один из участников погиб.' : 'Никто из участников не может продолжать бой.'}</p><button type="button" disabled={busy} onClick={finish}>{laboratory ? 'К тестовым сценам' : roguelikeRunId ? state.outcome === 'victory' ? 'Повторить получение наград' : 'Повторить с контрольной точки' : 'Завершить и вернуться в лист'}</button><button type="button" onClick={() => navigate(laboratory ? '/combat-lab' : roguelikeRunId ? `/roguelike/${roguelikeRunId}` : `/characters-v3/${id}`)}><RotateCcw size={16} /> {laboratory ? 'Сохранить сцену и выйти' : roguelikeRunId ? 'Вернуться в забег' : 'Оставить запись боя'}</button></section></div>}
+      }) ? roguelikeRunId ? 'Один из участников погиб. Забег завершён поражением.' : 'Один из участников погиб.' : 'Никто из участников не может продолжать бой.'}</p>
+        {laboratory
+          ? <button type="button" disabled={busy} onClick={() => setSceneConstructorOpen(true)}><RotateCcw size={16} /> Повтор боя</button>
+          : <button type="button" disabled={busy} onClick={finish}>{roguelikeRunId ? state.outcome === 'victory' ? 'Повторить получение наград' : 'Повторить с контрольной точки' : 'Завершить и вернуться в лист'}</button>}
+        <button type="button" onClick={() => navigate(laboratory ? '/combat-lab' : roguelikeRunId ? `/roguelike/${roguelikeRunId}` : `/characters-v3/${id}`)}>{!laboratory && <RotateCcw size={16} />} {laboratory ? 'Сохранить сцену и выйти' : roguelikeRunId ? 'Вернуться в забег' : 'Оставить запись боя'}</button></section></div>}
     </main>
   );
 }

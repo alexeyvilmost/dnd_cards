@@ -4,6 +4,7 @@ import {createRoot} from 'react-dom/client';
 import {MemoryRouter,useLocation,useNavigate} from 'react-router-dom';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import AudioDirector from './AudioDirector';
+import {setSetting} from '../settings';
 import {soundPlayer} from './player';
 import {builtInAudioCatalog} from './catalog';
 import {useCombatAudio} from './useCombatAudio';
@@ -35,8 +36,22 @@ function MusicScene({path,outcome='active',loaded=true,reward=false}:{path:strin
   ?<BattleMusic outcome={outcome} loaded={loaded} reward={reward}/>:null;
 }
 beforeEach(()=>{vi.useFakeTimers();vi.stubGlobal('Audio',TestAudio);voices=[];soundPlayer.dispose();soundPlayer.visibility(false);soundPlayer.unlock();});
-afterEach(()=>{soundPlayer.dispose();vi.unstubAllGlobals();vi.useRealTimers();});
+afterEach(()=>{soundPlayer.dispose();localStorage.removeItem('site-settings');vi.unstubAllGlobals();vi.useRealTimers();});
+it('keeps site, run and battle music silent until the user raises the music volume',async()=>{
+ const root=createRoot(document.createElement('div'));
+ try{
+  for(const path of ['/','/roguelike/run','/characters-v3/hero/combat']){
+   await act(()=>root.render(<MemoryRouter><AudioDirector/><MusicScene path={path}/></MemoryRouter>));
+   await act(()=>vi.advanceTimersByTimeAsync(900));
+   expect(voices).toHaveLength(0);
+  }
+  await act(()=>setSetting('audioMusic',.3));
+  await act(()=>vi.advanceTimersByTimeAsync(900));
+  expect(voices.filter(v=>!v.paused&&v.volume>0)).toHaveLength(1);
+ }finally{await act(()=>root.unmount());}
+});
 it('StrictMode, route changes and battle priority settle on one music voice and unmount releases it',async()=>{
+ setSetting('audioMusic',.3);
  const root=createRoot(document.createElement('div'));
  const render=(path:string,loaded=true)=>root.render(<StrictMode><MemoryRouter><AudioDirector/><MusicScene path={path} loaded={loaded}/></MemoryRouter></StrictMode>);
  const audible=()=>voices.filter(voice=>!voice.paused&&voice.volume>0);
@@ -62,6 +77,7 @@ it('StrictMode, route changes and battle priority settle on one music voice and 
  expect(audible()).toHaveLength(0);expect(vi.getTimerCount()).toBe(0);
 });
 it('keeps battle music through the last blow and reward dialog, then changes on leaving the page',async()=>{
+ setSetting('audioMusic',.3);
  const root=createRoot(document.createElement('div'));
  const render=(outcome:SoloCombatState['outcome']='active',loaded=true,reward=false)=>root.render(<StrictMode><MemoryRouter><AudioDirector/><MusicScene path="/characters-v3/hero/combat?roguelike=run" outcome={outcome} loaded={loaded} reward={reward}/></MemoryRouter></StrictMode>);
  const audible=()=>voices.filter(voice=>!voice.paused&&voice.volume>0);
@@ -83,6 +99,7 @@ it('keeps battle music through the last blow and reward dialog, then changes on 
  expect(audible()).toHaveLength(0);
 });
 it('keeps battle music on the defeat screen until the route changes to the character sheet',async()=>{
+ setSetting('audioMusic',.3);
  const root=createRoot(document.createElement('div'));
  const render=(path:string,outcome:SoloCombatState['outcome']='active')=>root.render(<StrictMode><MemoryRouter><AudioDirector/><MusicScene path={path} outcome={outcome}/></MemoryRouter></StrictMode>);
  const audible=()=>voices.filter(voice=>!voice.paused&&voice.volume>0);

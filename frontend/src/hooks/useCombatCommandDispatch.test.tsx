@@ -29,11 +29,12 @@ describe('combat command lifecycle', () => {
   const runRef: {current: RoguelikeRun | null} = {current: null};
   const presentationBlockedRef = {current: false};
   const applyLocal = vi.fn(), setBusy = vi.fn(), setError = vi.fn();
+  const applyLaboratory = vi.fn();
   const onAccepted = vi.fn((accepted: RoguelikeRun) => { runRef.current = accepted; });
   const local = vi.fn(() => { throw new Error('Trusted commands must not execute locally'); });
   const intent = {type: 'end_turn', actorId: 'fighter'} as const;
   function Harness() {
-    dispatch = useCombatCommandDispatch({sessionKey, runRef, presentationBlockedRef, applyLocal, onAccepted, setBusy, setError});
+    dispatch = useCombatCommandDispatch({sessionKey, runRef, presentationBlockedRef, applyLocal, applyLaboratory, onAccepted, setBusy, setError});
     return null;
   }
   const render = () => act(async () => root.render(<StrictMode><Harness/></StrictMode>));
@@ -45,6 +46,26 @@ describe('combat command lifecycle', () => {
     await render();
   });
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
+
+  it('keeps test-scene objects and dice out of a trusted command, including while feedback is playing', async () => {
+    const action = {type:'action' as const, actorId:'fighter', actionId:'spark', targetIds:['target']};
+    const command = {intent:action, scenarioObjects:[]};
+    presentationBlockedRef.current = true;
+    await act(async () => dispatch(action, local, command));
+    expect(api.command).not.toHaveBeenCalled();
+    presentationBlockedRef.current = false;
+    api.command.mockResolvedValueOnce(run(8));
+    await act(async () => dispatch(action, local, command));
+    expect(api.command).toHaveBeenCalledExactlyOnceWith('owned-run',7,'combat_intent',{intent:action});
+    expect(applyLaboratory).not.toHaveBeenCalled();
+    runRef.current = null;
+    sessionKey = 'lab';
+    await render();
+    await act(async () => dispatch(action, local, command));
+    expect(applyLaboratory).toHaveBeenCalledExactlyOnceWith(command);
+    expect(local).not.toHaveBeenCalled();
+    expect(api.command).toHaveBeenCalledTimes(1);
+  });
 
   it('serializes the explicit upgrade with gameplay and discards responses after changing sessions', async () => {
     const pending = deferred<RoguelikeRun>(); api.command.mockReturnValueOnce(pending.promise);

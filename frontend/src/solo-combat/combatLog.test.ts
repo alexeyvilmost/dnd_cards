@@ -7,6 +7,7 @@ import {
   projectCombatLogRecords,
 } from './combatLog';
 import type { CombatLogEntry, CombatLogEventRecord, SoloCombatState } from './types';
+import {combatLogExplanation} from './combatLogExplanation';
 
 const roll = (overrides: Partial<RollLog> = {}): RollLog => ({
   kind: 'd20',
@@ -45,6 +46,70 @@ function engineRecord(
 }
 
 describe('structured solo-combat log', () => {
+  it('explains the committed attack, AC method and modifiers without resolving a fresh outcome',()=>{
+    const record = engineRecord('hero',['enemy'],{type:'roll',label:'Атака',roll:roll({
+      target:{type:'ac',value:25,breakdown:{value:25,selectedMethod:{name:'Щит',reason:'реакция'},
+        parts:[{value:20,source:'Доспех'},{value:5,source:'Магия',reason:'до начала хода'}]}},
+      outcome:'hit',automaticHit:{reason:'Перенаправление',sourceEntityIds:['shield-id']},
+    })});
+    record.facts={spatial:{cover:'half',distanceFt:30}};
+    const snapshot=JSON.stringify(record);
+    const facts = combatLogExplanation(entry([record]),record);
+    expect(facts).toEqual(expect.arrayContaining([
+      {label:'Бросок',value:'С преимуществом'}, {label:'Дистанция',value:'30 фт.'},
+      {label:'Укрытие',value:'Половинное'}, {label:'ЛОВ · атака',value:'+5'},
+      {label:'КД цели',value:'25'}, {label:'Способ расчёта',value:'Щит · реакция'},
+      {label:'Магия · до начала хода',value:'+5'}, {label:'Автопопадание',value:'Перенаправление'},
+      {label:'Исход',value:'Попадание'},
+    ]));
+    expect(JSON.stringify(record)).toBe(snapshot);
+  });
+
+  it('does not decide provisional attacks or fabricate AC sources for a legacy roll',()=>{
+    const record=engineRecord('hero',['enemy'],{type:'roll',label:'Атака — до реакции',roll:roll()});
+    const facts = combatLogExplanation(entry([record]),record);
+    expect(facts).toContainEqual({label:'Состав КД',value:'Не сохранён для этого броска'});
+    expect(facts.some(row=>row.label==='Исход')).toBe(false);
+    expect(facts.at(-1)?.value).toContain('До реакции');
+  });
+
+  it('distinguishes an inline save from a deferred save and preserves the DC and outcome',()=>{
+    const save = roll({kind:'save',target:{type:'dc',value:16},outcome:'success'});
+    const records = [
+      engineRecord('hero',['enemy'],{type:'roll',label:'Спасбросок',roll:save}),
+      engineRecord('enemy',['hero'],{type:'roll',label:'Спасбросок Ловкости',roll:save}),
+    ];
+    const saved = {...entry(records),actorNames:{hero:'Жрец',enemy:'Гоблин'}};
+    for (const record of records) {
+      expect(combatLogExplanation(saved,record)).toEqual(expect.arrayContaining([
+        {label:'Бросает',value:'Гоблин'},{label:'Сложность',value:'16'},{label:'Исход',value:'Успех'},
+      ]));
+    }
+  });
+
+  it('retains the saved damage path, protection source, applied amount and duration of an effect',()=>{
+    const damage=engineRecord('hero',['enemy'],{type:'damage',amount:3,damageType:'fire',
+      saveFacts:{saveAbility:'dex',saveOutcome:'success',saveDamage:'half'},
+      calculation:{beforeResistance:9,adjustments:[{level:'resistance',sourceEntityIds:['ward']}],transferredDamage:1}});
+    damage.spell={baseLevel:1,castLevel:3};
+    const effect=engineRecord('hero',['enemy'],{type:'effect_applied',name:'Оберег',sourceAction:'Благословение'});
+    const snapshot:CombatLogEventRecord={kind:'engine',sourceActorId:'hero',actorId:'enemy',ordinal:5,
+      targetIds:['enemy'],runtimePatch:{activeEffects:[{id:'ward',name:'Оберег',source:'Кольцо',
+        mechanics:{},roundsLeft:2,sourceId:'hero'}]}};
+    const saved = {...entry([damage,effect,snapshot]),actorNames:{hero:'Жрец',enemy:'Гоблин'}};
+    const facts=combatLogExplanation(saved,damage);
+    expect(facts).toEqual(expect.arrayContaining([
+      {label:'Заклинание',value:'1 круг → 3 круг'}, {label:'Спасбросок · Ловкость',value:'Успех'},
+      {label:'При успехе',value:'Половина урона'}, {label:'До применения защиты',value:'9'},
+      {label:'Сопротивление',value:'Оберег'}, {label:'Передано другой цели',value:'1'},
+    ]));
+    expect(facts.at(-1)?.value).toBe('3');
+    expect(combatLogExplanation(saved,effect)).toEqual(expect.arrayContaining([
+      {label:'Источник эффекта',value:'Кольцо'}, {label:'Наложил',value:'Жрец'},
+      {label:'Длительность',value:expect.stringContaining('2')},
+    ]));
+    expect(combatLogExplanation(saved,snapshot)).toEqual([]);
+  });
   it('retains exact HP, survival and effect patches without adding a journal row or replaying rules', () => {
     const events = [{ordinal: 3, sourceActorId: 'enemy', obligationIds: [], payload: {
       type: 'ActorRuntimePatched', actorId: 'hero', reason: 'action', patch: {

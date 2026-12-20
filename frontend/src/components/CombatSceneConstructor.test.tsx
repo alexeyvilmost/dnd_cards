@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SoloCombatState } from '../solo-combat/types';
 import CombatSceneConstructor from './CombatSceneConstructor';
+import * as lab from '../solo-combat/laboratorySession';
 
 vi.mock('../character/api', () => ({
   charactersV3Api: {
@@ -88,6 +89,42 @@ describe('CombatSceneConstructor participant controls', () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it('keeps replay in the lab, confirms replacement, and preserves the current attempt on errors', async () => {
+    const history = {start:{key:'snapshot',map:'Лес',participants:2,round:1}};
+    const read = vi.spyOn(lab, 'laboratoryHistory').mockReturnValue(history);
+    const change = vi.spyOn(lab, 'changeLaboratoryScene')
+      .mockRejectedValueOnce(Error('Недостаточно места для копии.')).mockResolvedValue(history);
+    const onRestore = vi.fn(), onApply = vi.fn(), setBusy = vi.fn();
+    const scene = {...state(),outcome:'active' as const};
+    const render = (laboratory:boolean,busy:boolean) => act(async () => {
+      root.render(<CombatSceneConstructor state={scene} laboratory={laboratory} busy={busy} onApply={onApply}
+        onLaboratoryRestore={onRestore} setLaboratoryBusy={setBusy} onClose={vi.fn()}
+        onAddMonster={vi.fn()} onAddCharacter={vi.fn()} />);
+    });
+    const button = (text:string) => [...container.querySelectorAll('button')].find(row => row.textContent?.trim() === text)!;
+    await render(false,false);
+    expect(read).not.toHaveBeenCalled();
+    expect(button('Повторить бой')).toBeUndefined();
+    await render(true,true);
+    expect(button('Повторить бой').disabled).toBe(true);
+    await render(true,false);
+    await act(async () => button('Запомнить старт').click());
+    expect(button('Заменить старт')).toBeTruthy();
+    await act(async () => button('Отмена').click());
+    expect(change).not.toHaveBeenCalled();
+    await act(async () => button('Повторить бой').click());
+    await act(async () => button('Повторить бой').click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Недостаточно места');
+    expect(onRestore).not.toHaveBeenCalled();
+    await act(async () => button('Повторить бой').click());
+    await act(async () => button('Повторить бой').click());
+    expect(change).toHaveBeenLastCalledWith(scene.characterId,'start',history,expect.any(Function));
+    expect(onRestore).toHaveBeenCalledOnce();
+    expect(setBusy.mock.calls).toEqual([[true],[false],[true],[false]]);
+    expect(onApply).not.toHaveBeenCalled();
   });
 
   it('loads and adds both a catalog monster and another owned character', async () => {

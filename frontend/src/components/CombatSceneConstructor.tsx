@@ -13,6 +13,9 @@ import { effectiveActorSize } from '../solo-combat/tacticalGrid';
 import { isPlayerControlledCombatActor, type SoloCombatState } from '../solo-combat/types';
 import { actorOwnsMountedCombatant } from '../rules-core/generalFeatReactionRuntime';
 import {BATTLE_MAPS, installBattleMap} from '../solo-combat/battleMaps';
+import LaboratoryReplay from './LaboratoryReplay';
+import LaboratoryLevelPanel from './LaboratoryLevelPanel';
+import type {LaboratoryDice} from '../solo-combat/laboratoryAction';
 
 export default function CombatSceneConstructor({
   state,
@@ -22,6 +25,10 @@ export default function CombatSceneConstructor({
   onAddMonster,
   onClose,
   laboratory = false,
+  onLaboratoryRestore,
+  setLaboratoryBusy,
+  dice,
+  onDice,
 }: {
   state: SoloCombatState;
   busy: boolean;
@@ -30,6 +37,10 @@ export default function CombatSceneConstructor({
   onAddMonster: (monsterId: string) => Promise<void>;
   onClose: () => void;
   laboratory?: boolean;
+  onLaboratoryRestore?: () => void;
+  setLaboratoryBusy?: (busy: boolean) => void;
+  dice?: LaboratoryDice;
+  onDice?: (dice: LaboratoryDice) => void;
 }) {
   const [totals, setTotals] = useState<Record<string, number>>({});
   const [addKind, setAddKind] = useState<'character' | 'monster'>('monster');
@@ -88,9 +99,14 @@ export default function CombatSceneConstructor({
   return <aside className="combat-scene-constructor" aria-label="Конструктор сцены">
     <header>
       <div><p>ТЕСТОВЫЕ ИНСТРУМЕНТЫ</p><h2>Конструктор сцены</h2></div>
-      <button type="button" onClick={onClose} aria-label="Закрыть"><X /></button>
+      <button type="button" disabled={laboratory && (busy || adding)} onClick={onClose} aria-label="Закрыть"><X /></button>
     </header>
     <p className="combat-scene-constructor__hint">Добавляйте участников, меняйте порядок хода и восстанавливайте ресурсы без пересоздания сцены.</p>
+    {laboratory && onLaboratoryRestore && setLaboratoryBusy && <>
+      <LaboratoryReplay state={state} dice={dice} onDice={onDice}
+        locked={sceneLocked} onRestore={onLaboratoryRestore} setBusy={setLaboratoryBusy} />
+      <LaboratoryLevelPanel state={state} locked={sceneLocked} onRestore={onLaboratoryRestore} setBusy={setLaboratoryBusy} />
+    </>}
     {laboratory && <section className="combat-scene-constructor__add">
       <label>Карта сцены<select aria-label="Карта сцены" disabled={sceneLocked} value={state.battleMap?.id ?? ''}
         onChange={event => {try {const index = BATTLE_MAPS.findIndex(map => map.id === event.target.value); const next=installBattleMap(state,index); onApply({...next,boardRevision:state.boardRevision+1}); setAddError(null);} catch(reason) {setAddError(reason instanceof Error ? reason.message : 'Не удалось сменить карту');}}}>

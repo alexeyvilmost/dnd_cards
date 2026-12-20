@@ -8,6 +8,7 @@ import { compileDeclaredMechanicsTargeting } from '../rules-core/actionTargeting
 import type { RuleActionDefinition } from '../rules-core/domain';
 import type { SlotRecoveryRestDecisionPolicy } from '../rules-core/restDecisions';
 import type { Action, Spell } from '../types';
+import { materializeFixedAttackKinds } from './ruleActionProjectionCompatibility';
 
 type JsonObject = Record<string, unknown>;
 
@@ -193,7 +194,7 @@ export function projectRuleAction(
   // the exact structural Unarmed Strike declaration.
   const usesRef = entity.card_number || entity.id;
   const baseMechanics = materializeLegacyUnarmedStrike(
-    cloneJson(entity.mechanics ?? {}),
+    cloneJson('level' in entity ? entity.mechanics ?? {} : materializeFixedAttackKinds(entity.mechanics ?? {})),
     usesRef,
   );
   const hasUses = usesFromMechanics(baseMechanics) !== null;

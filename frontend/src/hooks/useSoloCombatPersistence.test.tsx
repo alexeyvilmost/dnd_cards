@@ -6,6 +6,7 @@ import type {ForgeCharacter} from '../character/types';
 import type {SoloCombatState} from '../solo-combat/types';
 import {useSoloCombatPersistence} from './useSoloCombatPersistence';
 import {ApiRequestError} from '../api/client';
+import * as lab from '../solo-combat/laboratorySession';
 
 const api=vi.hoisted(()=>({patchRuntime:vi.fn(),postRuntimeCommand:vi.fn()}));
 vi.mock('../character/api',async original=>({...await original<typeof import('../character/api')>(),charactersV3Api:api}));
@@ -43,7 +44,7 @@ describe('legacy combat persistence route ownership',()=>{
     vi.clearAllMocks();id='a';options={roguelikeRunId:null,characterRef:{current:character('a')},participantCharactersRef:{current:{a:character('a'),ally:character('ally')}},setCharacter,setParticipantCharacters,setState,setBusy,setError,navigate};
     host=document.createElement('div');document.body.append(host);root=createRoot(host);await render();
   });
-  afterEach(async()=>{await act(async()=>root.unmount());host.remove();});
+  afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.restoreAllMocks();localStorage.clear();});
 
   it.each([['single','route'],['party','route'],['single','unmount'],['party','unmount']] as const)('ignores late %s save publication and busy reset after %s',async(kind,mode)=>{
     const response=deferred<unknown>();const operation=kind==='single'?api.patchRuntime:api.postRuntimeCommand;operation.mockReturnValueOnce(response.promise);
@@ -168,5 +169,19 @@ describe('legacy combat persistence route ownership',()=>{
     expect(original?.turn_state).toEqual({preserved:'unrelated'});
     await act(async()=>commands.resetStaleCombat());expect(localStorage.getItem('bagofholding:combat-lab:a')).toBeNull();
     expect(navigate).toHaveBeenCalledExactlyOnceWith('/combat-lab',{replace:true});expect(api.patchRuntime).not.toHaveBeenCalled();
+  });
+
+  it('creates a single starting copy and keeps play available if the browser blocks it', async () => {
+    const remember = vi.spyOn(lab, 'changeLaboratoryScene').mockRejectedValueOnce(Error('Браузер заблокировал создание копии.'));
+    options.laboratory = true;
+    await render();
+    const next = state(['a']);
+    await act(async () => commands.persist(next, true));
+    expect(setError).toHaveBeenLastCalledWith('Браузер заблокировал создание копии.');
+    expect(setState).toHaveBeenLastCalledWith(next);
+    await act(async () => commands.persist(next));
+    expect(remember).toHaveBeenCalledExactlyOnceWith('a','remember');
+    expect(api.patchRuntime).not.toHaveBeenCalled();
+    expect(api.postRuntimeCommand).not.toHaveBeenCalled();
   });
 });

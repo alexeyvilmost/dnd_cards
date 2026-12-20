@@ -5,6 +5,7 @@ import {MemoryRouter,useNavigate} from 'react-router-dom';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import App from '../App';
 import {soundPlayer} from './player';
+import {setSetting} from '../settings';
 import {audioApi,builtInAudioCatalog} from './catalog';
 
 vi.mock('../contexts/AuthContext',()=>({
@@ -34,8 +35,8 @@ function Route({path}:{path:string}){
  useEffect(()=>{if(requested.current!==path){requested.current=path;void navigate(path);}},[navigate,path]);
  return null;
 }
-beforeEach(()=>{vi.useFakeTimers();vi.stubGlobal('Audio',TestAudio);voices=[];soundPlayer.dispose();soundPlayer.setCatalog(builtInAudioCatalog);soundPlayer.visibility(false);soundPlayer.unlock();vi.spyOn(audioApi,'get').mockResolvedValue(builtInAudioCatalog);});
-afterEach(()=>{soundPlayer.dispose();vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();});
+beforeEach(()=>{vi.useFakeTimers();vi.stubGlobal('Audio',TestAudio);voices=[];soundPlayer.dispose();setSetting('audioMusic',.3);soundPlayer.setCatalog(builtInAudioCatalog);soundPlayer.visibility(false);soundPlayer.unlock();vi.spyOn(audioApi,'get').mockResolvedValue(builtInAudioCatalog);});
+afterEach(()=>{soundPlayer.dispose();localStorage.removeItem('site-settings');vi.restoreAllMocks();vi.unstubAllGlobals();vi.useRealTimers();});
 
 it('keeps one site theme across paper sheet and normal pages, then stops it in the isolated rules lab',async()=>{
  const root=createRoot(document.createElement('div'));

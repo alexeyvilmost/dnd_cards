@@ -1,0 +1,44 @@
+.combat-log-explanation {
+  border-radius: 6px;
+  background: #100e0b;
+}
+.combat-log-explanation > summary {
+  position: relative;
+  cursor: pointer;
+  list-style: none;
+  border-radius: inherit;
+}
+.combat-log-explanation > summary::-webkit-details-marker { display: none; }
+.combat-log-explanation > summary > svg {
+  position: absolute;
+  top: 5px;
+  right: 4px;
+  color: #d7b77d;
+}
+.combat-log-explanation > summary .combat-log-detail:first-child { padding-right: 22px; }
+.combat-log-explanation > summary:hover, .combat-log-explanation > summary:focus-visible {
+  outline: 1px solid #d5b370;
+}
+.combat-log-explanation[open] > summary > svg { transform: rotate(180deg); }
+.combat-log-explanation dl {
+  margin: 0;
+  padding: 4px 7px;
+  border-top: 1px solid #5b492d;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.combat-log-explanation dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+}
+.combat-log-explanation dl > div + div { border-top: 1px solid #342c20; }
+.combat-log-explanation dt { color: #c4b498; }
+.combat-log-explanation dd {
+  margin: 0;
+  color: #f0debb;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

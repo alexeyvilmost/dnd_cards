@@ -7,6 +7,7 @@ import {commandCombatRulesUpgrade} from '../roguelike/combatRulesUpgrade';
 import type {RoguelikeCombatIntent} from '../roguelike/combatWorker';
 import {resumePendingMovement} from '../solo-combat/engine';
 import type {SoloCombatState} from '../solo-combat/types';
+import type {SelectedAction} from '../solo-combat/selectedAction';
 
 export type CombatRecovery = 'upgrade' | 'refresh' | 'reload';
 const staleCodes = new Set([
@@ -26,6 +27,7 @@ interface CombatCommandDispatchOptions {
   runRef: RefObject<RoguelikeRun | null>;
   presentationBlockedRef: RefObject<boolean>;
   applyLocal: (state: SoloCombatState) => void;
+  applyLaboratory?: (command: SelectedAction) => void;
   onAccepted: (run: RoguelikeRun) => void;
   setBusy: (busy: boolean) => void;
   setError: (message: string | null, recovery?: CombatRecovery) => void;
@@ -42,7 +44,7 @@ function validateCombatRun(run: RoguelikeRun, current: RoguelikeRun, minRevision
 
 /** Owns request lifecycle only. Intent execution, durable command IDs and
  * compatibility with pinned artifacts remain in the canonical engine/transport. */
-export function useCombatCommandDispatch({sessionKey, runRef, presentationBlockedRef, applyLocal, onAccepted, setBusy, setError}: CombatCommandDispatchOptions) {
+export function useCombatCommandDispatch({sessionKey, runRef, presentationBlockedRef, applyLocal, applyLaboratory, onAccepted, setBusy, setError}: CombatCommandDispatchOptions) {
   const sessionRef = useRef<CommandSession>({key: sessionKey, active: true, inFlight: false});
   if (sessionRef.current.key !== sessionKey) sessionRef.current = {key: sessionKey, active: true, inFlight: false};
   const session = sessionRef.current;
@@ -113,14 +115,17 @@ export function useCombatCommandDispatch({sessionKey, runRef, presentationBlocke
       if (isCurrent()) setBusy(false);
     }
   }, [session, runRef, onAccepted, setBusy, setError]);
-  const dispatch = useCallback((intent: RoguelikeCombatIntent, local: () => SoloCombatState) => {
+  const dispatch = useCallback((intent: RoguelikeCombatIntent, local: () => SoloCombatState, command?: SelectedAction) => {
     if (!session.active || sessionRef.current !== session || session.inFlight || session.pending) return;
     // Held-roll dialogs own their continuation even while cosmetic feedback is
     // playing. The authoritative engine still validates the pending decision.
     if (presentationBlockedRef.current && intent.type !== 'd20_interrupt' && intent.type !== 'death_save') return;
     if (runRef.current) return void execute(intent);
-    try { applyLocal(resumePendingMovement(local())); }
+    try {
+      if (command && applyLaboratory) return applyLaboratory(command);
+      applyLocal(resumePendingMovement(local()));
+    }
     catch (reason) { setError(playerFacingSheetActionError(reason)); }
-  }, [session, runRef, presentationBlockedRef, applyLocal, execute, setError]);
+  }, [session, runRef, presentationBlockedRef, applyLocal, applyLaboratory, execute, setError]);
   return Object.assign(dispatch, {upgrade: () => execute('upgrade'), refresh: () => execute('refresh')});
 }

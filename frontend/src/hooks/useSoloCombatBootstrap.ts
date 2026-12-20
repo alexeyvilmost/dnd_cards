@@ -16,7 +16,8 @@ import {
   refreshSoloCombatParticipants
 } from '../solo-combat/engine';
 import { readSoloCombatState } from '../solo-combat/persistence';
-import {laboratoryCharacter} from '../solo-combat/laboratorySession';
+import {hasLaboratorySession, laboratoryCharacter} from '../solo-combat/laboratorySession';
+import {prepareLaboratoryCharacter} from '../solo-combat/laboratoryLevel';
 import { isIncompatibleCombatRulesError } from '../solo-combat/rulesUpgrade';
 import {
   controlledCharacterIds,
@@ -34,10 +35,12 @@ function combatBootstrapError(reason: unknown): string {
 }
 interface SoloCombatBootstrapOptions {
   laboratory?: boolean;
+  laboratoryLevel?: number;
+  replaceLaboratory?: boolean;
   id: string | undefined;
   roguelikeRunId: string | null;
   navigate: import('react-router-dom').NavigateFunction;
-  persist: (state: SoloCombatState) => Promise<void>;
+  persist: (state: SoloCombatState, newLaboratory?: boolean) => Promise<void>;
   requestChoice: ReturnType<typeof useChoiceDialog>['request'];
   initialRequestedRef: import('react').MutableRefObject<Array<{id:string;quantity:number}>>;
   initialAlliesRef: import('react').MutableRefObject<string[]>;
@@ -54,7 +57,7 @@ interface SoloCombatBootstrapOptions {
 }
 
 /** Loads one route session using the existing canonical builders and saved artifacts. */
-export function useSoloCombatBootstrap({id, laboratory = false, roguelikeRunId, navigate, persist, requestChoice, initialRequestedRef, initialAlliesRef, characterRef, trustedRunRef, participantCharactersRef, setCharacter, setParticipantCharacters, setOpeningState, setState, setBusy, setStaleRulesSnapshot, setError}: SoloCombatBootstrapOptions) {
+export function useSoloCombatBootstrap({id, laboratory = false, laboratoryLevel, replaceLaboratory = false, roguelikeRunId, navigate, persist, requestChoice, initialRequestedRef, initialAlliesRef, characterRef, trustedRunRef, participantCharactersRef, setCharacter, setParticipantCharacters, setOpeningState, setState, setBusy, setStaleRulesSnapshot, setError}: SoloCombatBootstrapOptions) {
   useEffect(() => {
     if (!id) return;
     let active = true;
@@ -68,7 +71,15 @@ export function useSoloCombatBootstrap({id, laboratory = false, roguelikeRunId, 
           charactersV3Api.get(id),
           roguelikeRunId ? roguelikeApi.get(roguelikeRunId) : Promise.resolve(null),
         ]);
-        const loadedCharacter = laboratory ? laboratoryCharacter(sourceCharacter, id) : sourceCharacter;
+        // A re-opened setup URL must not silently overwrite an existing fight.
+        if (laboratory && !replaceLaboratory && hasLaboratorySession(id)) {
+          initialRequestedRef.current = [];
+          initialAlliesRef.current = [];
+        }
+        const newLaboratory = laboratory && initialRequestedRef.current.length > 0;
+        const row = laboratory ? laboratoryCharacter(sourceCharacter, id, newLaboratory) : sourceCharacter;
+        const loadedCharacter = newLaboratory && !roguelikeRunId && laboratoryLevel !== undefined
+          ? await prepareLaboratoryCharacter(row, laboratoryLevel) : row;
         if (loadedCharacter.id !== id || (loadedRun && (loadedRun.id !== roguelikeRunId || loadedRun.character_id !== id))) {
           throw new Error('Этот лист не участвует в активной встрече забега');
         }
@@ -169,7 +180,7 @@ export function useSoloCombatBootstrap({id, laboratory = false, roguelikeRunId, 
         const [monsters, allyCharacters] = await Promise.all([
           pinnedCatalog ? Promise.resolve(pinnedCatalog.monsters)
             : Promise.all(requested.map(({ id: monsterId }) => monstersApi.get(monsterId))),
-          Promise.all((loadedRun ? [] : initialAlliesRef.current).map(async allyId => {const row = await charactersV3Api.get(allyId); return laboratory ? laboratoryCharacter(row,id) : row;})),
+          Promise.all((loadedRun ? [] : initialAlliesRef.current).map(async allyId => {const row = await charactersV3Api.get(allyId); return laboratory ? laboratoryCharacter(row,id,true) : row;})),
         ]);
         if (allyCharacters.some((ally) => ally.user_id !== loadedCharacter.user_id)) {
           throw new Error('Союзник должен принадлежать тому же пользователю');
@@ -204,7 +215,8 @@ export function useSoloCombatBootstrap({id, laboratory = false, roguelikeRunId, 
         setParticipantCharacters(participantCharactersRef.current);
         setOpeningState(created);
         savingCreated = true;
-        await persist(created);
+        if (newLaboratory) await persist(created, true);
+        else await persist(created);
         savingCreated = false;
         if (!active) return;
         initialRequestedRef.current = [];

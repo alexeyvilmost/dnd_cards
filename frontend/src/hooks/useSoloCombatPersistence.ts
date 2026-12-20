@@ -11,7 +11,8 @@ import { finalizeCombatOutcome } from '../solo-combat/engine';
 import { clearIncompatibleCombatSnapshot } from '../solo-combat/rulesUpgrade';
 import { writeDedicatedCombatTurnState } from '../solo-combat/turnState';
 import { controlledCharacterIds, type SoloCombatState } from '../solo-combat/types';
-import {clearLaboratorySession, saveLaboratorySession} from '../solo-combat/laboratorySession';
+import {changeLaboratoryScene, clearLaboratorySession, saveLaboratoryAction, saveLaboratorySession,
+  type LaboratoryRecording} from '../solo-combat/laboratorySession';
 
 interface SoloCombatPersistenceOptions {
   laboratory?: boolean;
@@ -38,12 +39,22 @@ export function useSoloCombatPersistence({id, laboratory = false, roguelikeRunId
     session.active = true;
     return () => { session.active = false; };
   }, [session]);
-  const save = useCallback(async (next: SoloCombatState) => {
+  const save = useCallback(async (next: SoloCombatState, newLaboratory: boolean, recording?: LaboratoryRecording | null) => {
     next = finalizeCombatOutcome(next);
     const currentCharacter = characterRef.current;
     if (!currentCharacter || !id) throw new Error('Лист персонажа не загружен');
     if (laboratory) {
-      const rows = saveLaboratorySession(id, next, participantCharactersRef.current);
+      const rows = recording
+        ? await saveLaboratoryAction(id, next, participantCharactersRef.current, recording, ownsSession, setError)
+        : saveLaboratorySession(id, next, participantCharactersRef.current, newLaboratory, recording);
+      if (!ownsSession()) return;
+      if (newLaboratory) {
+        try { await changeLaboratoryScene(id, 'remember'); }
+        catch (reason) {
+          if (ownsSession()) setError(reason instanceof Error ? reason.message : 'Не удалось сохранить начало боя.');
+        }
+        if (!ownsSession()) return;
+      }
       participantCharactersRef.current = rows; characterRef.current = rows[id];
       setParticipantCharacters(rows); setCharacter(rows[id]); setState(next);
       return;
@@ -152,12 +163,12 @@ export function useSoloCombatPersistence({id, laboratory = false, roguelikeRunId
     });
   }, [id, laboratory, roguelikeRunId, ownsSession, session]);
 
-  const persist = useCallback(async (next: SoloCombatState) => {
+  const persist = useCallback(async (next: SoloCombatState, newLaboratory = false, recording?: LaboratoryRecording | null) => {
     if (!ownsSession() || session.inFlight || session.needsReload) return;
     session.inFlight = true;
-    if (!laboratory) setBusy(true);
+    if (!laboratory || recording) setBusy(true);
     try {
-      await save(next);
+      await save(next, newLaboratory, recording);
       session.needsReload = false;
     } finally {
       session.inFlight = false;
@@ -193,10 +204,10 @@ export function useSoloCombatPersistence({id, laboratory = false, roguelikeRunId
     }
   }, [id, laboratory, navigate, roguelikeRunId, ownsSession, session]);
 
-  const apply = useCallback((next: SoloCombatState) => {
+  const apply = useCallback((next: SoloCombatState, recording?: LaboratoryRecording | null) => {
     if (!ownsSession() || session.inFlight || session.needsReload) return;
     setError(null);
-    void persist(next).catch((reason) => {
+    void persist(next, false, recording).catch((reason) => {
       if (!ownsSession()) return;
       if (session.needsReload) {
         setError(characterV3ErrorMessage(reason, 'Сохранение хода не подтверждено. Обновите страницу перед следующим действием.'), 'reload');

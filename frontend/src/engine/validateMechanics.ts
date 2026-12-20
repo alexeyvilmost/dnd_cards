@@ -1,5 +1,6 @@
 import Ajv, { type ErrorObject } from 'ajv';
 import addFormats from 'ajv-formats';
+import { materializeFixedAttackKinds } from '../canon/ruleActionProjectionCompatibility';
 import schema from '../schemas/mechanics.schema.json';
 
 export type MechanicKind = 'passive_effect' | 'action' | 'spell' | 'trait';
@@ -30,7 +31,17 @@ export function normalizeMechanicsForSchema(
   meta: MechanicMeta,
 ): Record<string, unknown> {
   const activation = (mechanics.activation as Record<string, unknown>) || { mode: 'passive' };
-  const interactions = (mechanics.effects as unknown[]) || (mechanics.interactions as unknown[]) || [];
+  // Runtime effects can store the payload itself. Its "condition" identifies
+  // an immunity target, unlike a condition card's own structured identity.
+  // Validate these through the same payload rules as nested interactions.
+  const directPayload = meta.kind === 'passive_effect'
+    && mechanics.effects === undefined && mechanics.interactions === undefined
+    && (mechanics.kind === 'condition_immunity' || mechanics.kind === 'boon');
+  const source = meta.kind === 'action' ? materializeFixedAttackKinds(mechanics) : mechanics;
+  const interactions = directPayload
+    ? [{ resolution: 'auto', result: [mechanics] }]
+    : source.effects || mechanics.interactions || [];
+  const duration = mechanics.duration as Record<string, unknown> | undefined;
   const extensionKeys = [
     'duration', 'on_end',
     'storage_profile', 'physical_profile', 'spell_focus',
@@ -69,9 +80,14 @@ export function normalizeMechanicsForSchema(
     interactions,
     ...(mechanics.uses ? { uses: mechanics.uses } : {}),
     ...(mechanics.targeting ? { targeting: mechanics.targeting } : {}),
-    ...Object.fromEntries(extensionKeys.flatMap((key) => (
-      mechanics[key] === undefined ? [] : [[key, mechanics[key]]]
-    ))),
+    ...Object.fromEntries(extensionKeys.flatMap((key) => {
+      if (mechanics[key] === undefined) return [];
+      if (directPayload && key === 'condition' && mechanics.kind === 'condition_immunity') return [];
+      if (directPayload && key === 'duration' && mechanics.kind === 'boon' && duration?.type === 'immediate') {
+        return [[key, { ...duration, type: 'instantaneous' }]];
+      }
+      return [[key, mechanics[key]]];
+    })),
   };
 }
 

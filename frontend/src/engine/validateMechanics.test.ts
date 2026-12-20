@@ -463,7 +463,7 @@ describe('C13: контракт схема ↔ рантайм (payload.kind)', (
     'damage_type_policy', 'recipient_binding', 'spell_effect_share',
     'spell_teleport_range', 'action_cost_policy', 'projectile_reflection',
     'effective_level', 'damage_echo', 'weapon_return', 'attack_redirection',
-    'automatic_action', 'roll_influence',
+    'automatic_action', 'roll_influence', 'weapon_attack_profile',
   ];
   // ЧАСТИЧНО: kind исполняется, но не полностью (чип+нарратив, один путь, лог-only).
   // Для классификатора покрытия такие фичи — категория «partial» / «needs_engine».

@@ -329,12 +329,21 @@ export function materializeDeclaredMechanicsTargeting(mechanics: JsonObject): Js
   }
   const legacy = object(mechanics.targeting, 'mechanics.targeting');
   const area = materializeArea(legacy.area);
-  const shape = String(legacy.shape ?? (area ? 'area' : 'single')) === 'multiple'
-    ? 'multi'
-    : String(legacy.shape ?? (area ? 'area' : 'single'));
+  let shape = String(legacy.shape ?? (area ? 'area' : 'single'));
+  if (shape === 'multiple') shape = 'multi';
+  // A legacy world point has a range but consumes no actor targets. Do not
+  // infer a point from an actor selection or from missing area geometry.
+  const worldPoint = shape === 'point' && legacy.domain === 'world'
+    && legacy.actor_targets === false && legacy.area === undefined && legacy.filter === undefined
+    && legacy.range_ft !== undefined && (legacy.min_targets === undefined || legacy.min_targets === 0)
+    && (legacy.max_targets === undefined || legacy.max_targets === 0);
+  if (worldPoint) shape = 'single';
   const compatibleMechanics: JsonObject = {
     ...mechanics,
-    targeting: { ...legacy, shape, ...(area ? { area } : {}) },
+    targeting: {
+      ...(worldPoint ? { allowed_relations: [] } : {}),
+      ...legacy, shape, ...(area ? { area } : {}),
+    },
   };
   const compiled = compileMechanicsTargeting(compatibleMechanics);
   const actorTargets = legacy.actor_targets === undefined

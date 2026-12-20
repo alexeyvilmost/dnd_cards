@@ -1,0 +1,38 @@
+.lab-level-panel {
+  margin: 0 20px 18px;
+  padding: 12px;
+  border: 1px solid #6b5337;
+  border-radius: 11px;
+  background: #16120e;
+}
+.lab-level-panel h3 { margin: 0 0 8px; font: 700 16px Pangolin; color: #efd5aa; overflow-wrap: anywhere; }
+.lab-level { grid-column: 1 / -1; }
+.lab-level__controls, .lab-level__controls > div, .lab-level .lab-level__controls > label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lab-level .lab-level__controls > label { font-size: 14px; color: inherit; }
+.lab-level__controls button, .lab-level__controls select {
+  box-sizing: border-box;
+  cursor: pointer;
+  min-width: 34px;
+  min-height: 34px;
+  border-radius: 7px;
+  padding: 6px;
+  border: 1px solid #8a693e;
+  background: #1b150f;
+  font-size: 13px;
+  color: #efdbbc;
+}
+.lab-level__controls button[aria-pressed=true], .lab-level__controls .lab-level__apply {
+  background: #d7b67a;
+  color: #271a0e;
+  font-weight: 700;
+}
+.lab-level__controls button:hover:not(:disabled), .lab-level__controls button:focus-visible { border-color: #ffe0a6; }
+.lab-level-panel .lab-level__controls > label { font-size: 12px; }
+.lab-level-panel .lab-level__apply { margin-left: auto; font-size: 12px; }
+.lab-level p, .lab-level-panel > p { margin: 6px 0 0; font-size: 13px; line-height: 1.4; color: #c6b59e; }
+.lab-level-panel p[role="alert"] { color: #ffaf92; }

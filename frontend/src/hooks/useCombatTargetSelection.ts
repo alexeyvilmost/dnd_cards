@@ -23,16 +23,14 @@ import {
 } from '../solo-combat/actionChoices';
 import { combatActionForActor, combatActionIsAttack, combatActionRangeFt, combatApproachRoute, defaultCombatAttackAction } from '../solo-combat/defaultInteraction';
 import {
-  approachAndExecuteCombatAction,
   autoResolveSystemDecisions,
-  executeCombatAction,
-  executeCombatTouchSpellThroughFamiliar,
   moveActorAlongRoute,
   moveCombatDancingLights,
   resolveTriggeredCombatAction,
   selectedTargetsForAction,
   triggeredSecondaryTargetIds
 } from '../solo-combat/engine';
+import {executeSelectedAction, type SelectedAction} from '../solo-combat/selectedAction';
 import { gridDistanceFt } from '../solo-combat/tacticalGrid';
 import {
   combatRelation,
@@ -92,6 +90,11 @@ interface CombatTargetSelectionOptions {
 export function useCombatTargetSelection({state, busy, playerTurn, activeControlledActorId, activeDancingLightsGroup, presentationBlockedRef, combatPassiveEnabled, applyIntent, requestSpellCastLevel, setError}: CombatTargetSelectionOptions) {
   const choiceDialog = useChoiceDialog();
   const worldInputDialog = useSheetWorldInputDialog();
+  function submit(intent: SelectedAction['intent'], scenarioObjects?: WorldObjectState[]) {
+    if (!state) return;
+    const command = {intent, scenarioObjects};
+    applyIntent(intent, () => executeSelectedAction(state, command), command);
+  }
   const [secondaryActionId, setSecondaryActionId] = useState<string | null>(null);
   const [selectedMovementTargetId, setSelectedMovementTargetId] = useState<string | null>(null);
   const [selectedActionId, setSelectedActionId] = useState<string | null>(null);
@@ -209,21 +212,11 @@ export function useCombatTargetSelection({state, busy, playerTurn, activeControl
         const actionChoices = Object.fromEntries(Object.entries(choices).filter(([key]) => key !== FAMILIAR_TOUCH_DELIVERY_CHOICE_ID));
         if (familiarActorId && familiarActorId !== 'self') {
           if (immediateTargets.length !== 1) throw new Error('Контактное заклинание через фамильяра требует одну цель');
-          applyIntent({type: 'familiar_touch', actorId: activeControlledActorId, familiarActorId,
-            spellActionId: action.id, targetActorId: immediateTargets[0], choices: actionChoices},
-          () => autoResolveSystemDecisions(executeCombatTouchSpellThroughFamiliar({
-            state, ownerActorId: activeControlledActorId, familiarActorId,
-            actionId: action.id, targetActorId: immediateTargets[0], choices: actionChoices,
-          })));
+          submit({type: 'familiar_touch', actorId: activeControlledActorId, familiarActorId,
+            spellActionId: action.id, targetActorId: immediateTargets[0], choices: actionChoices});
           return;
         }
-        applyIntent({type: 'action', actorId: activeControlledActorId, actionId: action.id, targetIds: immediateTargets, choices: actionChoices}, () => autoResolveSystemDecisions(executeCombatAction({
-          state,
-          actorId: activeControlledActorId,
-          actionId: action.id,
-          targetIds: immediateTargets,
-          choices: actionChoices,
-        })));
+        submit({type: 'action', actorId: activeControlledActorId, actionId: action.id, targetIds: immediateTargets, choices: actionChoices});
         return;
       }
       setSelectedActionId(action.id);
@@ -247,8 +240,7 @@ export function useCombatTargetSelection({state, busy, playerTurn, activeControl
         choices[policy.allocationChoiceId!]=selectedMultiTargetIds.flatMap(id=>Array(selectedMissileDarts[id]).fill(id) as string[]);
       }
       const targetIds=[...selectedMultiTargetIds];
-      const next=()=>autoResolveSystemDecisions(executeCombatAction({state,actorId:activeControlledActorId,actionId:action.id,targetIds,choices}));
-      applyIntent({type:'action',actorId:activeControlledActorId,actionId:action.id,targetIds,choices},next);
+      submit({type:'action',actorId:activeControlledActorId,actionId:action.id,targetIds,choices});
       setSelectedActionId(null);setSelectedActionChoices({});setSelectedMultiTargetIds([]);setSelectedMissileDarts({});
     }catch(reason){setError(playerFacingSheetActionError(reason));}
   };
@@ -309,13 +301,10 @@ export function useCombatTargetSelection({state, busy, playerTurn, activeControl
         if (!route.available) throw new Error(`Для атаки нужно пройти ${route.costFt} фт., доступно ${route.availableFt} фт.`);
         const choices = await requestCombatChoices(action, actorId);
         if (!choices) return;
-        applyIntent({
+        submit({
           type: 'approach_action', actorId: activeControlledActorId,
           actionId: action.id, targetActorId: actorId, choices,
-        }, () => autoResolveSystemDecisions(approachAndExecuteCombatAction({
-          state, actorId: activeControlledActorId, actionId: action.id,
-          targetActorId: actorId, choices,
-        })));
+        });
         return;
       }
       const selectedAction=combatActionForActor(state,activeControlledActorId,state.catalogActions.find(row=>row.id===selectedActionId)!);
@@ -360,8 +349,7 @@ export function useCombatTargetSelection({state, busy, playerTurn, activeControl
           choices = {...choices, ...chosen, telekinetic_hand_mode: ['to_hand']};
         } else if(actorId) throw new Error('Выберите свободную клетку для перемещения');
         const targetIds=[selectedMovementTargetId];
-        const next=()=>autoResolveSystemDecisions(executeCombatAction({state,actorId:activeControlledActorId,actionId:selectedActionId,targetIds,worldPosition:position,choices}));
-        applyIntent({type:'action',actorId:activeControlledActorId,actionId:selectedActionId,targetIds,worldPosition:position,choices},next);
+        submit({type:'action',actorId:activeControlledActorId,actionId:selectedActionId,targetIds,worldPosition:position,choices});
         setSelectedActionId(null);setSelectedMovementTargetId(null);setSelectedActionChoices({});return;
       }
       if(hasManualTargetSlots(selectedAction,selectedActionChoices.spell_cast_level?.[0]===undefined?undefined:Number(selectedActionChoices.spell_cast_level[0]),state.world.actors[activeControlledActorId]?.character.level)){
@@ -393,13 +381,10 @@ export function useCombatTargetSelection({state, busy, playerTurn, activeControl
         const actionChoices = Object.fromEntries(Object.entries(selectedActionChoices)
           .filter(([key]) => key !== FAMILIAR_TOUCH_DELIVERY_CHOICE_ID));
         setSelectedActionId(null); setSelectedActionChoices({});
-        applyIntent({
+        submit({
           type: 'approach_action', actorId: activeControlledActorId,
           actionId: selectedActionId, targetActorId: actorId, choices: actionChoices,
-        }, () => autoResolveSystemDecisions(approachAndExecuteCombatAction({
-          state, actorId: activeControlledActorId, actionId: selectedActionId,
-          targetActorId: actorId, choices: actionChoices,
-        })));
+        });
         return;
       }
       const targetIds = selectedTargetsForAction({
@@ -446,28 +431,14 @@ export function useCombatTargetSelection({state, busy, playerTurn, activeControl
         .filter(([key]) => key !== FAMILIAR_TOUCH_DELIVERY_CHOICE_ID));
       if (deliveryActorId) {
         if (targetIds.length !== 1) throw new Error('Контактное заклинание через фамильяра требует одну цель');
-        const next = () => autoResolveSystemDecisions(executeCombatTouchSpellThroughFamiliar({
-          state, ownerActorId: activeControlledActorId, familiarActorId: deliveryActorId,
-          actionId: selectedActionId, targetActorId: targetIds[0], choices: actionChoices,
-        }));
         setSelectedActionId(null); setSelectedActionChoices({});
-        applyIntent({type: 'familiar_touch', actorId: activeControlledActorId,
+        submit({type: 'familiar_touch', actorId: activeControlledActorId,
           familiarActorId: deliveryActorId, spellActionId: selectedActionId,
-          targetActorId: targetIds[0], choices: actionChoices}, next);
+          targetActorId: targetIds[0], choices: actionChoices});
         return;
       }
-      const next = () => autoResolveSystemDecisions(executeCombatAction({
-        state,
-        actorId: activeControlledActorId,
-        actionId: selectedActionId,
-        targetIds,
-        worldPosition: position,
-        worldInput,
-        scenarioObjects,
-        choices: actionChoices,
-      }));
       setSelectedActionId(null); setSelectedActionChoices({});
-      applyIntent({type: 'action', actorId: activeControlledActorId, actionId: selectedActionId, targetIds, worldPosition: position, worldInput, choices: actionChoices}, next);
+      submit({type: 'action', actorId: activeControlledActorId, actionId: selectedActionId, targetIds, worldPosition: position, worldInput, choices: actionChoices}, scenarioObjects);
     } catch (reason) { setError(playerFacingSheetActionError(reason)); }
   };
 
