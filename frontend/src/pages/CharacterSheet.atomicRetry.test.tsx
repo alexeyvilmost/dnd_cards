@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SheetAtomicRetryEnvelope } from '../character/sheetAtomicRetry';
 import type { ForgeCharacter } from '../character/types';
 import CharacterSheet from './CharacterSheet';
+import {SheetPreferencesContext, sheetLayout} from '../components/sheet-actions/sheetPreferences';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -150,6 +151,30 @@ describe('CharacterSheet atomic retry ownership', () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     document.body.replaceChildren();
+  });
+
+  it('moves live action panels without losing the pending retry or sharing layout with a guest', async () => {
+    const render = (custom: boolean) => {
+      const layout = sheetLayout(custom ? {columns: ['gear','controls','stats'], controls: ['spells','actions']} : {});
+      return act(async () => root.render(<SheetPreferencesContext.Provider value={{
+        layout, favorites: [], key: 'owner', temporary: false, save: vi.fn(),
+      }}><Harness /></SheetPreferencesContext.Provider>));
+    };
+    await render(false);
+    const action = container.querySelector<HTMLButtonElement>('[data-testid="actions-atomic-panel"]')!;
+    const spell = container.querySelector<HTMLButtonElement>('[data-testid="spells-atomic-panel"]')!;
+    await act(async () => action.click());
+    await render(true);
+    expect(container.querySelector('.csheet-col:first-child [data-testid="equipment-panel"]')).not.toBeNull();
+    expect(container.querySelector('.csheet-col--ctrl button')).toBe(spell);
+    expect(action.isConnected && action.disabled && spell.disabled).toBe(true);
+    expect(action.dataset.commandId).toBe('atomic-command');
+    expect(spell.dataset.commandId).toBe('atomic-command');
+    await act(async () => root.render(<SheetPreferencesContext.Provider value={{
+      layout: sheetLayout({columns: ['gear','controls','stats']}), favorites: [], key: 'owner', temporary: false, save: vi.fn(),
+    }}><CharacterSheet {...baseProps} readOnly pendingAtomicRetry={null} onPendingAtomicRetryChange={vi.fn()} />
+    </SheetPreferencesContext.Provider>));
+    expect(container.querySelector('.csheet-col:first-child [data-testid="equipment-panel"]')).toBeNull();
   });
 
   it('shares one exact retry envelope across Action and Spells siblings', async () => {

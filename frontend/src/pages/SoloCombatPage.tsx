@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronLeft, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, Map as MapIcon, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { actionsApi, ApiRequestError, effectsApi, formatRequestError } from '../api/client';
@@ -568,6 +568,13 @@ function CombatSession({id, laboratory, roguelikeRunId, searchParams, onLaborato
     && !state.pendingInterception && !pendingD20Interrupt && state.outcome === 'active';
   // Animation and refreshed portraits are display-only; commands keep the authoritative state.
   const displayActor = activeActor(displayState);
+  const hotbarLock = state.outcome !== 'active' ? 'Бой завершён'
+    : busy ? 'Сохраняем действие'
+    : presentation.blocked ? 'Дождитесь завершения текущего действия'
+    : state.pendingAdditionalMovement ? 'Сначала завершите дополнительное перемещение'
+    : pending || pendingTriggered || pendingTurnStart || state.pendingAlertSwapActorIds?.length || state.pendingInterception || pendingD20Interrupt
+      ? 'Сначала завершите текущий выбор'
+      : !playerTurn ? 'Дождитесь своего хода' : undefined;
   return (
     <main className={`solo-combat-page forge${presentation.blocked ? ' combat-input-blocked' : ''}${siteSettings.combat3d ? ' is-3d-field' : ''}`}>
       {rewardRun && <CombatRewardDialog run={rewardRun} onClose={() => navigate(`/roguelike/${rewardRun.id}`)} />}
@@ -577,7 +584,7 @@ function CombatSession({id, laboratory, roguelikeRunId, searchParams, onLaborato
       <header className="combat-topbar">
         <div className={`combat-topbar__navigation${laboratory ? ' is-laboratory' : ''}`}>
           <Link to={laboratory ? '/combat-lab' : roguelikeRunId ? `/roguelike/${roguelikeRunId}` : `/characters-v3/${id}`}><ArrowLeft size={18} /> {laboratory ? 'Лаборатория' : roguelikeRunId ? 'Забег' : 'Лист'}</Link>
-          {!roguelikeRunId && <button type="button" onClick={() => setSceneConstructorOpen(true)}><SlidersHorizontal size={16} /> Сцена</button>}
+          {!roguelikeRunId && <button type="button" onClick={() => setSceneConstructorOpen(true)}><MapIcon size={18} /> Сцена</button>}
           {laboratory && (dice.d20 || dice.other) && <button className="lab-dice-indicator" type="button" onClick={() => setSceneConstructorOpen(true)}>
             {[dice.d20 && `к20 = ${dice.d20}`, dice.other && (dice.other === 'max' ? 'макс.' : 'мин.')].filter(Boolean).join(' · ')}
           </button>}
@@ -592,6 +599,8 @@ function CombatSession({id, laboratory, roguelikeRunId, searchParams, onLaborato
               style={{'--combat-accent': identity.accent} as CSSProperties}
               aria-description={`${identity.displayName} · инициатива: ${initiativeLabel(entry)}`}
               aria-label={identity.displayName}
+              aria-expanded={inspectedActorId === entry.actorId}
+              onClick={() => setInspectedActorId(current => current === entry.actorId ? null : entry.actorId)}
               onMouseEnter={() => setCombatHoveredActorId(entry.actorId)} onMouseLeave={() => setCombatHoveredActorId(null)}
               onFocus={() => setCombatHoveredActorId(entry.actorId)} onBlur={() => setCombatHoveredActorId(null)}>
               <span className="initiative-card__portrait">{displayState.tokens[entry.actorId]?.tokenUrl ? <img src={displayState.tokens[entry.actorId].tokenUrl} alt="" /> : combatActorDisplayName(participant).slice(0, 1)}</span>
@@ -744,7 +753,7 @@ function CombatSession({id, laboratory, roguelikeRunId, searchParams, onLaborato
         onAddMonster={addSceneMonster}
         onClose={() => setSceneConstructorOpen(false)}
       />}
-      <CombatHotbar onEscape={() => { void chooseEscapeGrapple(); }} onConditionAction={actionId => { setMovementMode(false); applyIntent(state.conditionActionSchemaVersion === 1 ? {type: 'condition_action', actorId: activeControlledActorId, actionId} : {type: 'stand', actorId: activeControlledActorId}, () => executeConditionAction(state, activeControlledActorId, actionId)); }} state={state} displayState={displayState} actorId={activeControlledActorId} selectedActionId={selectedActionId} movementMode={movementMode} passiveEnabled={combatPassiveEnabled} onPassiveToggle={setCombatPassive} disabled={presentation.blocked || !playerTurn || Boolean(state.pendingAdditionalMovement) || busy || Boolean(pending) || Boolean(pendingTriggered) || Boolean(pendingTurnStart) || Boolean(state.pendingAlertSwapActorIds?.length) || Boolean(state.pendingInterception) || Boolean(pendingD20Interrupt) || state.outcome !== 'active'} onAction={(action) => { void chooseAction(action); }} onMove={() => { void (async () => {
+      <CombatHotbar onEscape={() => { void chooseEscapeGrapple(); }} onConditionAction={actionId => { setMovementMode(false); applyIntent(state.conditionActionSchemaVersion === 1 ? {type: 'condition_action', actorId: activeControlledActorId, actionId} : {type: 'stand', actorId: activeControlledActorId}, () => executeConditionAction(state, activeControlledActorId, actionId)); }} state={state} displayState={displayState} actorId={activeControlledActorId} selectedActionId={selectedActionId} movementMode={movementMode} passiveEnabled={combatPassiveEnabled} onPassiveToggle={setCombatPassive} disabled={Boolean(hotbarLock)} disabledReason={hotbarLock} onAction={(action) => { void chooseAction(action); }} onMove={() => { void (async () => {
         setSelectedActionId(null); setSelectedActionChoices({}); setDancingLightsMoveGroupId(null);
         if (movementMode) { setMovementMode(false); return; }
         try {

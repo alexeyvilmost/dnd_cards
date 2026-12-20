@@ -52,6 +52,6 @@ if (spells.spells?.[0]) markdown += `\n## Из библиотеки\n\n[${spells
 await api(`${scope}/files/${intro.id}`, 'PUT', { ...intro, content: { markdown } });
 const share = await api(`${scope}/shares`, 'POST', {});
 await mkdir(new URL('../../outputs/campaigns-acceptance/', import.meta.url), { recursive: true });
-await writeFile(new URL('../../outputs/campaigns-acceptance/demo.json', import.meta.url), JSON.stringify({ campaign: campaign.id, map: map.id, image: image.id, guestURL: `${base}/campaigns/share/${share.token}`, ownerURL: `${base}/campaigns/${campaign.id}?file=beginning`, username: login.username }, null, 2));
+await writeFile(new URL('../../outputs/campaigns-acceptance/demo.json', import.meta.url), JSON.stringify({ campaign: campaign.id, map: map.id, image: image.id, guestURL: `${base}/campaigns/share#${share.token}`, ownerURL: `${base}/campaigns/${campaign.id}?file=beginning`, username: login.username }, null, 2));
 console.log(`Demo ready: ${base}/campaigns/${campaign.id}?file=beginning`);
 console.log('Guest link saved in outputs/campaigns-acceptance/demo.json');

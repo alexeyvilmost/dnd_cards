@@ -6,6 +6,9 @@ import type {Action, Spell} from '../../types';
 import type {SheetAction} from '../../character/actionSheet';
 import {sheetActionAvailability, type SheetActionAvailabilityInput} from './actionAvailability';
 import SheetActionList, {type SheetActionListProps} from './SheetActionList';
+import {SheetPreferencesContext, useSheetPreferences} from './sheetPreferences';
+import SheetLayoutButton from './SheetLayoutButton';
+import OrderedSheetBlocks from './OrderedSheetBlocks';
 
 vi.mock('../../utils/resources', async original => ({...await original<typeof import('../../utils/resources')>(), useResourceOptions: () => []}));
 vi.mock('../../utils/mastery', () => ({useMasteryEffects: () => [], findMastery: () => undefined}));
@@ -41,10 +44,139 @@ function props(input = context()): SheetActionListProps {
     disabledInfo: row => sheetActionAvailability(row, input), runAction: vi.fn()};
 }
 
+function OwnerSheet({view, owner = 'owner', character = 'character', classic = false}: {
+  view: SheetActionListProps; owner?: string; character?: string; classic?: boolean;
+}) {
+  const preferences = useSheetPreferences(owner, character);
+  return <SheetPreferencesContext.Provider value={preferences}>
+    <SheetLayoutButton classic={classic} hasSpells={false} />
+    <span data-temporary={preferences?.temporary} data-tabs={preferences?.layout.tabs.join(',')} />
+    <OrderedSheetBlocks order={preferences?.layout.columns}>
+      <div key="stats" data-column="stats" />
+      <div key="controls" data-column="controls"><SheetActionList {...view} /></div>
+      <div key="gear" data-column="gear" />
+    </OrderedSheetBlocks>
+  </SheetPreferencesContext.Provider>;
+}
+
+function testStorage() {
+  const map = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key:string) => map.get(key) ?? null,
+    setItem: (key:string, value:string) => map.set(key, value),
+  });
+  return map;
+}
+
+const click = async (label: string) => {
+  const button = [...document.querySelectorAll('button')].find(item =>
+    item.getAttribute('aria-label') === label || item.textContent?.trim() === label);
+  expect(button, label).toBeDefined();
+  await act(async () => button!.click());
+};
+
 describe('shared sheet availability and canonical presentation', () => {
   let root: Root, host: HTMLDivElement;
   beforeEach(() => {vi.stubGlobal('localStorage',{getItem:()=>JSON.stringify({hideUnavailableActions:false})});host = document.createElement('div'); document.body.append(host); root = createRoot(host);});
   afterEach(async () => {await act(async () => root.unmount()); host.remove();vi.unstubAllGlobals();});
+
+  it.each([false, true])('pins live actions per owner and hero and restores them after a resource change in icon=%s', async icons => {
+    const stored = testStorage();
+    const input = context();
+    input.runtime.resources.charge = 2;
+    const view = {...props(input), actionsAsIcons: icons};
+    const render = async (owner?:string, character?:string) =>
+      act(async () => root.render(<OwnerSheet view={view} owner={owner} character={character}/>));
+    const pinned = () => [...host.querySelectorAll<HTMLElement>('[data-action-group="favorite"] [data-action-id]')].map(el => el.dataset.actionId);
+    await render();
+    expect(stored.size).toBe(0);
+    await click('Закрепить действия');
+    await click('Способность вторая');
+    await click('Способность первая');
+    expect(host.querySelectorAll('[data-action-id] [aria-pressed=true]')).toHaveLength(2);
+    await click('Сохранить');
+    expect(pinned()).toEqual(['вторая','первая']);
+    expect(host.querySelectorAll('[data-action-id]')).toHaveLength(2);
+    expect(stored.size).toBe(1);
+    expect(view.runAction).not.toHaveBeenCalled();
+    await render('someone-else');
+    expect(pinned()).toEqual([]);
+    await render('owner', 'other-character');
+    expect(pinned()).toEqual([]);
+    await render('');
+    expect(host.querySelector('.sheet-pin-controls')).toBeNull();
+    expect(host.querySelector('.sheet-header-btn')).toBeNull();
+    await act(async () => root.render(null));
+    input.runtime.resources.charge = 1;
+    await render();
+    expect(pinned()).toEqual(['первая']);
+    input.runtime.resources.charge = 2;
+    await render();
+    expect(pinned()).toEqual(['вторая','первая']);
+    await click('Способность вторая');
+    expect(view.runAction).toHaveBeenCalledExactlyOnceWith(view.actions[1]);
+    await click('Изменить избранное');
+    await click('Снять все');
+    await click('Отмена');
+    expect(pinned()).toEqual(['вторая','первая']);
+    await click('Изменить избранное');
+    await click('Снять все');
+    await click('Сохранить');
+    expect(pinned()).toEqual([]);
+    expect(host.querySelectorAll('[data-action-id]')).toHaveLength(2);
+  });
+
+  it('lets a displayed unavailable action be pinned without enabling its execution', async () => {
+    const view = props();
+    await act(async () => root.render(<OwnerSheet view={view} />));
+    await click('Закрепить действия');
+    await click('Способность вторая');
+    await click('Сохранить');
+    expect(host.querySelector('[data-action-group=favorite] button')?.getAttribute('aria-disabled')).toBe('true');
+    await click('Способность вторая');
+    expect(view.runAction).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-temporary=true]')).not.toBeNull();
+    await act(async () => root.render(<OwnerSheet view={{...view, actions: [view.actions[0]]}} />));
+    expect(host.querySelector('[data-action-group=favorite]')).toBeNull();
+  });
+
+  it('preserves a full set of columns and action pins through reordering, cancellation, reload and reset', async () => {
+    const stored = testStorage();
+    const view = props();
+    const columns = () => [...host.querySelectorAll<HTMLElement>('[data-column]')].map(el => el.dataset.column);
+    await act(async () => root.render(<OwnerSheet view={view} />));
+    expect(columns()).toEqual(['stats','controls','gear']);
+    await click('Закрепить действия');
+    await click('Способность первая');
+    await click('Сохранить');
+    await click('Расположение блоков');
+    await click('Поднять «Снаряжение»');
+    await click('Отмена');
+    expect(columns()).toEqual(['stats','controls','gear']);
+    await click('Расположение блоков');
+    await click('Поднять «Снаряжение»');
+    await click('Сохранить');
+    expect(columns()).toEqual(['stats','gear','controls']);
+    await act(async () => root.render(null));
+    await act(async () => root.render(<OwnerSheet view={view} classic />));
+    expect(columns()).toEqual(['stats','gear','controls']);
+    await click('Расположение блоков');
+    expect(document.querySelector('[aria-label="Вкладки нижнего меню"]')?.textContent).not.toContain('Заклинания');
+    await click('Поднять «Инвентарь»');
+    await click('Сохранить');
+    expect(host.querySelector('[data-tabs]')?.getAttribute('data-tabs')).toBe('combat,inventory,spells,stats,features');
+    await act(async () => root.render(<OwnerSheet view={view} />));
+    await click('Расположение блоков');
+    await click('По умолчанию');
+    await click('Сохранить');
+    expect(columns()).toEqual(['stats','controls','gear']);
+    expect(host.querySelector('[data-action-group=favorite]')).not.toBeNull();
+    expect(stored.size).toBe(1);
+    const key = [...stored.keys()][0];
+    stored.set(key, JSON.stringify({layout: {columns:['gear','incorrect','gear']}}));
+    await act(async () => {window.dispatchEvent(new StorageEvent('storage', {key}));});
+    expect(columns()).toEqual(['gear','stats','controls']);
+  });
 
   it('hides an unaffordable declaration by default, then restores it after its resource changes',async()=>{
     vi.stubGlobal('localStorage',{getItem:()=>null});

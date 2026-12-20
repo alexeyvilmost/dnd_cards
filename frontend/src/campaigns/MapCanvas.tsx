@@ -5,14 +5,21 @@ import { useViewport } from './useViewport';
 import { AppearanceDialog, CampaignIcon, appearanceStyle } from './Appearance';
 import ContextMenu, { menuPosition, type MenuPosition } from './ContextMenu';
 import type { CampaignFile, FileSummary, MapPin } from './types';
+import { fogSide } from './appearanceCatalog.json';
 
-export default function MapCanvas({ file, files, scope, editing, editable, onEdit, onChange, onNavigate }: {
+export default function MapCanvas({ file, files, scope, editing, editable, onEdit, onChange, onNavigate, onFog }: {
   file: CampaignFile; files: FileSummary[]; scope: string; editing: boolean; editable: boolean; onEdit: () => void; onChange: (pins: MapPin[]) => void; onNavigate: (id: string) => void;
+  onFog?: (fog: number[]) => void;
 }) {
   const width = file.width || 1, height = file.height || 1;
   const { ref, size, view, zoom, fit, pan } = useViewport(width, height);
   const [selected, setSelected] = useState<string>();
   const [placing, setPlacing] = useState(false);
+  const [fogMode, setFogMode] = useState(false);
+  const fog = new Set(file.content.fog);
+  const masked = !editable && fog.size > 0;
+  const painting = editable && editing && fogMode && !placing;
+  const cells = Array.from({ length: fogSide ** 2 }, (_, index) => index);
   const [tileFailed, setTileFailed] = useState(false);
   const [appearance, setAppearance] = useState<string>();
   const [menu, setMenu] = useState<{ position: MenuPosition; pinId?: string; point?: { x: number; y: number } }>();
@@ -58,7 +65,12 @@ export default function MapCanvas({ file, files, scope, editing, editable, onEdi
   return <div className="campaign-visual">
     <div className="campaign-canvas-toolbar"><span>{file.width} × {file.height}</span><button onClick={() => zoom(.8)} aria-label="Уменьшить карту"><Minus size={16} /></button><span>{Math.round(view.scale * 100)}%</span><button onClick={() => zoom(1.25)} aria-label="Увеличить карту"><Plus size={16} /></button><button onClick={fit}><Crosshair size={16} />Вписать</button>
       {editable && <><button aria-pressed={placing} className={placing ? 'is-active' : ''} onClick={() => { onEdit(); setPlacing(!placing); }}><PinIcon size={16} />Поставить пин</button><button onClick={() => add(.5, .5)}>Пин в центре</button></>}
+      {editable && onFog && <><button aria-pressed={painting} className={painting ? 'is-active' : ''}
+        onClick={() => { onEdit(); setPlacing(false); setFogMode(!painting); }}><EyeOff size={16} />Туман войны · {fog.size}</button>
+        {painting && <><button onClick={() => onFog(cells)}>Скрыть всё</button>
+          <button onClick={() => onFog([])}>Открыть всё</button></>}</>}
     </div>
+    {painting && <p className="campaign-hint">Нажмите на участок карты, чтобы скрыть или открыть его вместе с пинами. Сохраните изменения для игроков.</p>}
     {editable && <p className="campaign-canvas-help">Пины можно перетаскивать мышью. Правая кнопка — действия с картой или пином. Стрелки клавиатуры — перемещение пина.</p>}
     {placing && <p className="campaign-hint" role="status">Нажмите на место на карте. С клавиатуры используйте «Пин в центре» и координаты.</p>}
     {tileFailed && <p className="campaign-hint" role="alert">Не все тайлы загрузились. Показан обзор карты; обновите страницу, чтобы повторить загрузку.</p>}
@@ -67,10 +79,17 @@ export default function MapCanvas({ file, files, scope, editing, editable, onEdi
         onContextMenu={event => { const rect = event.currentTarget.getBoundingClientRect(); const position = menuPosition(event); setMenu({ position, point: { x: (position.x - rect.left - view.x) / view.scale / width, y: (position.y - rect.top - view.y) / view.scale / height } }); }}
         onClick={event => { if (!placing || !editable) return; const rect = event.currentTarget.getBoundingClientRect(); add((event.clientX - rect.left - view.x) / view.scale / width, (event.clientY - rect.top - view.y) / view.scale / height); }}>
         <div className="campaign-map-world" style={{ width, height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
-          <img className="campaign-map-overview" src={campaignsApi.media(scope, file.id, true)} alt={file.name} draggable={false} />
-          {tiles.map(tile => <img key={`${tile.level}-${tile.x}-${tile.y}`} className="campaign-map-tile" alt="" draggable={false} onError={() => setTileFailed(true)} src={campaignsApi.tile(scope, file.id, tile.level, tile.x, tile.y)} style={{ left: tile.left, top: tile.top, width: tile.width, height: tile.height }} />)}
+          <img className="campaign-map-overview" key={file.revision} src={campaignsApi.media(scope, file.id, true) + '&v=' + file.revision} alt={file.name} draggable={false} />
+          {!masked && tiles.map(tile => <img key={`${tile.level}-${tile.x}-${tile.y}`} className="campaign-map-tile" alt="" draggable={false} onError={() => setTileFailed(true)} src={campaignsApi.tile(scope, file.id, tile.level, tile.x, tile.y)} style={{ left: tile.left, top: tile.top, width: tile.width, height: tile.height }} />)}
+          {editable && (painting || fog.size > 0) && <div className="campaign-map-fog"
+            style={{ gridTemplateColumns: `repeat(${fogSide}, 1fr)`, gridTemplateRows: `repeat(${fogSide}, 1fr)` }}>
+            {cells.map(index => painting ? <button data-no-pan key={index} aria-pressed={fog.has(index)}
+              aria-label={`Участок ${Math.floor(index / fogSide) + 1}, ${index % fogSide + 1}`}
+              onClick={() => onFog?.(fog.has(index) ? [...fog].filter(value => value !== index) : [...fog, index])} />
+              : <span key={index} className={fog.has(index) ? 'covered' : ''} />)}
+          </div>}
         </div>
-        {pins.map(pin => <button type="button" key={pin.id} data-no-pan className={`campaign-map-pin ${selected === pin.id ? 'is-active' : ''}`} style={{ ...appearanceStyle(pin.color), left: view.x + pin.x * width * view.scale, top: view.y + pin.y * height * view.scale }} aria-label={`Пин: ${pin.name}${pin.hidden ? ', скрыт' : ''}`}
+        {!painting && pins.map(pin => <button type="button" key={pin.id} data-no-pan className={`campaign-map-pin ${selected === pin.id ? 'is-active' : ''}`} style={{ ...appearanceStyle(pin.color), left: view.x + pin.x * width * view.scale, top: view.y + pin.y * height * view.scale }} aria-label={`Пин: ${pin.name}${pin.hidden ? ', скрыт' : ''}`}
           onPointerDown={event => startDrag(event, pin)} onPointerMove={moveDrag} onPointerUp={() => { skipClick.current = !!drag.current?.moved; if (drag.current?.moved) onEdit(); drag.current = undefined; }} onPointerCancel={() => { const start = drag.current; if (start?.moved) update(start.id, { x: start.x, y: start.y }); drag.current = undefined; skipClick.current = true; }}
           onKeyDown={event => { if (!editable || !event.key.startsWith('Arrow')) return; event.preventDefault(); event.stopPropagation(); const step = event.shiftKey ? .025 : .005; onEdit(); update(pin.id, { x: Math.max(0, Math.min(1, pin.x + (event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0))), y: Math.max(0, Math.min(1, pin.y + (event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0))) }); }}
           onContextMenu={event => setMenu({ position: menuPosition(event), pinId: pin.id })} onClick={event => { event.stopPropagation(); if (skipClick.current) { skipClick.current = false; return; } setSelected(pin.id); }}><CampaignIcon name={pin.icon} fallback={PinIcon} size={18} />{pin.hidden && <span className="campaign-pin-hidden"><EyeOff size={9} /></span>}</button>)}

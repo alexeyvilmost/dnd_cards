@@ -17,6 +17,7 @@ import SheetEntityRow from './SheetEntityRow';
 import { SPELL_CARD_CSS } from './spellCardStyle';
 import { useViewportPopoverPosition } from '../hooks/useViewportPopoverPosition';
 import { previewAnchor } from '../utils/previewAnchor';
+import DialogShell from './DialogShell';
 
 export { fitActionPopoverToViewport } from '../hooks/useViewportPopoverPosition';
 
@@ -52,6 +53,8 @@ type Props = {
   disableHover?: boolean;
   /** В режиме просмотра недоступное действие всё равно можно открыть и изучить. */
   inspectMode?: boolean;
+  /** Tapping an unavailable command shows its reason. Reactions can require an explicit touch confirmation. */
+  touchPreview?: 'disabled' | 'confirm';
   onActivate: () => void;
 };
 
@@ -77,9 +80,12 @@ const SheetActionLine = ({
   iconShape = 'square',
   disableHover = false,
   inspectMode = false,
+  touchPreview,
   onActivate,
 }: Props) => {
   const [hover, setHover] = useState(false);
+  const [touchOpen, setTouchOpen] = useState(false);
+  const touch = useRef(false);
   const settings=useSiteSettings();
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const { popoverRef, popoverPos } = useViewportPopoverPosition(hover, pos);
@@ -92,17 +98,33 @@ const SheetActionLine = ({
   }, [pinModeActive]);
 
   const onEnter = (e: React.MouseEvent) => {
-    if (disableHover) return;
+    if (disableHover || touch.current) return;
     setHover(true);
     setPos(previewAnchor(e.currentTarget));
   };
   const onLeave = () => { if (!pinModeActive) setHover(false); };
   const onFocus = (event: React.FocusEvent<HTMLElement>) => {
-    if (disableHover) return;
+    if (disableHover || touch.current) return;
     setPos(previewAnchor(event.currentTarget)); setHover(true);
   };
 
-  return (
+  const preview = () => <>
+    {effectRef && <EffectPreview effect={effectRef} sourceLabel={sourceLabel} disableHover />}
+    {itemRef && (settings.itemPreview==='interface'?<ItemPreview card={itemRef} disableHover/>:<CardPreview card={itemRef} disableHover/>)}
+    {actionRef && <ActionPreview action={actionRef} runtime={runtime} sourceLabel={sourceLabel} weaponAttackPreview={weaponAttackPreview} disableHover />}
+    {spellRef && <SpellPreview spell={spellRef} disableHover spellcasting={spellcasting} hideAvailability={hideSpellAvailability} />}
+    {!itemRef && !effectRef && !actionRef && !spellRef && description && (
+      <div className="sp-tip">
+        <style>{SPELL_CARD_CSS}</style>
+        <h3>{name}</h3>
+        <div className="sp-subtype">{sourceLabel || 'Базовое действие'}</div>
+        <div className="sp-desc">{description}</div>
+        <div className="sp-spacer" />
+      </div>
+    )}
+  </>;
+
+  const line = (
     <>
       {variant === 'icon' ? (
         <button
@@ -152,19 +174,7 @@ const SheetActionLine = ({
           }}
           onMouseLeave={onLeave}
         >
-          {effectRef && <EffectPreview effect={effectRef} sourceLabel={sourceLabel} disableHover />}
-          {itemRef && (settings.itemPreview==='interface'?<ItemPreview card={itemRef} disableHover/>:<CardPreview card={itemRef} disableHover/>)}
-          {actionRef && <ActionPreview action={actionRef} runtime={runtime} sourceLabel={sourceLabel} weaponAttackPreview={weaponAttackPreview} disableHover />}
-          {spellRef && <SpellPreview spell={spellRef} disableHover spellcasting={spellcasting} hideAvailability={hideSpellAvailability} />}
-          {!itemRef && !effectRef && !actionRef && !spellRef && description && (
-            <div className="sp-tip">
-              <style>{SPELL_CARD_CSS}</style>
-              <h3>{name}</h3>
-              <div className="sp-subtype">{sourceLabel || 'Базовое действие'}</div>
-              <div className="sp-desc">{description}</div>
-              <div className="sp-spacer" />
-            </div>
-          )}
+          {preview()}
           {disabled && disabledTitle && (
             <div className="cs-action-disabled-reason">{disabledTitle}</div>
           )}
@@ -172,6 +182,31 @@ const SheetActionLine = ({
       ), document.body)}
     </>
   );
+  if (!touchPreview) return line;
+  return <>
+    <span style={{display:'contents'}} onPointerDownCapture={event => {
+      touch.current = event.pointerType === 'touch';
+      if (touch.current) setHover(false);
+    }} onPointerOver={event => { if (event.pointerType === 'mouse') touch.current = false; }}
+    onClickCapture={event => {
+      // Capture a completed tap, never a swipe across the action strip.
+      if (!touch.current || !event.detail || (!disabled && touchPreview !== 'confirm')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setTouchOpen(true);
+    }}>{line}</span>
+    {touchOpen && createPortal(<DialogShell wrap initialFocus="dialog" className="combat-touch-preview"
+      label={name} onCancel={() => setTouchOpen(false)}>
+      {(touchPreview === 'confirm' || !itemRef && !effectRef && !actionRef && !spellRef && !description) && <strong>{name}</strong>}
+      {disabled && <div className="cs-action-disabled-reason" role="status">{disabledTitle || 'Сейчас действие недоступно'}</div>}
+      <div className="combat-touch-preview__body">{preview()}</div>
+      <div className="dice-dialog-actions">
+        <button type="button" className="dice-dialog-btn" onClick={() => setTouchOpen(false)}>Закрыть</button>
+        {touchPreview === 'confirm' && !disabled && <button type="button" className="dice-dialog-btn primary"
+          onClick={() => {setTouchOpen(false); onActivate();}}>Применить</button>}
+      </div>
+    </DialogShell>, document.body)}
+  </>;
 };
 
 export default SheetActionLine;

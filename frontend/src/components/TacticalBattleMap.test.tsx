@@ -29,6 +29,25 @@ describe('TacticalBattleMap world-object clarity', () => {
     root = createRoot(container);
   });
 
+  it('can zoom and cancel a targeted action from the touch toolbar without selecting a cell', async () => {
+    const base=structuredClone(compiled.roots.magicInitiateFighter.actor);
+    const state={world:{actors:{hero:{...base,id:'hero'}},objects:{},scene:{mode:'encounter',initiative:['hero'],activeIndex:0,round:1}},
+      tokens:{hero:{actorId:'hero',position:{x:1,y:1}}},characterId:'hero',sideByActorId:{hero:'party'},catalogActions:[],combatAreas:{}} as unknown as SoloCombatState;
+    const cancel=vi.fn(), onCell=vi.fn();
+    await act(async()=>root.render(<TacticalBattleMap state={state} actorId="hero" selectedActionId="target"
+      movementMode={false} onCell={onCell} onCancelSelection={cancel}/>));
+    const zoom=()=>container.querySelector('[data-testid="tactical-map"]')?.getAttribute('data-zoom');
+    const click=(label:string)=>act(async()=>container.querySelector<HTMLButtonElement>(`.combat-map-camera [aria-label="${label}"]`)!.click());
+    await click('Приблизить карту');
+    expect(zoom()).toBe('1.15');
+    await click('Отдалить карту');
+    expect(zoom()).toBe('1');
+    await click('Вернуться к персонажу');
+    await click('Отменить выбор действия');
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(onCell).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])('cancels targeting on a battlefield right click (3D: %s) without submitting a cell action', async combat3d => {
     renderer.combat3d = combat3d;
     const base = structuredClone(compiled.roots.magicInitiateFighter.actor);

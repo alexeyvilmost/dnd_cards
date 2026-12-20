@@ -187,6 +187,7 @@ func main() {
 		contentAdminAuth := ContentAdminAuthMiddleware(authService)
 		registerEntityTagRoutes(api, authService, db)
 		registerEntityReferenceRoutes(api, authService, db)
+		registerNavigationRoutes(api, authService, db)
 		registerOwnedItemRoutes(api, authService, db)
 		registerRoguelikeShopSettingsRoutes(api, authService, db)
 		// The atomic certification request contains exact full API preimages for

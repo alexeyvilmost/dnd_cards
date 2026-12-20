@@ -4,6 +4,7 @@ import { ABILITY_KEYS, ABILITY_LABEL_RU, type AbilityKey } from '../character/ty
 import { SKILLS } from '../mechanics/registries';
 import type { ValueBreakdown } from '../mvp/contracts';
 import CollapsibleSection from './CollapsibleSection';
+import OrderedSheetBlocks from './sheet-actions/OrderedSheetBlocks';
 import ValueBreakdownTip from './ValueBreakdownTip';
 
 const formatModifier = (value: number) => value >= 0 ? `+${value}` : String(value);
@@ -39,6 +40,7 @@ export interface CharacterSheetFirstColumnProps {
   senses: Array<{ key: string; label: string; value: ReactNode }>;
   conditions: ReactNode;
   additionalSections?: ReactNode;
+  sectionOrder?: readonly string[];
   breakdownFor?: (key: FirstColumnBreakdownKey) => ValueBreakdown | null;
   skillSourceReason?: (skillId: string) => string | undefined;
   onRollSave?: (ability: AbilityKey, breakdown: ValueBreakdown) => void;
@@ -67,6 +69,7 @@ export default function CharacterSheetFirstColumn({
   senses,
   conditions,
   additionalSections,
+  sectionOrder,
   breakdownFor,
   skillSourceReason,
   onRollSave,
@@ -90,7 +93,8 @@ export default function CharacterSheetFirstColumn({
 
   return (
     <div className={`csheet-col${className ? ` ${className}` : ''}`}>
-      <CollapsibleSection title="Характеристики">
+      <OrderedSheetBlocks order={sectionOrder}>
+      <CollapsibleSection key="abilities" title="Характеристики">
         <div className="cs-abils">
           {ABILITY_KEYS.map((ability) => {
             const score = abilities[ability] ?? 10;
@@ -136,7 +140,7 @@ export default function CharacterSheetFirstColumn({
         </div>
       </CollapsibleSection>
 
-      <CollapsibleSection title="Навыки">
+      <CollapsibleSection key="skills" title="Навыки">
         <ul className="cs-skills cs-skills--col">
           {sortedSkills.map((skill, index) => {
             const ability = abilityOfSkill(skill.id);
@@ -193,17 +197,18 @@ export default function CharacterSheetFirstColumn({
         </ul>
       </CollapsibleSection>
 
-      <CollapsibleSection title="Чувства">
+      <CollapsibleSection key="senses" title="Чувства">
         <div className="cs-kv"><span>Пассивное восприятие</span><b>{passivePerception}</b></div>
         {senses.length
           ? senses.map((sense) => <div key={sense.key} className="cs-kv"><span>{sense.label}</span><b>{sense.value}</b></div>)
           : <div className="cs-kv cs-muted"><span>Тёмное зрение</span><b>—</b></div>}
       </CollapsibleSection>
 
-      <CollapsibleSection title="Состояния">
+      <CollapsibleSection key="conditions" title="Состояния">
         {conditions}
       </CollapsibleSection>
 
+      </OrderedSheetBlocks>
       {additionalSections}
     </div>
   );

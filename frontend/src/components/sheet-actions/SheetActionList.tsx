@@ -1,3 +1,5 @@
+import {useContext, useState} from 'react';
+import {Pin, Check} from 'lucide-react';
 import {useSiteSettings} from '../../settings';
 import type {SheetAction} from '../../character/actionSheet';
 import type {CharacterContext, RuntimeState} from '../../mvp/contracts';
@@ -9,6 +11,10 @@ import {getSpellLevelLabel} from '../../types';
 import SheetActionGroups, {sheetActionGroups} from '../SheetActionGroups';
 import SheetActionLine from '../SheetActionLine';
 import {sheetTriggerOnlyReason, sheetSpellActionsForPresentation, sheetActionDisplayName, actionDetail} from './actionModel';
+import {SheetPreferencesContext} from './sheetPreferences';
+import './sheetPreferences.css';
+
+const favoriteKey = (action: SheetAction) => `${action.group}:${action.id}`;
 
 export interface SheetActionListProps {
   actions: readonly SheetAction[];
@@ -69,7 +75,19 @@ export default function SheetActionList({actions, allActions, spellsOnly, action
     return (action.group !== 'spell' || spellIsPrepared(action)) && visible(action);
   });
 
-  const allGroups = sheetActionGroups(actionBlockActions);
+  const preferences = useContext(SheetPreferencesContext);
+  const editable = !spellsOnly && !onInspectAction ? preferences : null;
+  const [editing, setEditing] = useState<{key: string; selected: string[]} | null>(null);
+  const draft = editing && editing.key === editable?.key ? editing.selected : null;
+  const favorites = editable?.favorites ?? [];
+  const pinned = new Set(favorites);
+  const pinnedActions = actionBlockActions.filter(action => pinned.has(favoriteKey(action)))
+    .sort((a, b) => favorites.indexOf(favoriteKey(a)) - favorites.indexOf(favoriteKey(b)));
+  const allGroups = sheetActionGroups(actionBlockActions.filter(action => !pinned.has(favoriteKey(action))));
+  const toggle = (id: string) => {
+    if (!draft || !editable) return;
+    setEditing({ key: editable.key, selected: draft.includes(id) ? draft.filter(item => item !== id) : [...draft, id] });
+  };
   // Режим «только заклинания»: группировка по кругам (тот же SheetActionLine и то же
   // поведение по клику/наведению, что и в блоке «Действия»).
   const spellLevelGroups: { key: string; label: string; items: SheetAction[] }[] = (() => {
@@ -83,46 +101,70 @@ export default function SheetActionList({actions, allActions, spellsOnly, action
   })();
   const groups = spellsOnly ? spellLevelGroups : allGroups;
 
+  const renderAction = (action: SheetAction) => {
+    // Loading/build failures are not preparation failures. Preserve
+    // their real reason in the hover card until canonical access is
+    // available; only then can an actor-owned grant be called
+    // unprepared.
+    const { disabled, reason } = availability(action);
+    const weaponPreview = weaponAttackPreview(action.mechanics, ctx, runtime.equipment, runtime, passives) ?? undefined;
+    return (
+      <div key={favoriteKey(action)} data-action-id={action.id} className={draft ? 'sheet-pin-choice' : undefined}
+        style={actionsAsIcons ? { display: 'contents' } : undefined}>
+        <SheetActionLine
+          name={sheetActionDisplayName(action)}
+          imageUrl={action.imageUrl}
+          sourceLabel={action.sourceLabel ?? (action.group === 'basic' ? 'Базовое действие' : undefined)}
+          description={action.group === 'basic' ? action.description ?? action.name : undefined}
+          detail={actionDetail(action)}
+          level={action.level}
+          variant={actionsAsIcons ? 'icon' : 'row'}
+          actionRef={action.actionRef}
+          itemRef={action.itemRef}
+          runtime={runtime}
+          effectRef={action.effectRef}
+          spellRef={action.spellRef}
+          hideSpellAvailability
+          spellcasting={spellcasting
+            ? { saveDC: spellcasting.saveDC, attack: spellcasting.attack }
+            : undefined}
+          weaponAttackPreview={weaponPreview}
+          disabled={disabled}
+          disabledTitle={reason ?? 'Недостаточно ресурсов'}
+          inlineDisabledReason={!panelDisabledReason}
+          disableHover={disableHoverPreviews}
+          selected={draft?.includes(favoriteKey(action))}
+          inspectMode={!!onInspectAction || !!draft}
+          onActivate={() => draft ? toggle(favoriteKey(action)) : onInspectAction
+            ? onInspectAction(action, () => { void runAction(action); }, disabled ? (reason ?? 'Недостаточно ресурсов') : undefined)
+            : runAction(action)}
+        />
+      </div>
+    );
+  };
 
-  return (
-      <SheetActionGroups groups={groups} icons={actionsAsIcons} bySpellLevel={spellsOnly} renderAction={(action) => {
-              // Loading/build failures are not preparation failures. Preserve
-              // their real reason in the hover card until canonical access is
-              // available; only then can an actor-owned grant be called
-              // unprepared.
-              const { disabled, reason } = availability(action);
-              const weaponPreview = weaponAttackPreview(action.mechanics, ctx, runtime.equipment, runtime, passives) ?? undefined;
-              return (
-                <div key={action.id} data-action-id={action.id} style={actionsAsIcons ? { display: 'contents' } : undefined}>
-                <SheetActionLine
-                  name={sheetActionDisplayName(action)}
-                  imageUrl={action.imageUrl}
-                  sourceLabel={action.sourceLabel ?? (action.group === 'basic' ? 'Базовое действие' : undefined)}
-                  description={action.group === 'basic' ? action.description ?? action.name : undefined}
-                  detail={actionDetail(action)}
-                  level={action.level}
-                  variant={actionsAsIcons ? 'icon' : 'row'}
-                  actionRef={action.actionRef}
-                  itemRef={action.itemRef}
-                  runtime={runtime}
-                  effectRef={action.effectRef}
-                  spellRef={action.spellRef}
-                  hideSpellAvailability
-                  spellcasting={spellcasting
-                    ? { saveDC: spellcasting.saveDC, attack: spellcasting.attack }
-                    : undefined}
-                  weaponAttackPreview={weaponPreview}
-                  disabled={disabled}
-                  disabledTitle={reason ?? 'Недостаточно ресурсов'}
-                  inlineDisabledReason={!panelDisabledReason}
-                  disableHover={disableHoverPreviews}
-                  inspectMode={!!onInspectAction}
-                  onActivate={() => onInspectAction
-                    ? onInspectAction(action, () => { void runAction(action); }, disabled ? (reason ?? 'Недостаточно ресурсов') : undefined)
-                    : runAction(action)}
-                />
-                </div>
-              );
-      }}/>
-  );
+  return <>
+    {editable && (actionBlockActions.length > 0 || favorites.length > 0 || draft) && (
+      <div className="sheet-pin-controls">
+        {draft ? <>
+          <p role="status">Нажмите на действия в порядке закрепления. Повторное нажатие снимает закрепление.
+            {' '}Выбрано {draft.length}.</p>
+          <button type="button" disabled={!draft.length} onClick={() => setEditing({ key: editable.key, selected: [] })}>
+            Снять все
+          </button>
+          <button type="button" onClick={() => setEditing(null)}>Отмена</button>
+          <button type="button" className="sheet-pin-save" onClick={() => { editable.save({ favorites: draft }); setEditing(null); }}>
+            <Check size={14} /> Сохранить
+          </button>
+        </> : <button type="button" onClick={() => setEditing({ key: editable.key, selected: favorites })}>
+          <Pin size={14} /> {favorites.length ? 'Изменить избранное' : 'Закрепить действия'}
+        </button>}
+      </div>
+    )}
+    {pinnedActions.length > 0 && <div className="sheet-pin-shelf">
+      <SheetActionGroups groups={[{ key: 'favorite', label: 'Избранное', items: pinnedActions }]}
+        icons={actionsAsIcons} bySpellLevel renderAction={renderAction} />
+    </div>}
+    <SheetActionGroups groups={groups} icons={actionsAsIcons} bySpellLevel={spellsOnly} renderAction={renderAction} />
+  </>;
 }

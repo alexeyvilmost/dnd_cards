@@ -9,6 +9,34 @@ vi.mock('../utils/mastery',()=>({useMasteryEffects:()=>[],findMastery:()=>undefi
 vi.mock('../hooks/usePinMode',()=>({usePinMode:()=>({pinModeActive:false})}));
 (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
 describe('character action readability',()=>{
+ it.each(['row','icon'] as const)('shows a disabled reason and confirms reactions on touch only (%s)',async variant=>{
+  const host=document.createElement('div');document.body.append(host);const root=createRoot(host);const action=vi.fn();
+  const tap=()=>act(async()=>{
+   const button=host.querySelector('button')!;
+   button.dispatchEvent(Object.assign(new MouseEvent('pointerdown',{bubbles:true}),{pointerType:'touch'}));
+   button.dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}));
+  });
+  const modal=()=>document.querySelector<HTMLElement>('.combat-touch-preview');
+  try {
+   await act(async()=>root.render(<SheetActionLine variant={variant} name="Ответный удар" description="Атака оружием"
+    touchPreview="disabled" disabled disabledTitle="Нет реакции" onActivate={action}/>));
+   await tap();
+   expect(modal()?.querySelector('[role="status"]')?.textContent).toBe('Нет реакции');
+   expect(modal()?.textContent).toContain('Атака оружием');
+   expect(modal()?.textContent).not.toContain('Применить');
+   await act(async()=>modal()!.querySelector('button')!.click());
+   expect(modal()).toBeNull();
+   await act(async()=>root.render(<SheetActionLine variant={variant} name="Ответный удар" description="Атака оружием"
+    touchPreview="confirm" onActivate={action}/>));
+   await tap();
+   expect(action).not.toHaveBeenCalled();
+   await act(async()=>modal()!.querySelector<HTMLButtonElement>('.primary')!.click());
+   expect(action).toHaveBeenCalledOnce();
+   expect(modal()).toBeNull();
+   await act(async()=>host.querySelector('button')!.click());
+   expect(action).toHaveBeenCalledTimes(2);
+  }finally{await act(async()=>root.unmount());host.remove();}
+ });
  it('shows item previews and updates remaining ability uses even on disabled tiles',async()=>{
   const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
   const item={id:'potion',name:'Зелье лечения',type:'potion',description:'Восстанавливает здоровье'} as Card;

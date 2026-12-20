@@ -9,6 +9,7 @@ import {loadPassiveCatalog, passivePresentationEffect, usePassiveCatalog} from '
 import SheetActionLine from './SheetActionLine';
 import EffectPreview from './EffectPreview';
 import LibraryQuickDetail from './library/LibraryQuickDetail';
+import {LibraryBookmark} from './library/LibraryWorkspace';
 import {useContentPermissions} from '../hooks/useContentPermissions';
 import {useSiteSettings} from '../settings';
 import './SheetPassiveToggle.css';
@@ -37,7 +38,8 @@ export default function PassiveLibrary({search='',mode,tag='',reviewStatuses=[]}
     <h2>Переключаемые пассивы</h2>
     <p>Оформление настроек боя. Изменение карточки не меняет правила её срабатывания.</p>
     {catalog.error && <p role="alert">{catalog.error} <button onClick={()=>void loadPassiveCatalog(true)}>Повторить</button></p>}
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-4">{rows.map(row=><article key={row.key} className={displayMode === 'row' ? 'library-review-row library-entity-row rounded-lg p-3 flex items-center gap-3' : 'rounded-lg border p-4 flex items-center gap-3'}>
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mt-4">{rows.map(row=><article key={row.key} className={displayMode === 'row' ? 'library-review-row library-entity-row rounded-lg p-3 flex items-center gap-3' : 'relative rounded-lg border p-4 flex items-center gap-3'}>
+      <LibraryBookmark id={row.key} name={row.name}/>
       {displayMode === 'row' && <ReviewStatusCorner entity={row} entityType="passive" />}
       <SheetActionLine name={row.name} effectRef={passivePresentationEffect(row)} imageUrl={row.image_url || '/icons/resources/action.png'}
         variant={displayMode} iconShape="round" onActivate={()=>admin ? setSelected(row) : navigate(`/entity/passives/${encodeURIComponent(row.key)}`)}/>

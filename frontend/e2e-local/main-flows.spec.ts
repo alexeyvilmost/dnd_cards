@@ -107,6 +107,15 @@ test('S02 template creation is owned and persists after reload', async ({ page, 
   const saved = await api.request('GET', `/characters-v3/${id}`);
   expect(saved.user_id).toBe(api.auth.user.id); expect(saved.name).toBe(name);
   await page.reload(); await expect(page.getByTestId('open-solo-combat')).toBeVisible();
+  await page.goto('/');
+  await expect(page.getByRole('navigation', {name:'Продолжить'}).getByRole('link', {name: new RegExp(name)})).toBeVisible();
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('combobox', {name:'Что найти'});
+  await expect(search).toBeFocused();
+  await search.fill(name);
+  await expect(page.getByRole('option', {name:new RegExp(name)})).toHaveAttribute('href', '/characters-v3/' + id);
+  await search.press('Enter');
+  await expect(page.getByTestId('open-solo-combat')).toBeVisible();
   expect(hash(await api.request('GET', `/characters-v3/${id}`))).toBe(hash(saved));
   expect(hash(await api.request('GET', '/character-templates'))).toBe(hash(before)); checkErrors();
 });

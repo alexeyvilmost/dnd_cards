@@ -38,7 +38,12 @@ export function openStore(directory) {
   `);
   // Add presentation metadata without modifying content, revisions or snapshots.
   if (!db.prepare('PRAGMA table_info(files)').all().some(column => column.name === 'icon')) db.exec('ALTER TABLE files ADD COLUMN icon TEXT');
-  db.exec('PRAGMA user_version=2');
+  // Structured pages keep the original kind CHECK,
+  // all foreign keys and historical page snapshots intact.
+  if (!db.prepare('PRAGMA table_info(files)').all().some(column => column.name === 'page_type')) {
+    db.exec("ALTER TABLE files ADD COLUMN page_type TEXT CHECK(page_type IS NULL OR (kind='page' AND page_type IN ('session','treasury')))");
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS rolls_file_time ON rolls(file_id, created_at DESC); PRAGMA user_version=3');
   return db;
 }
 
@@ -50,6 +55,6 @@ export function transaction(db, operation) {
 
 export function unpack(row) {
   if (!row) return null;
-  const { blob: _blob, deleted: _deleted, ...file } = row;
-  return { ...file, hidden: !!row.hidden, content: JSON.parse(row.content) };
+  const { blob: _blob, deleted: _deleted, page_type, ...file } = row;
+  return { ...file, kind: page_type || row.kind, hidden: !!row.hidden, content: JSON.parse(row.content) };
 }

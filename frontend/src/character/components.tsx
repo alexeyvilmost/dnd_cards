@@ -3,7 +3,6 @@ export { optionsForChoice, choiceOptionIdByReference, featForChoiceOption } from
 export type { ChoiceOption } from './choiceOptions';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {useSiteSettings} from '../settings';
-import { labelOf, SKILLS } from '../mechanics/registries';
 import { requiresInitialCharacterChoice, type PendingChoice } from '../mechanics/collectChoices';
 import type { AssembledCharacter } from './assemble';
 import { effectAbilityPresentation } from './abilityDisplay';
@@ -341,8 +340,6 @@ export function AbilityAssigner({
 
 // ─── Живая сводка «Основное» ─────────────────────────────────────────────────
 
-const skillLabel = (id: string) => labelOf(SKILLS, id);
-
 export function SummaryPanel({
   draft, assembled, spells, lineageName: lineageNameProp, ruleState,
 }: {
@@ -373,11 +370,6 @@ export function SummaryPanel({
 
   return (
     <div>
-      <div className="sum-field">
-        <span className="sum-label">Имя: </span>
-        <span className="sum-value">{draft.name || '—'}</span>
-      </div>
-
       <div className="sum-field">
         <span className="sum-label">Вид: </span>
         {race ? (
@@ -469,26 +461,6 @@ export function SummaryPanel({
           );
         })}
       </div>
-
-      {assembled && (
-        <div className="sum-field" style={{ marginTop: 14 }}>
-          <span className="sum-label" style={{ fontSize: 15 }}>HP </span>
-          <span className="sum-value" style={{ fontSize: 15 }}>{ruleState?.maxHP ?? assembled.derived.maxHP}</span>
-          <span className="sum-label" style={{ fontSize: 15, marginLeft: 12 }}>КД </span>
-          <span className="sum-value" style={{ fontSize: 15 }}>{ruleState?.armorClass ?? assembled.derived.ac}</span>
-          <span className="sum-label" style={{ fontSize: 15, marginLeft: 12 }}>Мастерство </span>
-          <span className="sum-value" style={{ fontSize: 15 }}>+{ruleState?.proficiencyBonus ?? assembled.derived.proficiencyBonus}</span>
-        </div>
-      )}
-
-      {(draft.classSkillChoices.length > 0 || (background?.skill_proficiencies?.length ?? 0) > 0) && (
-        <div className="sum-field" style={{ marginTop: 10 }}>
-          <span className="sum-label" style={{ fontSize: 15 }}>Навыки: </span>
-          <span className="sum-value" style={{ fontSize: 14 }}>
-            {[...new Set([...draft.classSkillChoices, ...(background?.skill_proficiencies || [])])].map(skillLabel).join(', ')}
-          </span>
-        </div>
-      )}
 
       {spells.length > 0 && (
         <div className="sum-field" style={{ marginTop: 10 }}>

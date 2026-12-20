@@ -29,6 +29,7 @@ import {
 import { resolveSpellAccess } from '../rules-core/spellcastingAccess';
 import { parseActivationLevelRequirement } from '../rules-core/activationRequirements';
 import { parseActivationCastTime } from '../rules-core/activationCastTime';
+import {hasReactionTrigger} from '../rules-core/triggerOwnership';
 import { applyUnarmedDamageProfileToAction } from '../rules-core/fightingStyleComplexPrimitives';
 import { playerActionIdsFor, type SoloCombatState } from '../solo-combat/types';
 import { canEscapeActorGrapple, canUseConditionAction } from '../solo-combat/engine';
@@ -93,18 +94,35 @@ export function combatHpLabel(hp: { current: number; max: number; temp: number }
   return `HP ${hp.current}/${hp.max}${hp.temp > 0 ? ` · Врем. HP +${hp.temp}` : ''}`;
 }
 
+const timingHints = {
+  hit: 'вы попадаете по цели',
+  miss: 'вы промахиваетесь',
+  attack_missed: 'вы промахиваетесь',
+  crit: 'вы наносите критический удар',
+  sneak_attack_hit: 'вы попадаете скрытой атакой',
+  hit_by_attack: 'по вам попадают атакой',
+  targeted_by_magic_missile: 'в вас направляют волшебную стрелу',
+  enemy_melee_miss: 'враг промахивается по вам в ближнем бою',
+  opportunity_attack: 'враг провоцирует атаку',
+  reach_entry: 'враг входит в вашу досягаемость',
+  damage_taken: 'вы получаете урон',
+  damage_dealt: 'вы наносите урон',
+  reduced_to_0_hp: 'ваши хиты падают до нуля',
+  turn_start: 'начинается ваш ход',
+  turn_end: 'заканчивается ваш ход',
+};
+
 export function combatActionTimingAvailability(
   action: RuleActionDefinition,
 ): { enabled: boolean; reason?: string } {
   const activation = action.mechanics.activation as Record<string, unknown> | undefined;
-  if (activation?.mode === 'triggered') {
-    return { enabled: false, reason: 'Доступно только в окне выбора после подходящего события' };
-  }
-  if (activation?.mode === 'reaction') {
-    return {
-      enabled: false,
-      reason: 'Доступно только в окне реакции после подходящего события',
-    };
+  if (activation?.mode === 'reaction' || activation?.mode === 'triggered') {
+    const trigger = activation.trigger as {subject?: string} | undefined;
+    const hints = trigger?.subject && trigger.subject !== 'self' ? [] : Object.entries(timingHints)
+      .filter(([event]) => hasReactionTrigger(action, event)).map(([,label]) => label);
+    const kind = activation.mode === 'reaction' ? 'реакции' : 'выбора';
+    const when = hints.length ? `, когда ${[...new Set(hints)].join(' или ')}` : ' после подходящего события';
+    return {enabled:false, reason:`Доступно только в окне ${kind}${when}`};
   }
   const castTime = parseActivationCastTime(action.mechanics);
   if (castTime.status === 'invalid') {
@@ -380,7 +398,7 @@ export function combatActionAvailability(
 }
 
 export default function CombatHotbar({
-  state, displayState = state, actorId, selectedActionId, movementMode, disabled,
+  state, displayState = state, actorId, selectedActionId, movementMode, disabled, disabledReason,
   passiveEnabled, onPassiveToggle,
   onAction, onMove, onConditionAction, onEscape, onEndTurn, onSheet,
 }: {
@@ -391,6 +409,7 @@ export default function CombatHotbar({
   selectedActionId: string | null;
   movementMode: boolean;
   disabled: boolean;
+  disabledReason?: string;
   passiveEnabled?: Readonly<Record<string, boolean>>;
   onPassiveToggle?: (id: string, enabled: boolean) => void;
   onAction: (action: RuleActionDefinition) => void;
@@ -547,7 +566,7 @@ export default function CombatHotbar({
             <b>{displayedHp.current} / {displayedHp.max}</b>
           </div>
           <span className="combat-hotbar__temp-hp" aria-label="Временные хиты">
-            {displayedHp.temp > 0 ? `Врем. хиты +${displayedHp.temp}` : '\u00a0'}
+            {displayedHp.temp > 0 ? `Врем. хиты +${displayedHp.temp}` : null}
           </span>
         </div>
       </div>
@@ -557,8 +576,8 @@ export default function CombatHotbar({
         {actionGroups.map(group => <div className="combat-hotbar__action-group" key={group.id}
           role="group" aria-label={group.label} data-action-group={group.id}>
         {group.id === 'basic' && conditionActions.map(action => <div className="combat-sheet-action" key={action.id}>
-          <SheetActionLine name={action.name} variant={entityDisplay.actions} actionRef={grantedActionPresentation({...action, mechanics: {effects: action.effects, activation: {mode: 'active', cost: [{resource: 'movement', amount: Math.floor(effectiveCombatActorSpeedFt(state, actorId) * action.movementFraction)}]}}})} sourceLabel="Действие состояния"
-            disabled={disabled || !canUseConditionAction(state, actorId, action.id)} disabledTitle="Недостаточно перемещения или сейчас действие недоступно"
+          <SheetActionLine touchPreview="disabled" name={action.name} variant={entityDisplay.actions} actionRef={grantedActionPresentation({...action, mechanics: {effects: action.effects, activation: {mode: 'active', cost: [{resource: 'movement', amount: Math.floor(effectiveCombatActorSpeedFt(state, actorId) * action.movementFraction)}]}}})} sourceLabel="Действие состояния"
+            disabled={disabled || !canUseConditionAction(state, actorId, action.id)} disabledTitle={disabledReason ?? 'Недостаточно перемещения или сейчас действие недоступно'}
             onActivate={() => onConditionAction(action.id)}/>
           <span className="combat-hotbar__action-label">{action.name}</span>
         </div>)}
@@ -602,6 +621,7 @@ export default function CombatHotbar({
             }
             : actionRef;
           const actionDisabled = disabled || !availability.enabled;
+          const reason = availability.reason ?? (disabled ? disabledReason ?? 'Сейчас действие недоступно' : undefined);
           const weaponPreview = weaponAttackPreview(
             action.mechanics,
             actor.character,
@@ -623,6 +643,8 @@ export default function CombatHotbar({
             >
               <SheetActionLine
                 name={displayedName}
+                touchPreview="disabled"
+                hideSpellAvailability
                 imageUrl={presentation?.imageUrl}
                 sourceLabel={presentation?.sourceLabel ?? (action.kind === 'spell' ? 'Заклинание' : 'Действие')}
                 description={contextualActionRef?.description ?? presentation?.description}
@@ -636,15 +658,10 @@ export default function CombatHotbar({
                 spellcasting={spellcasting}
                 variant={entityDisplay.actions}
                 disabled={actionDisabled}
-                disabledTitle={availability.reason ?? (disabled ? 'Сейчас действие недоступно' : 'Недостаточно ресурсов')}
+                disabledTitle={reason}
                 onActivate={() => onAction(action)}
               />
               <span className="combat-hotbar__action-label">{displayedName}</span>
-              {actionDisabled && (
-                <small className="combat-hotbar__action-reason">
-                  {availability.reason ?? (disabled ? 'Сейчас недоступно' : 'Недостаточно ресурсов')}
-                </small>
-              )}
             </div>
           );
         })}</div>)}

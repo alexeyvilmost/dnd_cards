@@ -155,16 +155,17 @@ func validHandout(raw json.RawMessage) bool {
 	return image == "" || strings.HasPrefix(image, "https://") || strings.HasPrefix(image, "http://") || (strings.HasPrefix(image, "/") && !strings.HasPrefix(image, "//")) || strings.HasPrefix(image, "data:image/png;base64,") || strings.HasPrefix(image, "data:image/jpeg;base64,") || strings.HasPrefix(image, "data:image/webp;base64,")
 }
 
+func visibleHandouts(db *gorm.DB, c *gin.Context) *gorm.DB {
+	id, _ := GetCurrentUserID(c)
+	return db.Model(&Handout{}).Where("public = true OR owner_id = ?", id)
+}
+
 func registerHandoutRoutes(r *gin.Engine, auth *AuthService, db *gorm.DB) {
 	g := r.Group("/api/handouts", OptionalAuthMiddleware(auth), JSONBodyLimitMiddleware(2<<20))
 	g.Use(func(c *gin.Context) { c.Header("Cache-Control", "no-store"); c.Next() })
-	visible := func(c *gin.Context) *gorm.DB {
-		id, _ := GetCurrentUserID(c)
-		return db.Where("public = true OR owner_id = ?", id)
-	}
 	g.GET("", func(c *gin.Context) {
 		var rows []Handout
-		q := visible(c)
+		q := visibleHandouts(db, c)
 		visibility := c.Query("visibility")
 		if c.Query("mine") == "true" || visibility == "mine" || visibility == "private" {
 			id, err := GetCurrentUserID(c)
@@ -226,7 +227,7 @@ func registerHandoutRoutes(r *gin.Engine, auth *AuthService, db *gorm.DB) {
 			return
 		}
 		var row Handout
-		if err := visible(c).First(&row, "id = ?", id).Error; err != nil {
+		if err := visibleHandouts(db, c).First(&row, "id = ?", id).Error; err != nil {
 			c.JSON(404, gin.H{"error": "Раздатка не найдена или недоступна"})
 			return
 		}

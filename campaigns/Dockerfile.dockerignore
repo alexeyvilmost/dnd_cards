@@ -2,6 +2,7 @@
 !campaigns/package.json
 !campaigns/package-lock.json
 !campaigns/build.mjs
+!campaigns/scripts/backup.mjs
 !campaigns/src/**
 !frontend/src/engine/**
 !frontend/src/campaigns/appearanceCatalog.json

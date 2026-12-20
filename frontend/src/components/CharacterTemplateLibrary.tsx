@@ -10,6 +10,7 @@ import RunCharacterIdentity from './RunCharacterIdentity';
 
 export default function CharacterTemplateLibrary({forRun = false, runSelection}: {forRun?: boolean; runSelection?: {
   selectedIds: string[]; full: boolean; busy: boolean; onToggle: (template: CharacterTemplate) => void;
+  onLoaded?: (templates: CharacterTemplate[]) => void;
 }}) {
   const navigate = useNavigate();
   const [templates, setTemplates] = useState<CharacterTemplate[]>([]);
@@ -30,6 +31,8 @@ export default function CharacterTemplateLibrary({forRun = false, runSelection}:
   };
   useEffect(() => { void refresh().catch(e => setError(characterV3ErrorMessage(e, 'Не удалось загрузить шаблоны')))
     .finally(() => setLoading(false)); }, []);
+  const onLoaded = runSelection?.onLoaded;
+  useEffect(() => { if (!loading) onLoaded?.(templates); }, [loading, onLoaded, templates]);
   const openEditor = async (value: CharacterTemplate | 'new') => {
     setEdit(value); setName(value === 'new' ? '' : value.name); setDescription(value === 'new' ? '' : value.description);
     setSource(''); setError('');

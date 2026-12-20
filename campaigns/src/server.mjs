@@ -6,22 +6,31 @@ import { mkdir, readFile, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { openStore, transaction, unpack } from './store.mjs';
-import { assert, problem, name, icon, content, ID, visibleFiles, publicContent, embeddedIDs } from './content.mjs';
+import { assert, problem, name, icon, content, ID, visibleFiles, publicContent, embeddedIDs, stripSecrets } from './content.mjs';
 import { roll } from './dice.mjs';
+import { mapPreview } from './fog.mjs';
+import { guestSessions } from './guest.mjs';
+import { uploadLimit } from './uploadLimit.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const now = () => new Date().toISOString();
-const summary = file => { const { content: _content, ...rest } = file; return rest; };
+const summary = file => {
+  const { content, ...rest } = file;
+  return file.kind === 'session' ? { ...rest, session: { date: content.date, phase: content.phase } } : rest;
+};
 const MAX_UPLOAD = 128 * 1024 * 1024;
 const MAX_CAMPAIGN = 2 * 1024 * 1024 * 1024;
 
 export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || './data',
+  maxTotalUploadBytes = process.env.CAMPAIGNS_MAX_TOTAL_UPLOAD_BYTES,
   identityURL = process.env.BAG_API_URL || 'http://127.0.0.1:8080', authenticate } = {}) {
   directory = resolve(directory);
   const uploads = join(directory, 'uploads');
+  const obscuredPreview = mapPreview(uploads);
   const temporary = join(directory, 'incoming');
   await mkdir(uploads, { recursive: true });
   await mkdir(temporary, { recursive: true });
+  const quota = await uploadLimit(uploads, maxTotalUploadBytes);
   const db = openStore(directory);
   const app = express();
   app.disable('x-powered-by');
@@ -32,7 +41,16 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
   app.use(express.json({ limit: '2mb' }));
   const api = express.Router();
   app.use('/campaigns-api', api);
-  api.get('/health', (_req, res) => res.json({ status: 'ok', service: 'campaigns', schema: 2 }));
+  api.get('/health', (_req, res) => {
+    try {
+      const { user_version: schema } = db.prepare('PRAGMA user_version').get();
+      db.prepare('SELECT id,page_type FROM files LIMIT 1').get();
+      if (schema !== 3) throw new Error('Unexpected schema');
+      res.json({ status: 'ok', service: 'campaigns', schema, database: 'ok', enabled: process.env.CAMPAIGNS_ENABLED === '1' });
+    } catch {
+      res.status(503).json({ status: 'error', service: 'campaigns', database: 'error' });
+    }
+  });
 
   // A Bearer is mandatory for mutations. HttpOnly cookie is only a transport
   // for images, tiles and media elements, which cannot set Authorization.
@@ -76,7 +94,9 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
   }
   function allFiles(cid) { return db.prepare("SELECT * FROM files WHERE campaign_id=? AND deleted=0 ORDER BY (kind='folder') DESC, name COLLATE NOCASE").all(cid); }
   function fileMetadata(cid) {
-    return db.prepare("SELECT id,campaign_id,parent_id,kind,name,icon,hidden,mime,size,width,height,revision,created_at,updated_at,'{}' AS content FROM files WHERE campaign_id=? AND deleted=0 ORDER BY (kind='folder') DESC,name COLLATE NOCASE").all(cid);
+    return db.prepare(`SELECT id,campaign_id,parent_id,kind,page_type,name,icon,hidden,mime,size,width,height,revision,created_at,updated_at,
+      CASE WHEN page_type='session' THEN json_object('date',json_extract(content,'$.date'),'phase',json_extract(content,'$.phase')) ELSE '{}' END AS content
+      FROM files WHERE campaign_id=? AND deleted=0 ORDER BY (kind='folder') DESC,name COLLATE NOCASE`).all(cid);
   }
   function fileRow(cid, id) {
     const row = db.prepare('SELECT * FROM files WHERE id=? AND campaign_id=? AND deleted=0').get(id, cid);
@@ -94,21 +114,37 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
   function saveVersion(row) {
     db.prepare('INSERT INTO versions(file_id,revision,snapshot,created_at) VALUES(?,?,?,?)').run(row.id, row.revision, JSON.stringify(unpack(row)), now());
   }
+  function checkedContent(cid, kind, value, prior) {
+    const data = content(kind, value);
+    if (kind === 'session') {
+      for (const link of data.links) {
+        const target = db.prepare('SELECT kind,page_type FROM files WHERE campaign_id=? AND id=? AND deleted=0').get(cid, link.id);
+        // Keep unresolved references after a soft delete so the master can remove them.
+        if (!target && prior?.links.some(old => old.id === link.id && old.role === link.role)) continue;
+        assert(target && target.page_type !== 'session' && !['folder', 'template'].includes(target.kind), 'Выберите файл этой кампании');
+        assert((link.role === 'treasury') === (target.page_type === 'treasury'), 'Выберите казну группы');
+        assert(link.role !== 'map' || target.kind === 'map', 'Выберите карту кампании');
+      }
+    }
+    return data;
+  }
   function insertFile(cid, input, media = {}) {
     assert(typeof input.id === 'string' && ID.test(input.id), 'Некорректный ID файла');
-    assert(['folder', 'page', 'template', 'map', 'board', 'asset'].includes(input.kind), 'Неизвестный тип файла');
+    assert(['folder', 'page', 'template', 'map', 'board', 'asset', 'session', 'treasury'].includes(input.kind), 'Неизвестный тип файла');
     assert(!['map', 'asset'].includes(input.kind) || media.blob, 'Сначала загрузите файл');
     assert(input.parent_id == null || typeof input.parent_id === 'string', 'Некорректная папка');
     checkParent(cid, input.parent_id);
     const existing = db.prepare('SELECT * FROM files WHERE id=?').get(input.id);
     if (existing) {
-      assert(existing.campaign_id === cid && !existing.deleted && existing.name === name(input.name) && existing.kind === input.kind, 'ID уже занят', 409);
+      assert(existing.campaign_id === cid && !existing.deleted && existing.name === name(input.name) && unpack(existing).kind === input.kind, 'ID уже занят', 409);
       return unpack(existing);
     }
     const timestamp = now();
-    db.prepare(`INSERT INTO files(id,campaign_id,parent_id,kind,name,icon,hidden,content,blob,mime,size,width,height,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(input.id, cid, input.parent_id || null, input.kind, name(input.name), icon(input.icon), input.hidden ? 1 : 0,
-        JSON.stringify(content(input.kind, input.content)), media.blob || null, media.mime || null, media.size || 0, media.width || null, media.height || null, timestamp, timestamp);
+    const subtype = ['session', 'treasury'].includes(input.kind) ? input.kind : null;
+    db.prepare(`INSERT INTO files(id,campaign_id,parent_id,kind,page_type,name,icon,hidden,content,blob,mime,size,width,height,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(input.id, cid, input.parent_id || null, subtype ? 'page' : input.kind, subtype,
+        name(input.name), icon(input.icon), subtype || input.hidden ? 1 : 0,
+        JSON.stringify(checkedContent(cid, input.kind, input.content)), media.blob || null, media.mime || null, media.size || 0, media.width || null, media.height || null, timestamp, timestamp);
     db.prepare('UPDATE campaigns SET updated_at=? WHERE id=?').run(timestamp, cid);
     return unpack(fileRow(cid, input.id));
   }
@@ -140,7 +176,10 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
     assert(req.body.revision === row.revision, 'Файл изменён в другом окне. Ваш черновик сохранён; загрузите актуальную версию.', 409);
     assert(req.body.parent_id == null || typeof req.body.parent_id === 'string', 'Некорректная папка');
     checkParent(req.campaign.id, req.body.parent_id, row.id);
-    const nextContent = content(row.kind, req.body.content);
+    if (row.page_type) assert(req.body.kind === row.page_type && typeof req.body.hidden === 'boolean', 'Укажите тип и видимость файла');
+    const nextContent = row.page_type
+      ? checkedContent(req.campaign.id, row.page_type, req.body.content, unpack(row).content)
+      : content(row.kind, req.body.content);
     saveVersion(row);
     db.prepare('UPDATE files SET name=?,icon=?,parent_id=?,hidden=?,content=?,revision=revision+1,updated_at=? WHERE id=?')
       .run(name(req.body.name), icon(req.body.icon === undefined ? row.icon : req.body.icon), req.body.parent_id || null, req.body.hidden ? 1 : 0, JSON.stringify(nextContent), now(), row.id);
@@ -168,7 +207,8 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
     assert(row, 'Версия не найдена', 404); res.json(JSON.parse(row.snapshot));
   });
   own.post('/shares', (req, res) => {
-    const fid = req.body.file_id || null;
+    const fid = req.body.file_id ?? null;
+    assert(fid === null || (typeof fid === 'string' && ID.test(fid)), 'Укажите файл или всю кампанию');
     if (fid) {
       const file = fileRow(req.campaign.id, fid);
       assert(file.kind !== 'folder' && visibleFiles(allFiles(req.campaign.id)).some(row => row.id === fid), 'Скрытые файлы, шаблоны и папки нельзя открыть по отдельной ссылке');
@@ -178,12 +218,19 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
     res.status(201).json({ token, file_id: fid });
   });
   own.delete('/shares', (req, res) => {
+    assert(req.body.file_id == null || (typeof req.body.file_id === 'string' && ID.test(req.body.file_id)), 'Укажите файл или всю кампанию');
     if (req.body.file_id) db.prepare('DELETE FROM shares WHERE campaign_id=? AND file_id=?').run(req.campaign.id, req.body.file_id);
     else db.prepare('DELETE FROM shares WHERE campaign_id=?').run(req.campaign.id);
     res.status(204).end();
   });
 
-  const upload = multer({ dest: temporary, limits: { fileSize: MAX_UPLOAD, files: 1, fields: 5, fieldSize: 500 } }).single('file');
+  function upload(req, res, next) {
+    quota?.check(1);
+    const fileSize = Math.min(MAX_UPLOAD, quota?.remaining ?? MAX_UPLOAD);
+    // Busboy emits "limit" on equality. Let the last permitted byte through.
+    multer({ dest: temporary, limits: { fileSize: fileSize + 1, files: 1, fields: 5, fieldSize: 500 } }).single('file')(req, res,
+      error => next(error?.code === 'LIMIT_FILE_SIZE' && fileSize < MAX_UPLOAD ? problem(413, 'Общее хранилище кампаний заполнено') : error));
+  }
   own.post('/upload', upload, async (req, res) => {
     assert(req.file, 'Выберите файл');
     let blobDirectory;
@@ -208,6 +255,7 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
         : signature.toString('ascii', 4, 8) === 'ftyp' ? 'video/mp4'
         : signature.toString('ascii', 0, 3) === 'ID3' || (signature[0] === 255 && (signature[1] & 224) === 224) ? 'audio/mpeg' : null;
       assert(mime, 'Поддерживаются PNG, JPG, WebP, GIF, PDF, MP4 и MP3');
+      quota?.check(req.file.size);
       assert(kind !== 'map' || ['image/png', 'image/jpeg'].includes(mime), 'Для карты нужен PNG или JPG');
       const blob = randomUUID(); blobDirectory = join(uploads, blob);
       await mkdir(blobDirectory);
@@ -228,11 +276,14 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
           await rm(normalized);
         } else await image.rotate().resize({ width: 1200, height: 1200, fit: 'inside', withoutEnlargement: true }).webp().toFile(join(blobDirectory, 'preview.webp'));
       }
+      const storedSize = quota ? await quota.measure(blobDirectory) : 0;
       const file = transaction(db, () => {
+        quota?.check(storedSize);
         const used = db.prepare('SELECT COALESCE(SUM(size),0) AS total FROM files WHERE campaign_id=?').get(req.campaign.id).total;
         assert(used + req.file.size <= MAX_CAMPAIGN, 'Лимит хранилища кампании — 2 ГБ', 413);
         return insertFile(req.campaign.id, { id: randomUUID(), kind, name: req.body.name || req.file.originalname, parent_id: req.body.parent_id }, { blob, mime, width, height, size: req.file.size });
       });
+      quota?.commit(storedSize);
       blobDirectory = null;
       res.status(201).json(file);
     } finally {
@@ -242,9 +293,11 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
     }
   });
 
-  function shareView(req, _res, next) {
-    assert(/^[\w-]{43}$/.test(req.params.token), 'Ссылка недоступна', 404);
-    const share = db.prepare('SELECT * FROM shares WHERE token_hash=?').get(digest(req.params.token));
+  const sessions = guestSessions(db);
+  api.post('/public/session', sessions.exchange);
+  function resolveShare(req) {
+    const shareHash = sessions.authenticate(req);
+    const share = db.prepare('SELECT * FROM shares WHERE token_hash=?').get(shareHash);
     assert(share, 'Ссылка отозвана или не существует', 404);
     const rows = visibleFiles(fileMetadata(share.campaign_id));
     const visible = new Set(rows.map(row => row.id));
@@ -253,20 +306,20 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
       assert(visible.has(share.file_id), 'Файл больше не доступен по ссылке', 404);
       const root = publicContent(unpack(fileRow(share.campaign_id, share.file_id)), visible);
       const embeds = embeddedIDs(root);
-      files = files.filter(file => file.id === root.id || (file.kind === 'asset' && embeds.has(file.id)));
-      // A file share grants its visible embedded media, never arbitrary linked pages.
-      const scoped = new Set(files.map(file => file.id));
-      files = files.map(file => publicContent(file, scoped));
+      // Session links are explicit, non-transitive grants. Recompute the scope
+      // for every request so hiding a parent or withdrawing a link takes effect.
+      const selected = new Set(root.content.links?.map(link => link.id));
+      files = files.filter(file => file.id === root.id || selected.has(file.id) ||
+        (root.kind !== 'session' && file.kind === 'asset' && embeds.has(file.id)));
     }
     req.share = share; req.publicFiles = files;
-    next();
   }
   const guest = express.Router({ mergeParams: true });
-  api.use('/public/:token', shareView, guest);
+  api.use('/public/:guestID', (req, _res, next) => { resolveShare(req); next(); }, guest);
   guest.get('/', (req, res) => {
     const campaign = db.prepare('SELECT id,name,description FROM campaigns WHERE id=?').get(req.share.campaign_id);
     // File-only shares do not reveal a private campaign description or its tree.
-    res.json({ campaign: req.share.file_id ? { id: campaign.id, name: 'Страница кампании', description: '' } : campaign,
+    res.json({ campaign: req.share.file_id ? { id: campaign.id, name: 'Страница кампании', description: '' } : { ...campaign, description: stripSecrets(campaign.description) },
       files: req.publicFiles.map(file => ({ ...summary(file), parent_id: req.share.file_id ? null : file.parent_id })), file_id: req.share.file_id });
   });
   function sharedFile(req) {
@@ -299,20 +352,41 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
     res.type('image/jpeg').sendFile(join(uploads, file.blob, 'map_files', level, `${x}_${y}.jpeg`), { cacheControl: false });
   }
   own.get('/files/:fid/media', (req, res) => sendMedia(req, res, fileRow(req.campaign.id, req.params.fid)));
-  guest.get('/files/:fid/media', (req, res) => { sharedFile(req); sendMedia(req, res, fileRow(req.share.campaign_id, req.params.fid)); });
+  guest.get('/files/:fid/media', async (req, res) => {
+    sharedFile(req);
+    const row = fileRow(req.share.campaign_id, req.params.fid);
+    if (row.kind === 'map' && unpack(row).content.fog?.length) {
+      // Never send the original (including Range and download requests).
+      const preview = await obscuredPreview(row);
+      // The master could have changed the fog or revoked access during rendering.
+      resolveShare(req);
+      assert(sharedFile(req).revision === row.revision, 'Карта обновлена', 409);
+      return res.type('image/webp').send(preview);
+    }
+    sendMedia(req, res, row);
+  });
   own.get('/files/:fid/tiles/:level/:x/:y', (req, res) => sendTile(req, res, fileRow(req.campaign.id, req.params.fid)));
-  guest.get('/files/:fid/tiles/:level/:x/:y', (req, res) => { sharedFile(req); sendTile(req, res, fileRow(req.share.campaign_id, req.params.fid)); });
+  guest.get('/files/:fid/tiles/:level/:x/:y', (req, res) => {
+    sharedFile(req);
+    const row = fileRow(req.share.campaign_id, req.params.fid);
+    assert(row.kind !== 'map' || !unpack(row).content.fog?.length, 'Тайл недоступен', 404);
+    sendTile(req, res, row);
+  });
 
   function dice(req, res, file, actor) {
     const { command_id, formula } = req.body;
+    const shared = req.body.shared === true;
+    assert(!shared || file.page_type === 'session' || file.kind === 'session', 'Общие броски доступны в сессии');
     assert(typeof command_id === 'string' && ID.test(command_id), 'Нужен ID команды');
     const result = transaction(db, () => {
       const prior = db.prepare('SELECT * FROM rolls WHERE command_id=? AND actor=?').get(command_id, actor);
       if (prior) {
         assert(prior.file_id === file.id && prior.formula === formula, 'ID команды уже использован для другого броска', 409);
-        return JSON.parse(prior.result);
+        const receipt = JSON.parse(prior.result);
+        assert(!!receipt.shared === shared, 'Нельзя изменить видимость состоявшегося броска', 409);
+        return receipt;
       }
-      const result = { ...roll(formula), command_id, created_at: now() };
+      const result = { ...roll(formula), command_id, created_at: now(), formula, shared, author: req.share ? 'player' : 'gm' };
       db.prepare('INSERT INTO rolls(command_id,actor,file_id,formula,result,created_at) VALUES(?,?,?,?,?,?)').run(command_id, actor, file.id, formula, JSON.stringify(result), result.created_at);
       return result;
     });
@@ -331,13 +405,27 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
   own.post('/files/:fid/rolls', limitRoll, (req, res) => dice(req, res, fileRow(req.campaign.id, req.params.fid), req.user));
   guest.post('/files/:fid/rolls', limitRoll, (req, res) => dice(req, res, sharedFile(req), req.share.token_hash));
   own.get('/files/:fid/rolls', (req, res) => {
-    fileRow(req.campaign.id, req.params.fid);
+    const row = fileRow(req.campaign.id, req.params.fid);
+    if (row.page_type === 'session') return res.json(sessionRolls(row.id, req.user));
     res.json(db.prepare('SELECT result FROM rolls WHERE file_id=? AND actor=? ORDER BY created_at DESC LIMIT 30').all(req.params.fid, req.user).map(row => JSON.parse(row.result)));
+  });
+  function sessionRolls(id, owner = null) {
+    return db.prepare(`SELECT rowid, result FROM rolls WHERE file_id=? AND
+      (actor=? OR json_extract(result,'$.shared')=1) ORDER BY created_at DESC, rowid DESC LIMIT 30`)
+      .all(id, owner).map(row => {
+        const { dice, total, formula, shared, author, created_at } = JSON.parse(row.result);
+        return { dice, total, formula, shared, author, created_at, id: digest(id + ':' + row.rowid) };
+      });
+  }
+  guest.get('/files/:fid/rolls', (req, res) => {
+    const file = sharedFile(req);
+    assert(file.kind === 'session', 'Общий журнал доступен только в сессии', 404);
+    res.json(sessionRolls(file.id));
   });
   app.use((_req, res) => res.status(404).json({ error: 'Маршрут не найден' }));
   app.use((error, _req, res, _next) => {
     const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : error.status || (error instanceof multer.MulterError ? 400 : 500);
-    if (status >= 500) console.error('Campaigns request failed:', error.message);
+    if (status >= 500) console.error('Campaigns request failed', status);
     res.status(status).json({ error: error.code === 'LIMIT_FILE_SIZE' ? 'Максимальный размер файла — 128 МБ' : status >= 500 ? 'Сервис временно недоступен. Повторите запрос.' : error.message });
   });
   return { app, db, close: () => db.close() };

@@ -2,7 +2,9 @@ import SheetFeatureSections from '../components/SheetFeatureSections';
 import { withoutLegacyRunSuffix } from '../character/familiarLabels';
 import HealingPulse from '../audio/HealingPulse';
 import SheetTogglePassives from '../components/SheetTogglePassives';
-import { useRef, useState, type ReactNode } from 'react';
+import { useContext, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import OrderedSheetBlocks from '../components/sheet-actions/OrderedSheetBlocks';
+import { SheetPreferencesContext } from '../components/sheet-actions/sheetPreferences';
 import type { AssembledCharacter } from '../character/assemble';
 import { useGrantedActions } from '../character/grantedActions';
 import type { CharacterRuleState } from '../character/rules/types';
@@ -134,6 +136,9 @@ const CharacterSheet = ({
   const [actionBusy, setActionBusy] = useState(false);
   const [restBusy, setRestBusy] = useState(false);
   const { entityDisplay } = useSiteSettings();
+  const preferences = useContext(SheetPreferencesContext);
+  const layout = readOnly ? undefined : preferences?.layout;
+  const columnWidths: Record<string, string> = { stats: '268px', controls: 'minmax(360px, 1.3fr)', gear: 'minmax(300px, 1fr)' };
   const diceDialog = useDiceDialog();
   const checkChoiceDialog = useChoiceDialog();
   const checkBusyRef = useRef(false);
@@ -377,9 +382,14 @@ const CharacterSheet = ({
       {checkError && <p className="issues" role="alert">{checkError}</p>}
       {avatarError && <p className="issues cs-avatar-error" role="alert">{avatarError}</p>}
 
-      <div className="csheet-cols">
+      <div className="csheet-cols" style={layout ? {
+        '--sheet-columns': layout.columns.map(key => columnWidths[key]).join(' '),
+      } as CSSProperties : undefined}>
+        <OrderedSheetBlocks order={layout?.columns}>
         {/* ЛЕВАЯ: характеристики, навыки, чувства */}
         <CharacterSheetFirstColumn
+          key="stats"
+          sectionOrder={layout?.stats}
           abilities={scores}
           abilityMods={ruleState.abilityMods}
           savingThrowProficiencies={saves}
@@ -426,7 +436,7 @@ const CharacterSheet = ({
         />
 
         {/* ЦЕНТР: действия и заклинания — игрок обращается к ним чаще всего, потому в центре. */}
-        <div className="csheet-col csheet-col--ctrl">
+        <div key="controls" className="csheet-col csheet-col--ctrl">
           {readOnly && (
             <CollapsibleSection title="Ресурсы">
               {runtimeState && Object.keys(runtimeState.maxResources).length ? (
@@ -441,7 +451,8 @@ const CharacterSheet = ({
               ) : <p className="cs-hook-note">Отслеживаемых ресурсов нет.</p>}
             </CollapsibleSection>
           )}
-          <CollapsibleSection title="Действия">
+          <OrderedSheetBlocks order={layout?.controls}>
+          <CollapsibleSection key="actions" title="Действия">
             {readOnly ? (
               abilityActions.length ? (
                 <ForgeAbilityDisplay mode={entityDisplay.actions} linesClassName="cs-lines"
@@ -474,7 +485,7 @@ const CharacterSheet = ({
           </CollapsibleSection>
 
           {assembled.spells.length > 0 && (
-            <CollapsibleSection title="Заклинания">
+            <CollapsibleSection key="spells" title="Заклинания">
               {/* Заклинания = 1:1 с блоком «Действия»: тот же SheetActionsPanel/
                   SheetActionLine (одна модель отображения строк и иконок), только
                   сгруппировано по кругам. Общий targetAc — поле не дублируется. */}
@@ -506,11 +517,13 @@ const CharacterSheet = ({
               />}
             </CollapsibleSection>
           )}
+          </OrderedSheetBlocks>
         </div>
 
         {/* ПРАВАЯ: инвентарь, черты и способности */}
-        <div className="csheet-col">
-          <CollapsibleSection title="Инвентарь и экипировка">
+        <div key="gear" className="csheet-col">
+          <OrderedSheetBlocks order={layout?.gear}>
+          <CollapsibleSection key="inventory" title="Инвентарь и экипировка">
             <SheetEquipmentPanel
               character={character}
               ruleState={ruleState}
@@ -522,11 +535,13 @@ const CharacterSheet = ({
             />
           </CollapsibleSection>
 
-          <CollapsibleSection title="Черты и способности">
+          <CollapsibleSection key="features" title="Черты и способности">
             <SheetFeatureSections assembled={assembled}/>
             <SheetTogglePassives character={character} assembled={assembled} ruleState={ruleState} runtime={runtimeState} characterContext={sheetCtx} passives={passives} cards={equipCards} readOnly={readOnly}/>
           </CollapsibleSection>
+          </OrderedSheetBlocks>
         </div>
+        </OrderedSheetBlocks>
       </div>
 
       {!readOnly && <SheetInPlayController

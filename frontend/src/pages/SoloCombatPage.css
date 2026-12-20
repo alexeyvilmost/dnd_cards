@@ -1344,4 +1344,91 @@
 .combat-hotbar__actions.is-row-view .sheet-item-row { width:100%; text-align:left; }
 .combat-hotbar__actions.is-row-view .combat-hotbar__action-label { display:none; }
 .combat-reaction-actions.combat-triggered-action-icons{display:flex;flex-direction:row;flex-wrap:wrap;align-items:flex-start;justify-content:center;gap:12px}
+
+.combat-map-camera { display:none; }
+.combat-reaction-backdrop > section { min-width:0; overflow-wrap:anywhere; }
+.combat-reaction-actions { display:grid; gap:12px; margin-block:12px; }
+.combat-reaction-option { min-width:0; }
+.combat-reaction-option p { margin:5px 0; color:#e4d8c4; font-size:14px; line-height:1.45; }
+.combat-reaction-label { display:block; font-size:13px; line-height:1.35; color:#f0d7a2; margin-top:5px; }
+.combat-triggered-action-icons .combat-reaction-option { max-width:136px; }
+.combat-triggered-action-icons .combat-reaction-option:has(.sheet-item-row) { max-width:none; width:100%; }
+.combat-touch-preview.dice-dialog { display:flex; flex-direction:column; gap:8px; max-height:calc(100dvh - 40px); padding:12px; }
+.combat-touch-preview__body { min-height:0; overflow:auto; overscroll-behavior:contain; padding:24px 18px 4px 0; }
+.combat-touch-preview__body:empty { display:none; }
+.combat-touch-preview .cs-action-disabled-reason { color:#f4dbae; background:#392b18; border-color:#906a37; font-weight:500; line-height:1.45; font-size:14px; }
+.combat-touch-preview .dice-dialog-actions { margin:0; justify-content:space-between; }
+.combat-touch-preview > strong { color:var(--site-gold); }
+
+/* Keep the action dock in flow on phones. Its actual height, including
+   resources and safe area, determines the usable map rectangle. */
+@media (max-width:900px), (max-height:560px) and (pointer:coarse) {
+  .solo-combat-page.forge {
+    display:flex;
+    flex-direction:column;
+    height:calc(100dvh - var(--site-navigation-height, 0px));
+    min-height:0;
+  }
+  .solo-combat-page .combat-topbar {
+    flex:none;
+    grid-template-columns:auto minmax(0,1fr) auto;
+    height:auto;
+    min-width:0;
+    gap:6px;
+    padding:4px max(6px, env(safe-area-inset-right)) 4px max(6px, env(safe-area-inset-left));
+  }
+  .solo-combat-page .combat-topbar__actions, .combat-topbar__navigation { flex-direction:row; flex-wrap:nowrap; gap:2px; }
+  .combat-topbar__navigation > a, .combat-topbar__navigation > button { justify-content:center; min-width:44px; min-height:44px; font-size:13px; }
+  .combat-topbar__navigation .lab-dice-indicator { font-size:11px; }
+  .solo-combat-page .combat-settings-button { min-width:44px; min-height:44px; }
+  .combat-topbar .initiative-ribbon { gap:4px; padding:2px; scrollbar-width:thin; }
+  .combat-topbar .initiative-ribbon--tokens-only .initiative-card { flex-basis:44px; height:44px; min-width:44px; max-width:44px; }
+  .solo-combat-page.forge:not(.is-3d-field) .combat-stage {
+    flex:1 1 0;
+    height:auto;
+    min-height:0;
+    grid-template-rows:minmax(0,1fr);
+    padding:3px;
+  }
+  .solo-combat-page.is-3d-field .combat-hotbar { margin-top:auto; }
+  .solo-combat-page .combat-map-wrap:has(> .combat-world-control--selection) {
+    display:grid;
+    grid-template-rows:minmax(0,1fr) auto;
+  }
+  .solo-combat-page .combat-world-control--selection {
+    max-height: min(30dvh, 160px);
+    overflow:auto;
+    flex-wrap:wrap;
+    font-size:13px;
+  }
+  .solo-combat-page .combat-actor-inspector { inset:calc(var(--site-navigation-height, 0px) + 6px) auto max(6px, env(safe-area-inset-bottom)) 6px; width:min(360px,calc(100% - 12px)); }
+  .combat-map-camera { display:flex; position:absolute; bottom:6px; left:6px; z-index:3; gap:3px; }
+  .combat-map-wrap:has(> .combat-world-control--selection) .combat-map-camera { grid-row:1; }
+  .combat-map-camera button {
+    display:grid; place-items:center;
+    height:44px; width:44px; padding:0;
+    border:1px solid #977946; border-radius:9px;
+    background:#151b17ed; color:#f1d8a4; touch-action:manipulation;
+  }
+  .combat-map-camera button:disabled { opacity:.58; }
+  .combat-map-camera svg { width:20px; height:20px; }
+  .combat-map-camera .combat-map-cancel { margin-left:6px; border-color:#c28565; color:#ffd0b5; }
+  .solo-combat-page .tactical-cell { min-height:var(--tactical-cell-size); }
+  .solo-combat-page .combat-log-restore { z-index:4; }
+  .solo-combat-page .combat-stage:not(.is-log-hidden) .combat-log { z-index:5; }
+  .combat-reaction-backdrop > section { padding:14px; width:min(480px,calc(100vw - 16px)); }
+  .combat-reaction-backdrop h2 { font-size:18px; line-height:1.25; }
+  .combat-reaction-backdrop .combat-reaction-actions .sheet-item-row { width:100%; text-align:left; }
+}
+@media (max-width:600px) {
+  .combat-topbar__navigation > a, .combat-topbar__navigation > button { font-size:0; gap:0; }
+  .combat-topbar__navigation .lab-dice-indicator { display:none; }
+  .solo-combat-page .combat-topbar__right .combat-round b { max-width:min(20vw,88px); }
+}
+@media (max-width:380px) {
+  .solo-combat-page .combat-topbar { grid-template-columns: auto minmax(0, 1fr) auto; gap:4px; }
+  .solo-combat-page .combat-topbar__right { display:contents; }
+  .solo-combat-page .combat-topbar__right .combat-round { grid-row:2; grid-column:1/-1; display:flex; justify-content:center; gap:8px; align-items:center; font-size:12px; }
+  .solo-combat-page .combat-topbar__right .combat-round b { max-width:70vw; font-size:12px; }
+}
 .combat-scene-constructor { top: var(--site-navigation-height, 0px); }

@@ -60,3 +60,22 @@
 @media(max-width: 850px) { .roguelike-start-columns { grid-template-columns: 1fr; } }
 .roguelike-ending svg{color:#efd083}.roguelike-ending-character{margin:0;color:#f8edcf!important;font:700 1.2rem Georgia,serif}.roguelike-ending-stats{display:grid;grid-template-columns:repeat(3,minmax(96px,1fr));gap:10px;width:min(100%,430px);margin:22px 0}.roguelike-ending-stats span{display:grid;gap:2px;padding:12px;border:1px solid #ffffff24;border-radius:12px;background:#fffdf80c}.roguelike-ending-stats strong{font-size:1.35rem;color:#efd083}.roguelike-ending-stats small{color:#ddcfb2}.roguelike-ending-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}.roguelike-ending-actions .roguelike-primary,.roguelike-ending-actions .roguelike-secondary{min-width:150px}.roguelike-ending-actions .roguelike-primary{margin-top:0}@media(max-width:800px){.roguelike-ending-stats{grid-template-columns:1fr}.roguelike-ending-stats span{grid-template-columns:1fr auto;align-items:center;text-align:left}}
 .roguelike-run-entry{position:relative;border-bottom:1px solid #c6ab6926;padding-bottom:12px}.roguelike-run-delete{margin-inline-start:auto;display:flex;gap:6px;align-items:center}.roguelike-run-delete-confirm{padding:12px;display:flex;gap:8px;flex-wrap:wrap}.roguelike-run-delete-confirm p{width:100%;margin:0 0 8px}
+.roguelike-start .roguelike-hero h1 { scroll-margin-block-start: 90px; }
+.run-history { display:grid; grid-template-columns:minmax(0, 1fr); gap:12px; margin-top:12px; }
+.run-history h2, .run-entry-actions, .run-row-dates, .run-history-filters, .run-ending-aura { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.run-history h2 { margin:0; }
+.run-history h2 svg { color:var(--site-gold); }
+.run-history-filters select { flex:1 1 135px; min-width:0; background:#141c18; border:1px solid var(--site-line); border-radius:8px; padding:8px; color:inherit; }
+.run-history-totals { display:flex; gap:6px 16px; flex-wrap:wrap; color:var(--site-muted); font-size:.83rem; }
+.run-history-totals strong { color:var(--site-gold); }
+.run-entry-actions { margin-top:7px; }
+.run-entry-actions button { padding:7px 10px; font-size:.8rem; }
+.run-entry-actions button:hover:not(:disabled) { border-color:var(--site-gold); }
+.run-entry-message, .roguelike-start .roguelike-card .run-repeat-notice { margin:10px 0; font-size:.87rem; line-height:1.5; color:#e4cc99; }
+.run-row-dates, .roguelike-start .run-row-dates span { font-size:.79rem; color:var(--site-muted); }
+.run-row-dates { justify-content:space-between; }
+.run-ending-members { display:grid; gap:6px; margin:4px 0 16px; text-align:left; max-width:100%; }
+.run-ending-aura { margin-top:12px; font-size:.85rem; color:var(--site-muted); justify-content:center; }
+.roguelike-ending .run-row-dates { justify-content:center; gap:6px 18px; }
+.roguelike-ending-stats { width:min(100%, 560px); }
+.roguelike-ending-stats strong { overflow-wrap:anywhere; }

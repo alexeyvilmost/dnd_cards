@@ -66,6 +66,10 @@ export interface RoguelikeReward {
   items?: Array<{ card_id: string; card_number: string; name: string }>;
 }
 
+// A direct preset has no personal sheet. The API keeps its template reference
+// on the run character, even after the character levels up.
+type RunMember = ForgeCharacter & {source_template_id?: string | null};
+
 export interface RoguelikeRun {
   mode?: 'classic'|'urvin';
   journey?: UrvinJourney;
@@ -79,7 +83,7 @@ export interface RoguelikeRun {
   source_character_id: string;
   character_id: string;
   party?: {members?:Array<{character_id:string;source_character_id:string}>};
-  characters?: ForgeCharacter[];
+  characters?: RunMember[];
   status: 'active' | 'victory' | 'defeat' | 'abandoned';
   phase: 'camp' | 'combat' | 'ended';
   revision: number;
@@ -97,7 +101,7 @@ export interface RoguelikeRun {
   encounter: RoguelikeEncounter;
   shop: RoguelikeShop;
   last_reward: RoguelikeReward;
-  character?: ForgeCharacter;
+  character?: RunMember;
   created_at: string;
   updated_at: string;
 }

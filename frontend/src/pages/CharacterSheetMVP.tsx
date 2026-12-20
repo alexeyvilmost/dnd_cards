@@ -65,6 +65,8 @@ import { type Card, type PassiveEffect, type Spell } from '../types';
 import { spellsApi } from '../api/client';
 import { useSiteSettings } from '../settings';
 import SheetSettingsDialog from '../components/SheetSettingsDialog';
+import SheetLayoutButton from '../components/sheet-actions/SheetLayoutButton';
+import { SheetPreferencesContext, useSheetPreferences } from '../components/sheet-actions/sheetPreferences';
 import SheetEntityAddDialog from '../components/SheetEntityAddDialog';
 import SheetConditionsPanel from '../components/SheetConditionsPanel';
 import SheetJournalFab from '../components/SheetJournalFab';
@@ -175,6 +177,7 @@ const CharacterSheetMVP = () => {
     && (!roguelikeRunId || sheetRun?.id !== roguelikeRunId || !runHasCharacter(sheetRun,character.id)
       || sheetRun.status !== 'active');
   const readOnly = Boolean(runReadOnly || (character && isCharacterReadOnly(character)));
+  const preferences = useSheetPreferences(!readOnly && character?.id === id ? character?.user_id : undefined, id);
   // Онлайн-бой: если персонаж в бою (current_encounter_id) — подписываемся на общий стол боя,
   // чтобы (а) показывать индикатор «в бою», (б) отражать боевое HP/temp/состояния на листе в
   // реальном времени (даже если урон нанесли с другого устройства), (в) синхронизировать
@@ -1021,8 +1024,7 @@ const CharacterSheetMVP = () => {
   ].filter(Boolean).join(' · ');
 
   // Секции листа для мобильного нижнего таб-бара. «Заклинания» — только у
-  // заклинателей (скрываемая вкладка). Порядок и состав каждой вкладки
-  // совпадают с DOM-порядком панелей ниже (десктоп рендерит их все сразу).
+  // заклинателей (скрываемая вкладка). Порядок вкладок настраивается отдельно.
   const hasSpellsTab = assembled.spells.length > 0;
   const sheetSections: (NavRailItem & { id: string })[] = [
     { id: 'combat', label: 'Бой', icon: <Swords size={19} /> },
@@ -1031,6 +1033,8 @@ const CharacterSheetMVP = () => {
     { id: 'inventory', label: 'Инвентарь', icon: <Backpack size={19} /> },
     { id: 'features', label: 'Способности', icon: <ScrollText size={19} /> },
   ];
+  const tabOrder = preferences?.layout.tabs;
+  if (tabOrder) sheetSections.sort((a, b) => tabOrder.indexOf(a.id) - tabOrder.indexOf(b.id));
   const activeSec = sheetSections.some((s) => s.id === sheetSection) ? sheetSection : 'combat';
   // Секционируем только на мобильном классическом листе (V2 — свой макет).
   const mobileSectioned = isMobile && !renderedV2;
@@ -1067,6 +1071,7 @@ const CharacterSheetMVP = () => {
 
   return (
     <CharacterFormulaProvider value={formulaCtxFromCharacter(sheetCtx)}>
+    <SheetPreferencesContext.Provider value={preferences}>
     <div className={`${rootCls}${!renderedV2 ? ' sheet-has-bottomnav' : ''}`}>
       <div className="forge-header sheet-header-bar">
         <button type="button" className="sheet-back" onClick={() => roguelikeRunId ? navigate('/roguelike') : navigate(-1)} aria-label="Назад">
@@ -1108,6 +1113,7 @@ const CharacterSheetMVP = () => {
             <SettingsIcon size={16} />
             <span className="sheet-header-btn-label">Настройки</span>
           </button>
+          {preferences && <SheetLayoutButton key={preferences.key} classic={mobileSectioned} hasSpells={hasSpellsTab} />}
           <WorkspaceExpandButton />
           {!readOnly && isMobile && (
             <button
@@ -1179,6 +1185,7 @@ const CharacterSheetMVP = () => {
         <SheetRunPanel runId={roguelikeRunId} characterId={character.id} onLoaded={setSheetRun} />
       )}
 
+      {preferences?.temporary && <p className="forge-note" role="status">Браузер не смог сохранить порядок блоков и избранное. Изменения действуют до закрытия листа.</p>}
       {renderedV2 ? (
         <CharacterSheet
           character={character}
@@ -1657,6 +1664,7 @@ const CharacterSheetMVP = () => {
         unseen={unseen}
       />
     </div>
+    </SheetPreferencesContext.Provider>
     </CharacterFormulaProvider>
   );
 };

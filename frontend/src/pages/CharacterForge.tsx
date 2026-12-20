@@ -1,4 +1,5 @@
 import ForgeEntitySelection from '../components/forge/ForgeEntitySelection';
+import ForgeBuildSummary, {forgeComparison} from '../components/forge/ForgeBuildSummary';
 import ForgeEntityIcon from '../components/forge/ForgeEntityIcon';
 import { previewAnchor } from '../utils/previewAnchor';
 import { useDeferredValue, useEffect, useMemo, useState, useCallback, useRef } from 'react';
@@ -169,6 +170,8 @@ const CharacterForge = ({ paperMode = false, paperSession }: CharacterForgeProps
   } | null>(null);
   const bundleCacheRef = useRef(new Map<string, Promise<EntityBundle>>());
   const [active, setActive] = useState('race');
+  const [comparison, setComparison] = useState<ReturnType<typeof forgeComparison>>();
+  useEffect(() => { setComparison(undefined); }, [active, editId, paperSession?.documentId]);
   const isMobile = useIsMobile();
   /** Режим повышения уровня: показываем только новое, база заблокирована. */
   const [levelUp, setLevelUp] = useState<{ fromLevel: number; fromClassLevels: Record<string, number>; selectedClassId: string; committed?: boolean } | null>(() => {
@@ -481,7 +484,9 @@ const CharacterForge = ({ paperMode = false, paperSession }: CharacterForgeProps
     return () => { stale = true; };
   }, [ruleState.spells.known, spellIndex]);
 
-  const grantedSpells = resolvedGrantedSpells;
+  const grantedSpells = useMemo(() => resolvedGrantedSpells.filter(spell =>
+    ruleState.spells.known.includes(spell.card_number) || ruleState.spells.known.includes(spell.id)),
+  [resolvedGrantedSpells, ruleState.spells.known]);
 
   const selectedSpells = useMemo(() => {
     const byId = new Map<string, Spell>();
@@ -719,32 +724,49 @@ const CharacterForge = ({ paperMode = false, paperSession }: CharacterForgeProps
     const removing = draft.featIds.includes(fid);
     patch({ featIds: removing ? draft.featIds.filter((x) => x !== fid) : [fid] });
   };
+  // Store the actual pre-change totals, not a reconstruction that could lose
+  // a class recommendation, a feat or a background bonus during replacement.
+  const compareSelection = (origin:Parameters<typeof forgeComparison>[0]) => {
+    if (!draft[origin] && comparison?.origin === origin) return;
+    setComparison(bundleReady ? forgeComparison(origin, {draft, assembled, ruleState}) : undefined);
+  };
   const selectRace = (rid: string) => {
+    compareSelection('raceId');
     patch({ raceId: rid, lineageId: null });
   };
   const beginRaceChange = () => {
+    compareSelection('raceId');
     setDraft(d => ({...d, raceId:null, lineageId:null, resolvedChoices:{...d.resolvedChoices,
       ...Object.fromEntries(raceChoices.map(choice => [choice.id, []]))}}));
   };
-  const beginLineageChange = () => setDraft(d=>({...d,lineageId:null,resolvedChoices:{...d.resolvedChoices,
-    ...Object.fromEntries(raceChoices.filter(choice=>choice.origin.id===d.lineageId||choice.source==='subfeature').map(choice=>[choice.id,[]]))}}));
+  const beginLineageChange = () => {
+    compareSelection('lineageId');
+    setDraft(d=>({...d,lineageId:null,resolvedChoices:{...d.resolvedChoices,
+      ...Object.fromEntries(raceChoices.filter(choice=>choice.origin.id===d.lineageId||choice.source==='subfeature').map(choice=>[choice.id,[]]))}}));
+  };
   const beginClassChange = () => {
+    compareSelection('classId');
     classSkillAutoSeededForRef.current=null;
     setDraft(d=>({...d,classId:null,classLevels:{},subclassId:null,subclassIds:{},classSkillChoices:[],resolvedChoices:{...d.resolvedChoices,
       ...Object.fromEntries(classChoices.map(choice=>[choice.id,[]]))}}));
   };
-  const beginSubclassChange = () => setDraft(d=>{
-    const subclassIds={...normalizedSubclassIds(d.subclassIds,d.classId,d.subclassId)};
-    if(d.classId)delete subclassIds[d.classId];
-    return {...d,subclassId:null,subclassIds,resolvedChoices:{...d.resolvedChoices,
-      ...Object.fromEntries(classChoices.filter(choice=>choice.origin.id===d.subclassId||choice.source==='subfeature').map(choice=>[choice.id,[]]))}};
-  });
+  const beginSubclassChange = () => {
+    compareSelection('subclassId');
+    setDraft(d=>{
+      const subclassIds={...normalizedSubclassIds(d.subclassIds,d.classId,d.subclassId)};
+      if(d.classId)delete subclassIds[d.classId];
+      return {...d,subclassId:null,subclassIds,resolvedChoices:{...d.resolvedChoices,
+        ...Object.fromEntries(classChoices.filter(choice=>choice.origin.id===d.subclassId||choice.source==='subfeature').map(choice=>[choice.id,[]]))}};
+    });
+  };
   const selectLineage = (id: string) => {
+    compareSelection('lineageId');
     const removing = draft.lineageId === id;
     patch({ lineageId: removing ? null : id });
   };
   const selectSubclass = (id: string, ownerClassId: string | null = draft.classId) => {
     if (!ownerClassId) return;
+    if (!levelUp && ownerClassId === draft.classId) compareSelection('subclassId');
     const current = normalizedSubclassIds(draft.subclassIds, draft.classId, draft.subclassId);
     const removing = current[ownerClassId] === id;
     const subclassIds = { ...current };
@@ -755,6 +777,7 @@ const CharacterForge = ({ paperMode = false, paperSession }: CharacterForgeProps
     });
   };
   const selectClass = (cid: string) => {
+    compareSelection('classId');
     classSkillAutoSeededForRef.current = null;
     setDraft((d) => {
       const next = { ...d, classId: cid, classLevels: { [cid]: Math.max(1, d.level) }, subclassIds: {}, subclassId: null, classSkillChoices: [] as string[] };
@@ -784,6 +807,7 @@ const CharacterForge = ({ paperMode = false, paperSession }: CharacterForgeProps
     }));
   };
   const selectBackground = (bid: string) => {
+    compareSelection('backgroundId');
     setDraft((d) => {
       const next = { ...d, backgroundId: bid };
       // KB-112/113: согласуем бонусы с НОВОЙ предысторией — снимаем назначения на её чужие
@@ -797,6 +821,7 @@ const CharacterForge = ({ paperMode = false, paperSession }: CharacterForgeProps
     });
   };
   const beginBackgroundChange = () => {
+    compareSelection('backgroundId');
     setDraft(current => {
       const bonuses = { ...current.abilityBonuses, assignments: {} };
       const resolvedChoices = { ...current.resolvedChoices };
@@ -1109,10 +1134,13 @@ const CharacterForge = ({ paperMode = false, paperSession }: CharacterForgeProps
   const sectionTitle = sections.find((s) => s.id === act)?.label ?? 'Вид';
   const rootCls = paperMode ? 'forge sheet-paper paper-forge' : paper ? 'forge sheet-paper' : 'forge';
 
+  const buildSummary = <ForgeBuildSummary draft={draft} assembled={assembled} ruleState={ruleState}
+    ready={bundleReady} comparison={comparison}/>;
   // Обзор — переиспользуем и в правой колонке (десктоп), и во вкладке «Общее» (моб.).
   const overviewPanel = (
     <OverviewPanel
       draft={draft} patch={patch} assembled={assembled} ruleState={ruleState} spells={selectedSpells}
+      buildSummary={buildSummary} bundleKey={bundleReady ? refsKey : undefined}
       lineageName={lineageName} subChoices={raceSubChoices} subraces={subraces}
       issues={issues} canCreate={canCreate} saving={saving} onSave={save}
       savedId={savedId} error={error} onOpenSheet={() => savedId && navigate(paperMode ? `/paper-sheet/${savedId}` : `/characters-v3/${savedId}`)}
@@ -1563,7 +1591,7 @@ const CharacterForge = ({ paperMode = false, paperSession }: CharacterForgeProps
           <span>Продолжить создание незавершённого персонажа?</span>
           <button
             type="button"
-            onClick={() => { setDraft(restorable); setRestorable(null); }}
+            onClick={() => { setComparison(undefined); setDraft(restorable); setRestorable(null); }}
             style={{ padding: '6px 14px', borderRadius: 7, border: 'none', background: '#d8b978', color: '#1a140a', fontWeight: 600, cursor: 'pointer' }}
           >
             Продолжить
@@ -1611,6 +1639,7 @@ const CharacterForge = ({ paperMode = false, paperSession }: CharacterForgeProps
           <>
           <div className="forge-main-title">{sectionTitle}</div>
           <div className="forge-editor">
+              {isMobile && (act === 'race' || act === 'class' || act === 'background' || act === 'abilities') && buildSummary}
               {act === 'race' && (
                 <RaceSection races={visibleRaces} draft={draft} onSelect={selectRace}
                   assembled={assembled}
@@ -1690,8 +1719,9 @@ const CharacterForge = ({ paperMode = false, paperSession }: CharacterForgeProps
 
 // ─── Правая панель обзора (имя + résumé + создание) ──────────────────────────
 
-function OverviewPanel({ draft, patch, assembled, ruleState, spells, lineageName, subChoices, subraces, issues, canCreate, saving, onSave, savedId, error, onOpenSheet, paperMode = false, paperEditing = false, paperAnonymous = false }: {
+function OverviewPanel({ draft, patch, assembled, ruleState, spells, buildSummary, bundleKey, lineageName, subChoices, subraces, issues, canCreate, saving, onSave, savedId, error, onOpenSheet, paperMode = false, paperEditing = false, paperAnonymous = false }: {
   draft: CharacterDraft; patch: (p: Partial<CharacterDraft>) => void; assembled: AssembledCharacter; ruleState: CharacterRuleState; spells: Spell[];
+  buildSummary: React.ReactNode; bundleKey?:string;
   lineageName?: string; subChoices?: PendingChoice[]; subraces?: Race[];
   issues: string[]; canCreate: boolean; saving: boolean; onSave: () => void; savedId: string | null;
   error: string | null; onOpenSheet: () => void;
@@ -1700,10 +1730,11 @@ function OverviewPanel({ draft, patch, assembled, ruleState, spells, lineageName
   // The editor controls stay immediate while the potentially long abilities /
   // spells summary is allowed to trail a rapid sequence of selections.
   const summarySnapshot = useMemo(
-    () => ({ draft, assembled, ruleState, spells, lineageName }),
-    [draft, assembled, ruleState, spells, lineageName],
+    () => ({ draft, assembled, ruleState, spells, lineageName, bundleKey }),
+    [draft, assembled, ruleState, spells, lineageName, bundleKey],
   );
-  const deferredSummary = useDeferredValue(summarySnapshot);
+  const deferred = useDeferredValue(summarySnapshot);
+  const deferredSummary = deferred.bundleKey === bundleKey ? deferred : summarySnapshot;
   const [tokenDialogOpen, setTokenDialogOpen] = useState(false);
   const deferredLineageName = deferredSummary.lineageName ?? resolveLineageName(
     deferredSummary.draft.lineageId,
@@ -1727,13 +1758,14 @@ function OverviewPanel({ draft, patch, assembled, ruleState, spells, lineageName
       </div>
 
       {tokenDialogOpen && <ForgeTokenDialog imageUrl={draft.avatarUrl} paperMode={paperMode} onChange={avatarUrl => patch({avatarUrl})} onClose={() => setTokenDialogOpen(false)} />}
-      <SummaryPanel
-        draft={{...deferredSummary.draft,raceId:draft.raceId,lineageId:draft.lineageId,classId:draft.classId,classLevels:draft.classLevels,subclassId:draft.subclassId,subclassIds:draft.subclassIds,backgroundId:draft.backgroundId,featIds:draft.featIds,swapFeat:draft.swapFeat}}
+      {buildSummary}
+      {bundleKey != null && <SummaryPanel
+        draft={deferredSummary.draft}
         assembled={deferredSummary.assembled}
         ruleState={deferredSummary.ruleState}
         spells={deferredSummary.spells}
         lineageName={draft.lineageId?deferredLineageName:undefined}
-      />
+      />}
 
       <div className="forge-overview-footer">
         {savedId && (
@@ -1742,7 +1774,7 @@ function OverviewPanel({ draft, patch, assembled, ruleState, spells, lineageName
             <button className="forge-btn" onClick={onOpenSheet}>Открыть лист</button>
           </div>
         )}
-        {issues.length > 0 && (
+        {bundleKey != null && issues.length > 0 && (
           <ul className="issues forge-overview-issues">
             {issues.slice(0, 4).map((it, i) => <li key={i}>{it}</li>)}
             {issues.length > 4 && <li>…и ещё {issues.length - 4}</li>}
@@ -1897,6 +1929,7 @@ function ClassSection({ classes, draft, onSelect, onBeginChange, onBeginSubclass
                 <button key={skill} type="button" className={`chip ${selected ? 'on' : ''} ${sc.recommended.includes(skill) ? 'rec' : ''}`} disabled={disabled}
                   aria-description={disabled ? grantReason(existing) : undefined} onClick={() => onToggleSkill(skill)}>
                   {labelOf(SKILLS, skill)}
+                  {disabled && <small className="forge-skill-source">{existing?.source.name}</small>}
                 </button>
               );
             })}

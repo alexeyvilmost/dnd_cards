@@ -1,0 +1,104 @@
+name: Release optional campaigns service
+
+# A separate, explicit rollout only after the same main commit passed CI,
+# image publication, rehearsal and the primary production workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      main_deployment:
+        description: Successful main deploy.yml run ID for this exact commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-composition
+  cancel-in-progress: false
+
+env:
+  MAIN_DEPLOYMENT: ${{ inputs.main_deployment }}
+  PRODUCTION_DEPLOY_ENABLED: ${{ vars.PRODUCTION_DEPLOY_ENABLED }}
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && vars.PRODUCTION_DEPLOY_ENABLED == 'true' && vars.RELEASE_PUBLICATION_ENABLED == 'true' && vars.RELEASE_BUILD_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    environment: release-publication
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.19.0'
+      - name: Require the successful production deployment for this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node campaigns/scripts/publish.mjs check
+      - name: Verify the service and storage contracts
+        working-directory: campaigns
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+      - name: Build and verify the exact Linux image
+        run: |
+          set -eu
+          tag="ghcr.io/alexeyvilmost/dnd_cards/campaigns:$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker build --platform linux/amd64 --label org.opencontainers.image.revision="$GITHUB_SHA" -t "$tag" -f campaigns/Dockerfile .
+          node campaigns/scripts/probe-image.mjs "$tag" "$GITHUB_SHA"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: image
+        name: Publish verified image by digest
+        run: |
+          set -euo pipefail
+          repo=ghcr.io/alexeyvilmost/dnd_cards/campaigns
+          tag="$repo:$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker push "$tag"
+          ref=$(docker image inspect "$tag" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -E '^ghcr.io/alexeyvilmost/dnd_cards/campaigns@sha256:[0-9a-f]{64}$')
+          [[ "$ref" =~ ^ghcr.io/alexeyvilmost/dnd_cards/campaigns@sha256:[0-9a-f]{64}$ ]]
+          echo "digest=${ref#*@}" >> "$GITHUB_OUTPUT"
+  deploy:
+    needs: publish
+    if: github.ref == 'refs/heads/main' && vars.PRODUCTION_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: production
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.19.0'
+      - name: Snapshot and restore before opening the private endpoint
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+          DEPLOY_SSH_HOST: ${{ vars.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_USER: ${{ vars.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_PORT: ${{ vars.DEPLOY_SSH_PORT }}
+          DEPLOY_SSH_NODE: ${{ vars.DEPLOY_SSH_NODE }}
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: node campaigns/scripts/publish.mjs publish
+      - name: Verify public routing and denied anonymous access
+        run: node campaigns/scripts/probe-image.mjs public

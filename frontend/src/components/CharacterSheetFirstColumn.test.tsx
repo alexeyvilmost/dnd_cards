@@ -25,6 +25,24 @@ describe('CharacterSheetFirstColumn details', () => {
     container.remove();
   });
 
+  it('moves section state with its heading and leaves extra combat sections at the end', async () => {
+    const render = (sectionOrder?: string[]) => act(async () => root.render(
+      <CharacterSheetFirstColumn abilities={abilities} abilityMods={abilityMods}
+        savingThrowProficiencies={[]} savingThrowBonuses={abilityMods} skillProficiencies={[]}
+        skillExpertise={[]} skillBonuses={{}} proficiencyBonus={2} passivePerception={10} senses={[]}
+        conditions="Состояние персонажа" sectionOrder={sectionOrder} additionalSections={<footer>Дополнительно</footer>} />,
+    ));
+    const titles = () => [...container.querySelectorAll('.cs-card-toggle')].map(item => item.textContent);
+    await render();
+    expect(titles()).toEqual(['Характеристики', 'Навыки', 'Чувства', 'Состояния']);
+    await render(['abilities','skills','senses','conditions']);
+    await act(async () => container.querySelectorAll<HTMLButtonElement>('.cs-card-toggle')[3].click());
+    await render(['conditions','skills','senses','abilities']);
+    expect(titles()).toEqual(['Состояния', 'Навыки', 'Чувства', 'Характеристики']);
+    expect(container.querySelector('.cs-card-toggle')?.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('.csheet-col')?.lastElementChild?.textContent).toBe('Дополнительно');
+  });
+
   it('marks initiative proficiency and forwards complete save/skill breakdowns', async () => {
     const onRollSave = vi.fn();
     const onRollSkill = vi.fn();

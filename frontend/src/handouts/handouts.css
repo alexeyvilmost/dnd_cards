@@ -3,7 +3,10 @@
 .h-library-card__preview[data-wide=true]>.handout-card{transform:scale(.48)}
 .h-library-card__actions{display:flex;gap:8px;flex-wrap:wrap}
 .h-empty{padding:40px 10px;text-align:center}
-.h-print-selection{display:flex;flex-direction:column;gap:10px}
+.h-print-controls{margin:0;padding:0;border:0;min-width:0}
+.h-print-selection{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+.h-print-row>span{flex:1}
+.h-print-row>input{flex:0 0 80px}
 .h-print-row{display:flex;gap:12px;align-items:center;justify-content:space-between}
 .handouts .h-print-row input{width:80px;max-width:80px}
 .h-a4-scroll{overflow:auto;max-width:100%;padding:15px 0}
@@ -61,6 +64,31 @@
 .h-handout-results--list .sheet-item-row { min-width:0; min-height:70px; }
 .h-library-pagination { display:flex; justify-content:center; align-items:center; gap:16px; margin-top:8px; }
 .h-library-export.handouts { padding:0; }
+.h-set-bar, .h-set-bar__tools, .h-set-bar__tools label { display:flex; flex-wrap:wrap; align-items:center; gap:10px; min-width:0; }
+.h-set-bar { padding:0 0 16px; border-bottom:1px solid var(--site-line,#bfa6714a); }
+.h-set-bar__tools label { color:var(--site-gold,#c9ad74); font-size:15px; flex-wrap:nowrap; }
+.h-set-bar__tools :is(select,input) {
+  min-width:0; width:min(240px,100%); padding:9px 10px; min-height:42px; border:1px solid var(--site-line,#bfa6714a);
+  color:var(--site-text,#efe6d3); background:var(--site-bg,#101513); border-radius:8px; color-scheme:dark; font-size:16px;
+}
+.h-set-bar__note { flex:1 0 100%; color:var(--site-muted,#a9b0a5); font-size:13px; line-height:1.55; }
+.h-set-bar__note[role=alert] { color:#f0b592; }
+.dice-dialog.h-presentation.handouts {
+  position:fixed; inset:0; width:100%; height:100dvh; max-width:none; max-height:none; padding:0;
+  background:radial-gradient(ellipse at center,#252d24,#0c100e 80%); border:none; border-radius:0;
+}
+.h-presentation__layout { height:100%; display:grid; grid-template-rows:minmax(0,1fr) auto; gap:16px; padding:16px; box-sizing:border-box; }
+.h-presentation__stage { container-type:size; display:grid; place-items:center; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+.h-presentation__stage .h-handout-thumbnail { box-shadow:0 12px 40px #0008; }
+.h-presentation__controls { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; font-size:14px; }
+.h-presentation__controls button:disabled { cursor:default; }
+.handouts .h-presentation__controls button { padding:7px; }
+@media (max-width:680px) {
+  .h-set-bar, .h-set-bar__tools { gap:8px; }
+  .h-set-bar .library-chrome-button { font-size:13px; padding:7px 10px; min-height:38px; }
+  .h-set-bar .h-set-bar__tools:not(form) { display:contents; }
+  .h-set-bar__tools label { width:100%; }
+}
 .h-handout-library :is(button,a,input,select):focus-visible { outline:2px solid var(--site-gold,#c9ad74); outline-offset:3px; }
 
 /* Shared accessible dialog, with both canonical printed sides and management. */

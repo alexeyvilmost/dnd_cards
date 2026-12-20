@@ -327,8 +327,8 @@
     },
     {
       "path": "backend/handouts.go",
-      "sha256": "sha256:db1a504b22faba53a81c235bc8dcff792ec8835e5d0cec7f29cb7690a17eda82",
-      "bytes": 12145
+      "sha256": "sha256:14e7f62246af9796a53e73b31d708f687ca4662f73ed64638330eded081e6cad",
+      "bytes": 12202
     },
     {
       "path": "backend/image_controller.go",
@@ -402,8 +402,8 @@
     },
     {
       "path": "backend/main.go",
-      "sha256": "sha256:ef2b004c4bf1b0ba41f482f567cbe9c5dbe029de0037a705bdb01f8d9c3763d3",
-      "bytes": 27085
+      "sha256": "sha256:58f3907ccb0202ef0b35bb869b26d21650a2a9ac90e10383a23a25fbf7865ced",
+      "bytes": 27134
     },
     {
       "path": "backend/middleware.go",
@@ -1746,6 +1746,11 @@
       "bytes": 8669
     },
     {
+      "path": "backend/navigation.go",
+      "sha256": "sha256:edf63d9a5a951844bdb28e98abfc872884ed8a33ea7aa4c636212d5009d8680b",
+      "bytes": 4359
+    },
+    {
       "path": "backend/oauth_config.go",
       "sha256": "sha256:93a55219819b3a883eb02b10845741d4e26e84a2760962c3a1332c307cd50d9f",
       "bytes": 4277
@@ -2097,8 +2102,8 @@
     },
     {
       "path": "frontend/src/campaigns/appearanceCatalog.json",
-      "sha256": "sha256:12cd077ab0f640ec53ede081095f6a9eefdc7893f710a58fce59ee16d529b802",
-      "bytes": 1359
+      "sha256": "sha256:5c8062308f2c2cd396f61215fc392000514d90f44af256f0821829ecb9d7c9d2",
+      "bytes": 1376
     },
     {
       "path": "frontend/src/canon/data/certified_mutable_metadata_fields.v1.json",

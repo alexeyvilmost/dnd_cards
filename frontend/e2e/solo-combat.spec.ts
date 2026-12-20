@@ -95,6 +95,72 @@ async function expectPopoverInsideViewport(page: Page): Promise<void> {
   expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height);
 }
 
+test.describe('touch combat controls', () => {
+  test.use({hasTouch:true});
+
+  test('keeps the battlefield between the controls and explains an unavailable spell on tap', async ({page}) => {
+    const api = await installForgeApiFixture(page);
+    const hero = structuredClone(character());
+    const resources = hero.resources as Record<string,number>;
+    for (const id of Object.keys(resources)) if (id.startsWith('freeuse-')) resources[id] = 0;
+    api.seedCharacter(hero);
+    api.seedMonster(monster);
+    api.seedCatalogRow('actions', monsterAction);
+    await page.addInitScript(() => {
+      localStorage.setItem('boh:mobile-suggestion-dismissed','1');
+      localStorage.setItem('site-settings',JSON.stringify({hideUnavailableActions:false}));
+    });
+    await page.setViewportSize({width:390,height:844});
+    await page.goto(`/characters-v3/${CHARACTER_ID}`);
+    await page.getByTestId('open-solo-combat').tap();
+    const setup = page.getByRole('dialog',{name:'Боевая сцена для Лучник-дварф'});
+    await setup.locator('.lucide-plus').tap();
+    await page.evaluate(() => { Math.random = () => 0.5; });
+    await setup.getByRole('button',{name:'Начать бой'}).tap();
+    await acceptCombatOpening(page);
+    await expect(page.getByRole('button',{name:'Завершить ход'})).toBeEnabled({timeout:30000});
+
+    for (const [width,height] of [[320,568],[740,360],[390,844]]) {
+      await page.setViewportSize({width,height});
+      await expect.poll(() => page.evaluate(() => {
+        const bounds = (selector:string) => document.querySelector(selector)!.getBoundingClientRect();
+        const board = bounds('.tactical-map-viewport');
+        return board.top >= bounds('.combat-topbar').bottom && board.height > 100 &&
+          board.bottom <= bounds('.combat-hotbar__resource-dock').top &&
+          bounds('.combat-hotbar').bottom <= innerHeight+1 && bounds('.combat-end-turn').right <= innerWidth;
+      })).toBe(true);
+    }
+
+    const map = page.getByTestId('tactical-map');
+    const zoom = await map.getAttribute('data-zoom');
+    await page.getByLabel('Приблизить карту').tap();
+    await expect(map).not.toHaveAttribute('data-zoom',zoom!);
+    await page.getByLabel('Отдалить карту').tap();
+    await expect(map).toHaveAttribute('data-zoom',zoom!);
+    await page.getByLabel('Вернуться к персонажу').tap();
+    await page.getByLabel('Порядок инициативы').getByRole('button',{name:/Гоблин/}).tap();
+    const inspector = page.getByRole('complementary',{name:/Информация: Гоблин/});
+    await expect(inspector).toContainText('Скимитар');
+    await inspector.getByRole('button',{name:'Закрыть информацию'}).tap();
+
+    const spell = page.locator('.combat-hotbar').getByRole('button',{name:/Волна грома/});
+    await expect(spell).toBeDisabled();
+    await spell.scrollIntoViewIfNeeded();
+    const box = await spell.boundingBox();
+    await page.touchscreen.tap(box!.x + box!.width / 2, box!.y + box!.height / 2);
+    const preview = page.getByRole('dialog',{name:'Волна грома'});
+    await expect(preview.getByRole('status')).toContainText('Нет бесплатного применения');
+    await expect(preview.getByRole('button',{name:'Применить'})).toHaveCount(0);
+    await preview.getByRole('button',{name:'Закрыть'}).tap();
+    await expect(preview).toHaveCount(0);
+    await page.locator('.combat-hotbar').getByRole('button',{name:/Огненный снаряд/}).tap();
+    await expect(map).toHaveClass(/is-targeting/);
+    await page.getByRole('button',{name:'Отменить выбор действия'}).tap();
+    await expect(map).not.toHaveClass(/is-targeting/);
+    await expect(page.locator('.combat-error')).toHaveCount(0);
+  });
+});
+
 test('combat setup invites an owned ally and keeps shared action cards inside the viewport', async ({ page }) => {
   const api = await installForgeApiFixture(page);
   api.seedCharacter(character());

@@ -1,5 +1,6 @@
 import { ACTION_RESOURCE_OPTIONS, ACTION_RECHARGE_OPTIONS, getSpellLevelLabel } from '../types';
 import { describeMechanics } from '../engine/describeMechanics';
+import { newRequestId } from '../api/requestId';
 
 export type HandoutFormat = 'S' | 'M' | 'L';
 export type HandoutSourceKind = 'spells' | 'actions' | 'effects';
@@ -32,7 +33,7 @@ export const DEFAULT_BACK_CATEGORY_SIZE = 7.5;
 export const DEFAULT_BACK_FOOTER_SIZE = 8;
 export const CARD_HEIGHT = 66;
 export const cardWidth = (format: HandoutFormat) => format === 'S' ? 140 / 3 : 280 / 3;
-export const block = (heading = '', text = ''): HandoutBlock => ({ id: crypto.randomUUID(), heading, text });
+export const block = (heading = '', text = ''): HandoutBlock => ({ id: newRequestId(), heading, text });
 export const handoutFrontLabel = (d: HandoutDocument) => d.frontLabel ?? (d.format === 'L' ? 'Продолжение на обороте →' : 'ПАМЯТКА ДЛЯ СТОЛА');
 export const handoutBlockKind = (b: HandoutBlock, index: number, count: number, side: 'front' | 'back') => b.kind ?? (side === 'front' && index === 0 && count > 1 && !b.heading ? 'summary' : 'text');
 export function newHandout(): HandoutDocument {

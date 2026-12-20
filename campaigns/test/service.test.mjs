@@ -9,12 +9,15 @@ import { createApp } from '../src/server.mjs';
 import { stripSecrets } from '../src/content.mjs';
 import { openStore } from '../src/store.mjs';
 
-async function fixture(t) {
+async function fixture(t, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'campaigns-test-'));
-  const service = await createApp({ directory, authenticate: async token => token === 'alice' || token === 'bob' ? { id: token, username: token } : null });
+  const service = await createApp({ ...options, directory, authenticate: async token => ['alice', 'bob', 'claire'].includes(token) ? { id: token, username: token } : null });
   const server = service.app.listen(0, '127.0.0.1'); await once(server, 'listening');
   const base = `http://127.0.0.1:${server.address().port}/campaigns-api`;
-  async function request(path, { method = 'GET', body, token = 'alice', headers = {} } = {}) {
+  const guests = new Map();
+  async function request(path, { method = 'GET', body, token = 'alice', headers = {}, noSession = false } = {}) {
+    const cookie = guests.get(path.split('/')[2]);
+    if (!noSession && cookie && path.startsWith('/public/')) headers = { Cookie: cookie, 'X-Campaign-Guest': '1', ...headers };
     const response = await fetch(base + path, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...headers }, body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined });
     const data = response.headers.get('content-type')?.includes('application/json') ? await response.json() : await response.arrayBuffer();
     return { status: response.status, data, headers: response.headers };
@@ -22,11 +25,86 @@ async function fixture(t) {
   t.after(async () => { await new Promise(resolve => server.close(resolve)); service.close(); if (!directory.startsWith(join(tmpdir(), 'campaigns-test-'))) throw Error('Unsafe cleanup'); await rm(directory, { recursive: true, force: true }); });
   await request('/campaigns', { method: 'POST', body: { id: 'world', name: 'Туманный берег', description: 'Мир' } });
   const file = async (id, kind = 'page', content = {}, options = {}) => (await request('/c/world/files', { method: 'POST', body: { id, kind, name: id, content, ...options } })).data;
-  const share = async file_id => (await request('/c/world/shares', { method: 'POST', body: { file_id } })).data.token;
+  const share = async file_id => {
+    const { token } = (await request('/c/world/shares', { method: 'POST', body: { file_id } })).data;
+    const result = await request('/public/session', { method: 'POST', token });
+    assert.equal(result.status, 201);
+    guests.set(result.data.id, result.headers.get('set-cookie').split(';')[0]);
+    return result.data.id;
+  };
   const save = async file => request(`/c/world/files/${file.id}`, { method: 'PUT', body: file });
-  return { service, request, file, share, save, directory };
+  return { service, request, file, share, save, directory, guests };
 }
 
+test('guest exchange uses distinct HttpOnly cookies and path IDs without authorizing one another', async t => {
+  const { file, share, request, guests } = await fixture(t);
+  await file('a'); await file('b');
+  const first = await share('a'), second = await share('b');
+  assert.notEqual(first, second);
+  const a = '/public/' + first, b = '/public/' + second;
+  assert.equal((await request(a, { noSession: true })).status, 401);
+  assert.equal((await request(a, { headers: { Cookie: guests.get(second) } })).status, 401);
+  assert.equal((await request(b, { headers: { Cookie: guests.get(first) } })).status, 401);
+  assert.equal((await request(a + '/files/a')).status, 200);
+  assert.equal((await request(b + '/files/a')).status, 404);
+  assert.equal((await request(a + '/files/b')).status, 404);
+  assert.equal((await request(b + '/files/b')).status, 200);
+  assert.equal((await request(a + '/files/a/rolls', { method: 'POST', headers: { 'X-Campaign-Guest': '' } })).status, 403);
+  assert.equal((await request('/public/session', { method: 'POST', token: null })).status, 401);
+  const secret = (await request('/c/world/shares', { method: 'POST', body: { file_id: 'a' } })).data.token;
+  const exchange = () => request('/public/session', { method: 'POST', token: secret });
+  const welcome = await exchange();
+  const header = welcome.headers.get('set-cookie');
+  assert.match(header, /HttpOnly/);
+  assert.match(header, /SameSite=Strict/);
+  assert.match(header, /Max-Age=900/);
+  assert.ok(header.includes('Path=/campaigns-api/public/' + welcome.data.id));
+  assert.ok(!header.includes(secret) && !JSON.stringify(welcome.data).includes(secret));
+  assert.equal((await exchange()).data.id, welcome.data.id);
+  const cookie = header.split(';')[0];
+  assert.equal((await request('/public/' + welcome.data.id, { headers: { Cookie: cookie } })).status, 200);
+  assert.equal((await request('/public/' + 'a'.repeat(43), { headers: { Cookie: cookie } })).status, 404);
+  await request('/c/world/shares', { method: 'DELETE', body: { file_id: 'a' } });
+  assert.equal((await exchange()).status, 404);
+  assert.equal((await request(a)).status, 404);
+  assert.equal((await request(b)).status, 200);
+});
+
+test('health probes the real database and returns 503 when it cannot read the expected table', async t => {
+  const { request, service } = await fixture(t);
+  assert.deepEqual((await request('/health')).data, { service: 'campaigns', schema: 3, database: 'ok', status: 'ok', enabled: false });
+  service.db.exec('ALTER TABLE files RENAME TO inaccessible_files');
+  const failed = await request('/health');
+  assert.equal(failed.status, 503);
+  assert.deepEqual(failed.data, { service: 'campaigns', database: 'error', status: 'error' });
+});
+
+test('all owners share one quota including retained uploads and generated tiles', async t => {
+  const { request, service, directory } = await fixture(t, { maxTotalUploadBytes: '1024' });
+  await request('/campaigns', { token: 'bob', method: 'POST', body: { id: 'bob_world', name: 'Кампания' } });
+  const upload = (token, cid, bytes, kind = 'asset') => {
+    const body = new FormData(); body.set('kind', kind); body.set('file', new Blob([bytes]), 'picture');
+    return request('/c/' + cid + '/upload', { token, method: 'POST', body });
+  };
+  const picture = await sharp({ create: { width: 120, height: 120, channels: 3, background: '#593' } }).png().toBuffer();
+  assert.ok(picture.length < 1024);
+  assert.equal((await upload('bob', 'bob_world', picture, 'map')).status, 413);
+  const bytes = Buffer.concat([Buffer.from('%PDF-1.6'), Buffer.alloc(610)]);
+  const uploads = await Promise.all([upload('alice', 'world', bytes), upload('bob', 'bob_world', bytes)]);
+  assert.deepEqual(uploads.map(result => result.status).sort(), [201, 413]);
+  const accepted = uploads.find(result => result.status === 201).data;
+  const token = accepted.campaign_id === 'world' ? 'alice' : 'bob';
+  await request('/c/' + accepted.campaign_id + '/files/' + accepted.id, { method: 'DELETE', token, body: { revision: 1 } });
+  assert.equal((await upload('bob', 'bob_world', bytes)).status, 413);
+  assert.equal(service.db.prepare('SELECT count(*) AS n FROM files').get().n, 1);
+  const { uploadLimit } = await import('../src/uploadLimit.mjs');
+  assert.equal((await uploadLimit(join(directory, 'uploads'), '1024')).remaining, 1024 - bytes.length);
+  await assert.rejects(uploadLimit(join(directory, 'uploads'), '-1'), /CAMPAIGNS_MAX_TOTAL_UPLOAD_BYTES/);
+  const remaining = Buffer.concat([Buffer.from('%PDF-1.6'), Buffer.alloc(1024 - bytes.length - 8)]);
+  assert.equal((await upload('bob', 'bob_world', remaining)).status, 201);
+  assert.equal((await upload('alice', 'world', bytes)).status, 413);
+  assert.equal((await uploadLimit(join(directory, 'uploads'), '1024')).remaining, 0);
+});
 test('appearance metadata survives save, sharing and restart without rewriting old versions', async t => {
   const { request, file, save, share, directory } = await fixture(t);
   const first = await file('fortress', 'page', { markdown: 'Крепость' }, { icon: 'castle' });
@@ -72,7 +150,150 @@ test('schema one migration preserves file contents, revision and historical snap
   assert.deepEqual(migrated.prepare('SELECT content, revision FROM files WHERE id=?').get('old'), before);
   assert.deepEqual(migrated.prepare('SELECT snapshot FROM versions WHERE file_id=?').get('old'), snapshot);
   assert.equal(migrated.prepare('SELECT icon FROM files WHERE id=?').get('old').icon, null);
-  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 2); migrated.close();
+  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 3); migrated.close();
+});
+
+test('session extends old page schema, defaults to private and grants only explicitly published files', async t => {
+  const { service, request, file, save, share, directory } = await fixture(t);
+  const page = await file('inn', 'page', { markdown: 'Таверна\n:::secret\nSECRET TREASURE' });
+  service.db.exec('ALTER TABLE files DROP COLUMN page_type; PRAGMA user_version=2');
+  const migrated = openStore(directory);
+  assert.equal(migrated.prepare('SELECT page_type FROM files WHERE id=?').get(page.id).page_type, null);
+  migrated.close();
+  const folder = await file('town', 'folder');
+  await file('patron', 'page', { markdown: 'Заказчик' }, { parent_id: 'town' });
+  await file('ambush');
+  await file('hidden', 'page', {}, { hidden: true });
+  const session = await file('journey', 'session', {
+    date: '2027-04-04', phase: 'planned', markdown: 'К закату\n:::secret\nSECRET\n:::',
+    notes: 'SECRET GM', branches: 'SECRET BRANCH', handout_set: 'SECRET_SET',
+    characters: ['SECRET_HERO'], encounters: ['SECRET_ROOM'],
+    links: [{ id: 'inn', role: 'places', shared: true }, { id: 'patron', role: 'people', shared: true },
+      { id: 'ambush', role: 'material' }, { id: 'hidden', role: 'loot', shared: true }],
+  });
+  assert.equal(session.hidden, true);
+  assert.equal((await request('/c/world/files/journey', { token: 'bob' })).status, 404);
+  const world = '/public/' + await share();
+  assert.equal((await request(world + '/files/journey')).status, 404);
+  assert.equal((await request('/c/world/shares', { method: 'POST', body: { file_id: session.id } })).status, 400);
+  const publish = { ...session, hidden: false };
+  for (const patch of [{ date: '2027-02-31' }, { phase: 'random' }, { characters: ['.', '.'] },
+    { links: [{ id: 'inn', role: 'map' }] }, { links: [{ id: 'outside', role: 'people' }] }]) {
+    assert.equal((await save({ ...publish, content: { ...session.content, ...patch } })).status, 400);
+  }
+  const updated = (await save(publish)).data;
+  assert.equal(updated.kind, 'session');
+  assert.equal((await save(session)).status, 409);
+  const reopened = openStore(directory);
+  assert.deepEqual(JSON.parse(reopened.prepare('SELECT content FROM files WHERE id=?').get(session.id).content), session.content);
+  reopened.close();
+  assert.equal((await request('/c/world/files/journey/versions/1')).data.content.handout_set, 'SECRET_SET');
+  const link = '/public/' + await share(session.id);
+  for (const root of [world, link]) {
+    const result = await request(root + '/files/journey', { token: null });
+    assert.equal(result.status, 200);
+    assert.deepEqual(Object.keys(result.data.content).sort(), ['date', 'links', 'markdown', 'phase']);
+    assert.deepEqual(result.data.content.links.map(entry => entry.id), ['inn', 'patron']);
+    assert.doesNotMatch(JSON.stringify(result.data), /SECRET|ambush/);
+    assert.equal((await request(root + '/files/journey/versions/1')).status, 404);
+    assert.equal((await request(root + '/files/journey', { method: 'PUT', body: publish })).status, 404);
+  }
+  assert.deepEqual((await request(link)).data.files.map(item => item.id).sort(), ['inn', 'journey', 'patron']);
+  assert.equal((await request(link + '/files/inn')).data.content.markdown, 'Таверна');
+  assert.equal((await request(link + '/files/ambush')).status, 404);
+  await save({ ...folder, hidden: true });
+  assert.equal((await request(link + '/files/patron')).status, 404);
+  await save({ ...updated, content: { ...updated.content, links: [] } });
+  assert.equal((await request(link + '/files/inn')).status, 404);
+  await request('/c/world/shares', { method: 'DELETE', body: { file_id: session.id } });
+  assert.equal((await request(link)).status, 404);
+});
+
+test('treasury and session editing reject stale writes and preserve isolation across two independent invitations', async t => {
+  const { request, file, save, share } = await fixture(t);
+  const purse = await file('party', 'treasury', { coins: { gp: 80 }, items: [{ id: 'sword', quantity: 3, notes: 'SECRET' }] });
+  assert.equal(purse.hidden, true);
+  assert.equal(purse.kind, 'treasury');
+  assert.deepEqual(purse.content, { coins: { cp: 0, sp: 0, ep: 0, gp: 80, pp: 0 }, items: [{ id: 'sword', quantity: 3 }] });
+  for (const bad of [{ coins: { gp: -1 } }, { items: [{ id: 'x', quantity: 2.5 }] },
+    { items: [{ id: 'x', quantity: 1 }, { id: 'x', quantity: 5 }] }]) {
+    assert.equal((await save({ ...purse, content: bad })).status, 400);
+  }
+  const opened = (await save({ ...purse, hidden: false })).data;
+  const session1 = await file('first', 'session', { notes: 'SECRET A', links: [{ id: purse.id, role: 'treasury', shared: true }] });
+  const session2 = await file('second', 'session', { notes: 'SECRET B', links: [{ id: purse.id, role: 'treasury', shared: false }] });
+  for (const session of [session1, session2]) await save({ ...session, hidden: false });
+  const bob = '/public/' + await share('first');
+  const claire = '/public/' + await share('second');
+  for (const [url, token, allowed, denied] of [[bob, 'bob', 'first', 'second'], [claire, 'claire', 'second', 'first']]) {
+    assert.doesNotMatch(JSON.stringify((await request(url + '/files/' + allowed, { token })).data), /SECRET/);
+    assert.equal((await request(url + '/files/' + denied, { token })).status, 404);
+    assert.equal((await request('/c/world/files/' + allowed, { token })).status, 404);
+    assert.equal((await request('/c/world/files/party', { token, method: 'PUT', body: opened })).status, 404);
+    assert.equal((await request(url + '/files/party', { token, method: 'PUT', body: opened })).status, 404);
+    assert.equal((await request(url + '/files/party/versions/1', { token })).status, 404);
+  }
+  const results = await Promise.all([10, 20].map(gp => save({ ...opened, content: { ...opened.content, coins: { gp } } })));
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
+  const accepted = results.find(result => result.status === 200).data;
+  assert.equal((await request(bob + '/files/party', { token: 'bob' })).data.content.coins.gp, accepted.content.coins.gp);
+  assert.equal((await request(claire + '/files/party', { token: 'claire' })).status, 404);
+  assert.equal((await request('/c/world/files/party/versions/2')).data.content.coins.gp, 80);
+  await save({ ...accepted, hidden: true });
+  assert.equal((await request(bob + '/files/party')).status, 404);
+  await request('/c/world/shares', { method: 'DELETE', body: { file_id: 'first' } });
+  assert.equal((await request(bob)).status, 404);
+  assert.equal((await request(claire)).status, 200);
+});
+
+test('session dice retry exactly once, shared rolls survive reconnect without leaking private rolls', async t => {
+  const { request, file, save, share } = await fixture(t);
+  const session = await file('game', 'session');
+  await save({ ...session, hidden: false });
+  const guest = '/public/' + await share('game') + '/files/game/rolls';
+  const gm = '/c/world/files/game/rolls';
+  const roll = (url, command_id, shared) => request(url, { method: 'POST', token: url === gm ? 'alice' : null,
+    body: { command_id, formula: shared ? '1d20' : '1d4+333', shared } });
+  await roll(gm, 'hidden_gm', false);
+  await roll(guest, 'hidden_guest', false);
+  const result = await roll(gm, 'gm1', true);
+  assert.equal(result.status, 200);
+  assert.deepEqual((await roll(gm, 'gm1', true)).data, result.data);
+  await roll(guest, 'player1', true);
+  assert.equal((await request(gm)).data.length, 3);
+  const feed = (await request(guest, { token: null })).data;
+  assert.deepEqual(feed.map(row => row.author), ['player', 'gm']);
+  assert.doesNotMatch(JSON.stringify(feed), /1d4|command_id|alice|hidden/);
+  await request('/c/world/shares', { method: 'DELETE', body: { file_id: session.id } });
+  assert.equal((await request(guest)).status, 404);
+});
+
+test('map fog masks pixels on the server and blocks unmasked tiles, previews, download and pins', async t => {
+  const { request, save, share } = await fixture(t);
+  const form = new FormData(); form.set('kind', 'map');
+  form.set('file', new Blob([await sharp({ create: { width: 240, height: 240, channels: 3, background: '#ff0000' } }).png().toBuffer()], { type: 'image/png' }), 'tower.png');
+  const map = (await request('/c/world/upload', { method: 'POST', body: form })).data;
+  const links = ['/public/' + await share(map.id), '/public/' + await share()];
+  const pins = [{ id: 'first', name: 'SECRET PIN', x: .01, y: .01 }, { id: 'last', name: 'Башня', x: .8, y: .8, text: 'Путь\n:::secret\nSECRET' }];
+  const masked = (await save({ ...map, content: { pins, fog: [0] } })).data;
+  for (const link of links) {
+    const path = link + '/files/' + map.id;
+    const view = await request(path, { token: null });
+    assert.equal(view.data.content.pins.length, 1);
+    assert.doesNotMatch(JSON.stringify(view.data), /SECRET/);
+    assert.equal((await request(path + '/tiles/8/0/0')).status, 404);
+    for (const query of ['', '?preview=1', '?download=1']) {
+      const { data, status } = await request(path + '/media' + query, { token: null, headers: { Range: 'bytes=0-64' } });
+      assert.equal(status, 200);
+      const pixels = await sharp(Buffer.from(data)).raw().toBuffer();
+      assert.ok(pixels[3 * (240 * 5 + 5)] < 50);
+      assert.ok(pixels[3 * (240 * 75 + 75)] > 220);
+    }
+  }
+  assert.equal((await request('/c/world/files/' + map.id + '/tiles/8/0/0')).status, 200);
+  assert.equal((await save({ ...masked, content: { pins, fog: [-1] } })).status, 400);
+  await save({ ...masked, content: { pins, fog: [] } });
+  assert.equal((await request(links[0] + '/files/' + map.id + '/tiles/8/0/0')).status, 200);
 });
 
 test('strict ownership, no anonymous fallback, hierarchy validation and optimistic revisions', async t => {

@@ -185,7 +185,7 @@ describe('compact combat hotbar controls', () => {
     await act(async()=>container.querySelector<HTMLButtonElement>('[aria-label="Бесплатные заклинания"]')!.click());
     expect(groups()).toEqual(['filtered']);expect(ids()).toEqual([first.id]);
     const smite=container.querySelector<HTMLButtonElement>(`[aria-label="${first.name}"]`)!;
-    expect(smite.getAttribute('aria-disabled')).toBe('true');expect(smite.getAttribute('aria-description')).toContain('после подходящего события');
+    expect(smite.getAttribute('aria-disabled')).toBe('true');expect(smite.getAttribute('aria-description')).toContain('когда вы попадаете по цели');
     await act(async()=>smite.click());expect(handlers.onAction).not.toHaveBeenCalled();
     await act(async()=>container.querySelector<HTMLButtonElement>('[data-resource-id="spell_slot_1"]')!.click());
     expect(ids()).toEqual([first.id,second.id]);

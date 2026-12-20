@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
-import {withoutLegacyRunSuffix} from '../character/familiarLabels';
-import { RotateCcw, Trophy, Trash2 } from 'lucide-react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { RotateCcw, Trophy } from 'lucide-react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { charactersV3Api } from '../character/api';
 import {isRunEligible} from '../roguelike/eligibility';
 import CharacterTemplateLibrary from '../components/CharacterTemplateLibrary';
@@ -16,7 +15,11 @@ import './RoguelikePage.css';
 import MerchantSettingsDialog from '../components/MerchantSettingsDialog';
 import {merchantSettingsApi} from '../api/entityTags';
 import RunCharacterIdentity from '../components/RunCharacterIdentity';
-import {runCharacters,notifyRunUpdated} from '../roguelike/navigation';
+import {runCharacters,notifyRunUpdated,runCombatURL} from '../roguelike/navigation';
+import {auraAllowsParty, repeatSelection, runClock} from '../roguelike/runHistory';
+import {runMoneyCopper} from '../roguelike/money';
+import {formatCopper} from '../utils/money';
+import RoguelikeHistory, {RunStartDate} from './RoguelikeHistory';
 import {type CharacterTemplate} from '../character/templatesApi';
 import HoverCard from '../components/HoverCard';
 import {useCombatDialogFocus} from '../components/useCombatDialogFocus';
@@ -41,13 +44,16 @@ function RunList() {
   const [characters, setCharacters] = useState<ForgeCharacter[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [presets, setPresets] = useState<CharacterTemplate[]>([]);
+  const [availablePresets, setAvailablePresets] = useState<CharacterTemplate[]>();
+  const [repeatNotice, setRepeatNotice] = useState('');
+  const heading = useRef<HTMLHeadingElement>(null);
   const [names, setNames] = useState<Record<string, string>>({});
   const [naming, setNaming] = useState(false);
   const dialogRef = useCombatDialogFocus(naming);
   const count = selected.length + presets.length;
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [deletingRun, setDeletingRun] = useState<string | null>(null);
+  const auraReady = mode !== 'urvin' || auraAllowsParty(definition?.auras.find(item => item.id === aura), count);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -64,12 +70,25 @@ function RunList() {
     return () => { active = false; };
   }, []);
 
+  const repeatParty = (run: RoguelikeRun) => {
+    const party = repeatSelection(run, characters, availablePresets, definition);
+    if ('reason' in party) return party.reason;
+    setError(null);
+    setMode(party.mode);
+    setAura(party.aura);
+    setSelected(party.selected);
+    setPresets(party.presets);
+    setNames(party.names);
+    setRepeatNotice('Состав выбран по текущим версиям листов и пресетов. Проверьте группу и режим перед стартом.' +
+      (party.mode === 'urvin' && !party.aura ? ' Выберите доступную стартовую ауру.' : ''));
+    heading.current?.focus();
+    heading.current?.scrollIntoView?.({block:'start'});
+  };
   const create = async () => {
-    if (!count || count > 6 || busy || presets.some(preset => !names[preset.id]?.trim())) return;
+    if (!count || count > 6 || busy || !auraReady || presets.some(preset => !names[preset.id]?.trim())) return;
     setBusy(true);
     setError(null);
     try {
-      if(mode==='urvin'&&!aura)throw Error('Выберите стартовую ауру');
       const options = {...(mode === 'urvin' ? {mode, aura_id: aura} : {}),
         ...(presets.length ? {templates: presets.map(preset => ({template_id: preset.id, name: names[preset.id].trim()}))} : {})};
       const run = Object.keys(options).length ? await roguelikeApi.create(selected, options) : await roguelikeApi.create(selected);
@@ -82,7 +101,7 @@ function RunList() {
   const removeRun = async (id: string) => {
     if(busy) return;
     setBusy(true); setError(null);
-    try {await roguelikeApi.remove(id); setRuns(rows => rows.filter(run => run.id !== id)); setDeletingRun(null);}
+    try {await roguelikeApi.remove(id); setRuns(rows => rows.filter(run => run.id !== id));}
     catch(reason) {setError(errorMessage(reason));}
     finally {setBusy(false);}
   };
@@ -91,7 +110,7 @@ function RunList() {
     <main className="roguelike-shell roguelike-start">
       <section className="roguelike-hero">
         <p className="roguelike-kicker">РЕЖИМ ЗАБЕГА</p>
-        <h1>{mode==='urvin'?'Урвинский забег':'Дорога до шестого уровня'}</h1>
+        <h1 ref={heading} tabIndex={-1}>{mode==='urvin'?'Урвинский забег':'Дорога до шестого уровня'}</h1>
         <p>{mode==='urvin'?'Выберите ауру и проложите собственный путь через битвы, события и привалы к финальному хранителю.':'Проведите героев через случайные столкновения, развивайте сборки и наберите 14 000 опыта.'}</p>
         <div className="urvin-mode-switch" role="group" aria-label="Вариант забега">
           <button aria-pressed={mode==='classic'} onClick={()=>setMode('classic')}>Классический</button>
@@ -109,16 +128,16 @@ function RunList() {
                 <button type="button" className="run-help-button" aria-label="Как собрать группу" aria-description={RUN_SELECTION_HELP}>?</button>
               </HoverCard>
             </div>
+            {repeatNotice && <p className="run-repeat-notice" role="status">{repeatNotice}</p>}
             {mode==='urvin'&&<section className="urvin-aura-picker"><h3>Стартовая аура</h3>
               {!definition?<p>{modeError||'Загружаем ауры…'}{modeError&&<button onClick={loadModes}>Повторить</button>}</p>:<div className="cs-action-tiles">{definition.auras.map(effect=>{
-                const limit=(effect.mechanics.journey as {max_party_size?:number}|undefined)?.max_party_size;
                 return <SheetActionLine key={effect.id} effectRef={effect} name={effect.name} imageUrl={effect.image_url}
                   description={effect.description} variant={settings.entityDisplay.effects} iconShape="round" selected={aura===effect.id}
-                  disabled={busy||!!limit&&count>limit} disabledTitle="Эта аура доступна только одиночному герою" onActivate={()=>setAura(effect.id)}/>;
+                  disabled={busy||!auraAllowsParty(effect,count)} disabledTitle="Эта аура недоступна для группы такого размера" onActivate={()=>setAura(effect.id)}/>;
               })}</div>}
-              <p>{definition?.auras.find(a=>a.id===aura)?.description??'Выберите одну ауру. Она действует на всю группу.'}</p>
+              <p>{aura&&!auraReady?'Выберите другую ауру для этой группы.':definition?.auras.find(a=>a.id===aura)?.description??'Выберите одну ауру. Она действует на всю группу.'}</p>
             </section>}
-            <CharacterTemplateLibrary forRun runSelection={{selectedIds: presets.map(preset => preset.id), full: count >= 6, busy,
+            <CharacterTemplateLibrary forRun runSelection={{selectedIds: presets.map(preset => preset.id), full: count >= 6, busy, onLoaded: setAvailablePresets,
               onToggle: preset => {setPresets(rows => rows.some(row => row.id === preset.id) ? rows.filter(row => row.id !== preset.id) : [...rows, preset]);
                 setNames(current => ({...current, [preset.id]: current[preset.id] ?? preset.name}));}}} />
             <div className="run-selection-divider"><h3>Ваши персонажи</h3></div>
@@ -134,31 +153,13 @@ function RunList() {
               <p>Нет свободных подходящих персонажей. Выберите пресеты выше или <Link to="/character-forge">создайте персонажа</Link>.</p>
             )}
             <div className="run-start-footer"><span>Выбрано {count} / 6</span>
-              <button type="button" className="roguelike-primary" disabled={busy || !count || mode==='urvin'&&(!aura||!definition||Number((definition.auras.find(a=>a.id===aura)?.mechanics.journey as {max_party_size?:number})?.max_party_size??6)<count)} onClick={() => presets.length ? setNaming(true) : void create()}>
+              <button type="button" className="roguelike-primary" disabled={busy || !count || !auraReady} onClick={() => presets.length ? setNaming(true) : void create()}>
                 {busy ? 'Создаём…' : `Начать забег · ${count}`}
               </button>
             </div>
           </section>
 
-          <section className="roguelike-card roguelike-runs">
-            <h2>Продолжить забег</h2>
-            {runs.length === 0 ? <p>Здесь появятся ваши забеги.</p> : runs.map((run) => {
-              const members = runCharacters(run);
-              return (
-              <div className="roguelike-run-entry" key={run.id}><Link className="roguelike-run-row" to={`/roguelike/${run.id}`}>
-                <div className="run-row-heading"><strong>{run.mode==='urvin'?'Урвинский · ':''}{members.length > 1 ? `Группа · участников: ${members.length}` : 'Одиночный забег'}</strong>
-                  <em data-status={run.status}>{run.status === 'victory' ? 'Победа' : run.status === 'defeat' ? 'Поражение' : run.status === 'abandoned' ? 'Завершён' : run.phase === 'combat' ? 'В бою' : 'В лагере'}</em></div>
-                <span className="run-row-members">{members.map(member => <RunCharacterIdentity key={member.id} character={member} />)}</span>
-                <span className="run-row-progress">{run.experience.toLocaleString('ru-RU')} XP · {run.encounters_won} побед · попытка {run.attempt}</span>
-              </Link>
-              {deletingRun === run.id ? <div className="roguelike-run-delete-confirm">
-                <p>Удалить забег и все его игровые листы? Исходные персонажи сохранятся.</p>
-                <button className="roguelike-secondary" disabled={busy} onClick={() => setDeletingRun(null)}>Отмена</button>
-                <button className="roguelike-secondary" disabled={busy} onClick={() => void removeRun(run.id)}>Удалить забег</button>
-              </div> : <button className="roguelike-secondary roguelike-run-delete" aria-label={`Удалить забег: ${members.map(member => member.name).join(', ')}`} disabled={busy} onClick={() => setDeletingRun(run.id)}><Trash2 size={16} />Удалить</button>}
-              </div>
-            );})}
-          </section>
+          <RoguelikeHistory runs={runs} busy={busy} onRemove={removeRun} onRepeat={repeatParty}/>
         </div>
       )}
       {manageShop&&<button className="roguelike-secondary run-shop-settings" onClick={()=>setShopSettingsOpen(true)}>Настройки магазина забега</button>}
@@ -179,6 +180,8 @@ function RunList() {
 
 function RunCamp({ id }: { id: string }) {
   const navigate = useNavigate();
+  const resumeCombat = new URLSearchParams(useLocation().search).get('resume') === 'combat';
+  const settings = useSiteSettings();
   const [run, setRun] = useState<RoguelikeRun | null>(null);
   const [error, setError] = useState('');
   const [claimBusy,setClaimBusy] = useState(false);
@@ -187,9 +190,12 @@ function RunCamp({ id }: { id: string }) {
     void roguelikeApi.get(id).then((next) => {
       if (!active) return;
       setRun(next);
+      if (resumeCombat && next.status === 'active' && next.phase === 'combat' && next.mode !== 'urvin') {
+        navigate(runCombatURL(next), { replace: true });
+      }
     }).catch((e: unknown) => active && setError(errorMessage(e)));
     return () => { active = false; };
-  }, [id, navigate]);
+  }, [id, navigate, resumeCombat]);
   const retry = async () => {
     if (!run) return;
     try {
@@ -225,11 +231,27 @@ function RunCamp({ id }: { id: string }) {
       <h1>{title}</h1>
       {error && <p className="roguelike-error" role="alert">{error}</p>}
       {run && <>
-        <p className="roguelike-ending-character">{withoutLegacyRunSuffix(run.character?.name ?? 'Персонаж')}</p>
+        <div className="run-ending-members" aria-label="Участники забега">
+          {runCharacters(run).map(member => <RunCharacterIdentity key={member.id} character={member}/>)}
+        </div>
+        <div className="run-row-dates">
+          <span>{run.mode === 'urvin' ? 'Урвинский забег' : 'Классический забег'}</span>
+          <RunStartDate run={run}/>
+        </div>
+        {run.mode === 'urvin' && run.journey?.aura && <div className="run-ending-aura">
+          <span>Стартовая аура</span>
+          <SheetActionLine effectRef={run.journey.aura} name={run.journey.aura.name} imageUrl={run.journey.aura.image_url}
+            description={run.journey.aura.description} variant={settings.entityDisplay.effects} iconShape="round" onActivate={()=>{}}/>
+        </div>}
         <div className="roguelike-ending-stats" aria-label="Результат забега">
-          <span><strong>{run.experience.toLocaleString('ru-RU')}</strong><small>опыта</small></span>
-          <span><strong>{run.encounters_won}</strong><small>побед</small></span>
+          <span><strong>{run.experience.toLocaleString('ru-RU')}</strong><small>опыта каждому</small></span>
+          <span><strong>{run.encounters_won}</strong><small>выиграно боёв</small></span>
           <span><strong>{run.attempt}</strong><small>попытка</small></span>
+          {Number.isInteger(run.game_clock_hours) && <span><strong>{runClock(run)}</strong><small>игровое время</small></span>}
+          {Number.isInteger(run.gold) && <span><strong>{formatCopper(runMoneyCopper(run))}</strong><small>в кошельке</small></span>}
+          {run.mode === 'urvin' && run.journey?.nodes
+            ? <span><strong>{run.journey.nodes.filter(node => node.completed).length}</strong><small>пройдено комнат</small></span>
+            : Number.isInteger(run.supplies) && <span><strong>{run.supplies}</strong><small>осталось припасов</small></span>}
         </div>
       </>}
       <div className="roguelike-ending-actions">

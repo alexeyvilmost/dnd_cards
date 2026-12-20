@@ -97,12 +97,14 @@ export default function CombatDecisionDialogs({state, busy, error, trusted, pres
         </div>}
         <div className="combat-reaction-actions">{reactionOptions.map(option => {
           const presentation = state.actionPresentation?.[option.response.actionId ?? ''];
-          return <div key={option.id}><SheetActionLine name={option.label}
+          const variant = presentation?.spellRef ? siteSettings.entityDisplay.spells : siteSettings.entityDisplay.actions;
+          return <div key={option.id} className="combat-reaction-option"><SheetActionLine name={option.label} touchPreview="confirm"
             imageUrl={presentation?.imageUrl} description={presentation?.description}
             actionRef={presentation?.actionRef} spellRef={presentation?.spellRef}
-            variant={presentation?.spellRef ? siteSettings.entityDisplay.spells : siteSettings.entityDisplay.actions}
+            variant={variant} hideSpellAvailability
             sourceLabel={pending ? state.world.actors[pending.request.actorId]?.name : undefined}
-            disabled={busy} onActivate={() => applyIntent({type: 'reaction', response: option.response}, () => resolvePlayerReaction(state, option.response))} />
+            disabled={busy} disabledTitle={busy ? 'Сохраняем решение' : undefined} onActivate={() => applyIntent({type: 'reaction', response: option.response}, () => resolvePlayerReaction(state, option.response))} />
+            {variant === 'icon' && <span className="combat-reaction-label" aria-hidden="true">{option.label}</span>}
             {option.preview && <p>КД после реакции: {option.preview.ac} · {option.preview.changesOutcome ? 'Удар будет отражён' : 'Попадание сохранится'}</p>}
             <DecisionPolicyToggles toggles={option.toggles} preferences={combatPassiveEnabled} onChange={setCombatPassive}
               parent={{name: presentation?.spellRef?.name ?? presentation?.actionRef?.name,

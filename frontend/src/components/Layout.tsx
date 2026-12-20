@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { BookOpen, Dices, LogOut, User, Users, ChevronDown, Menu, X, MoreHorizontal, ScrollText, Compass, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { SearchButton } from './navigation/QuickSearch';
 import { campaignsEnabled } from '../campaigns/availability';
 import { useSiteSettings } from '../settings';
 import { WORKSPACE_EXPANDED_KEY, WorkspaceNavigationContext } from './WorkspaceNavigation';
@@ -105,6 +106,7 @@ const Layout = ({ children, landing = false, workspace = false }: LayoutProps) =
             <Link to="/" aria-description="На главную" className="site-brand text-lg sm:text-xl font-bold text-gray-900 truncate hover:text-gray-700 transition-colors">
               Bag of Holding
             </Link>
+            <SearchButton />
 
             <Link
               to="/characters-forge?tab=paper"

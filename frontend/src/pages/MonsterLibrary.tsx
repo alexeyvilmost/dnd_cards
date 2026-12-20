@@ -15,9 +15,12 @@ import { monstersApi } from '../monsters/api';
 import type { Monster } from '../monsters/types';
 import './MonsterLibrary.css';
 import { useContentPermissions } from '../hooks/useContentPermissions';
+import { useOptionalAuth } from '../contexts/AuthContext';
+import LibraryWorkspace, { LibraryBookmark } from '../components/library/LibraryWorkspace';
 
 export default function MonsterLibrary() {
   const { admin, canEdit } = useContentPermissions();
+  const user = useOptionalAuth()?.user;
   const [params, setParams] = useSearchParams();
   const tag = params.get('tag') ?? '';
   const { showReviewStatus } = useSiteSettings();
@@ -59,6 +62,7 @@ export default function MonsterLibrary() {
       <LibrarySectionHero type="monsters" subtitle="Бестиарий" action={admin &&
         <Link className="library-chrome-button library-chrome-button--primary" to="/monster-forge"><Plus size={17} /> Создать монстра</Link>
       } />
+      <LibraryWorkspace userId={user?.id} kind="monsters" params={params}>
       <div className="library-chrome-panel monster-library__controls">
         <LibrarySearch value={search} onSearch={value => setParams(previous => {
           const next = new URLSearchParams(previous);
@@ -72,7 +76,10 @@ export default function MonsterLibrary() {
       {loading && <p className="library-chrome-status" role="status">Загрузка бестиария…</p>}
       {error && <p className="monster-error" role="alert">{error}</p>}
       {!loading && !error && !visibleMonsters.length && <p className="library-chrome-status">Монстры не найдены.</p>}
-      <div className="monster-library__grid">{visibleMonsters.map((monster) => <MonsterPreview key={monster.id} monster={monster} onOpen={canEdit(monster) ? () => setSelected(monster) : undefined} />)}</div>
+      <div className="monster-library__grid">{visibleMonsters.map((monster) => <LibraryBookmark key={monster.id} id={monster.id} name={monster.name}>
+        <MonsterPreview monster={monster} onOpen={canEdit(monster) ? () => setSelected(monster) : undefined} />
+      </LibraryBookmark>)}</div>
+      </LibraryWorkspace>
       {selected && <LibraryQuickDetail entity={{ ...selected, type: 'monster' }} name={selected.name} pageTo={`/entity/monsters/${selected.id}`} editTo={`/monster-forge/${selected.id}`} onClose={() => setSelected(null)}><MonsterPreview monster={selected} staticCard /></LibraryQuickDetail>}
       </div>
     </section>

@@ -1,4 +1,5 @@
 import type {CombatFacing} from '../solo-combat/facing';
+import {LocateFixed, Minus, Plus, X} from 'lucide-react';
 import {projectTacticalMapState} from '../solo-combat/tacticalMapProjection';
 import {resolveMediaVariant} from '../utils/mediaVariants';
 import './TacticalIllumination.css';
@@ -174,15 +175,20 @@ export default function TacticalBattleMap({
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
+    let width = viewport.clientWidth;
+    let height = viewport.clientHeight;
     const resize = () => {
       const next = {x: Math.max(240, viewport.clientWidth), y: Math.max(240, viewport.clientHeight)};
       const previous = panSpaceRef.current;
       panSpaceRef.current = next;
       setPanSpace(next);
       if (initialFitDone.current) {
-        viewport.scrollLeft += next.x - previous.x;
-        viewport.scrollTop += next.y - previous.y;
+        // Keep the same point at the centre when rotating a phone or expanding the workspace.
+        viewport.scrollLeft += next.x - previous.x + (width - viewport.clientWidth) / 2;
+        viewport.scrollTop += next.y - previous.y + (height - viewport.clientHeight) / 2;
       }
+      width = viewport.clientWidth;
+      height = viewport.clientHeight;
     };
     resize();
     if (typeof ResizeObserver === 'undefined') return;
@@ -190,6 +196,22 @@ export default function TacticalBattleMap({
     observer.observe(viewport);
     return () => observer.disconnect();
   }, [combat3d, rendererError]);
+  const zoomAt = useCallback((step: number, x?: number, y?: number) => {
+    const viewport = viewportRef.current;
+    if (!viewport || !mapRef.current) return;
+    const next = Math.min(1.8, Math.max(.35, Number((zoomRef.current + step).toFixed(2))));
+    if (next === zoomRef.current) return;
+    const bounds = viewport.getBoundingClientRect();
+    const anchor = captureMapZoomAnchor(mapRef.current.getBoundingClientRect(),
+      x ?? bounds.left + bounds.width / 2, y ?? bounds.top + bounds.height / 2);
+    zoomAnchorRef.current = anchor ? {viewport, anchor} : null;
+    // A camera gesture takes ownership from an initial fit still awaiting RAF.
+    initialFitDone.current = true;
+    if (centerFrameRef.current !== null) window.cancelAnimationFrame(centerFrameRef.current);
+    centerFrameRef.current = null;
+    zoomRef.current = next;
+    setZoom(next);
+  }, []);
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!render2D || !viewport) return;
@@ -199,20 +221,11 @@ export default function TacticalBattleMap({
       event.preventDefault();
       const delta = event.deltaY || event.deltaX;
       if (!delta) return;
-      const next = Math.min(1.8, Math.max(.35, Number((zoomRef.current + (delta < 0 ? .1 : -.1)).toFixed(2))));
-      if (next === zoomRef.current) return;
-      const anchor = mapRef.current && captureMapZoomAnchor(mapRef.current.getBoundingClientRect(), event.clientX, event.clientY);
-      zoomAnchorRef.current = anchor ? {viewport, anchor} : null;
-      // A camera gesture takes ownership from an initial fit still awaiting RAF.
-      initialFitDone.current = true;
-      if (centerFrameRef.current !== null) window.cancelAnimationFrame(centerFrameRef.current);
-      centerFrameRef.current = null;
-      zoomRef.current = next;
-      setZoom(next);
+      zoomAt(delta < 0 ? .1 : -.1, event.clientX, event.clientY);
     };
     viewport.addEventListener('wheel', zoomWithWheel, {passive: false});
     return () => viewport.removeEventListener('wheel', zoomWithWheel);
-  }, [render2D]);
+  }, [render2D, zoomAt]);
   const panRef = useRef<{
     pointerId: number;
     x: number;
@@ -319,7 +332,7 @@ export default function TacticalBattleMap({
     centerFrameRef.current = window.requestAnimationFrame(() => {
       centerFrameRef.current = null;
       if (viewportRef.current !== viewport) return;
-      const cellSize = 80 * nextZoom;
+      const cellSize = Math.round(80 * nextZoom);
       const centerX = positions.reduce((sum, position) => sum + position.x + 0.5, 0) / positions.length;
       const centerY = positions.reduce((sum, position) => sum + position.y + 0.5, 0) / positions.length;
       const left = Math.max(0, panSpaceRef.current.x + centerX * cellSize - viewport.clientWidth / 2);
@@ -491,7 +504,7 @@ export default function TacticalBattleMap({
     {!state.tacticalFootprints && Object.values(state.world.actors).some(actor=>actorFootprint(actor)>1) && <p className="text-sm p-2" role="note">Этот бой сохранён по прежним правилам размещения. Области 2×2 и 3×3 будут использоваться со следующей встречи.</p>}
   </div>;
 
-  return (
+  return (<>
     <div
       ref={viewportRef}
       className={`tactical-map-viewport${panning ? ' is-panning' : ''}`}
@@ -521,10 +534,10 @@ export default function TacticalBattleMap({
           if (position) centerOn([position]);
         } else if (event.key === '+' || event.key === '=') {
           event.preventDefault();
-          setZoom(current => Math.min(1.8, Number((current + .1).toFixed(2))));
+          zoomAt(.1);
         } else if (event.key === '-') {
           event.preventDefault();
-          setZoom(current => Math.max(.35, Number((current - .1).toFixed(2))));
+          zoomAt(-.1);
         }
       }}
       onPointerDown={(event) => {
@@ -681,6 +694,14 @@ export default function TacticalBattleMap({
     {hoverTooltip}
     {!state.tacticalFootprints && Object.values(state.world.actors).some(actor=>actorFootprint(actor)>1) && <p className="text-sm p-2" role="note">Этот бой сохранён по прежним правилам размещения. Области 2×2 и 3×3 будут использоваться со следующей встречи.</p>}
     </div>
-  );
+    <div role="group" aria-label="Камера поля боя" className="combat-map-camera">
+      <button type="button" aria-label="Приблизить карту" disabled={zoom >= 1.8} onClick={() => zoomAt(.15)}><Plus/></button>
+      <button type="button" aria-label="Отдалить карту" disabled={zoom <= .35} onClick={() => zoomAt(-.15)}><Minus/></button>
+      <button type="button" aria-label="Вернуться к персонажу" disabled={!state.tokens[actorId]}
+        onClick={() => centerOn([state.tokens[actorId].position], zoom, reducedMotion ? 'auto' : 'smooth')}><LocateFixed/></button>
+      {onCancelSelection && (selectedActionId || worldObjectMoveMode || movementMode && !state.pendingAdditionalMovement) &&
+        <button type="button" className="combat-map-cancel" aria-label="Отменить выбор действия" onClick={onCancelSelection}><X/></button>}
+    </div>
+  </>);
 }
 import {abilityFullRu} from '../engine/describeMechanics';

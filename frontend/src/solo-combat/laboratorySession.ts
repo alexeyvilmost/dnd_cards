@@ -7,7 +7,8 @@ import {laboratorySnapshots} from './laboratorySnapshots';
 import type {SelectedAction} from './selectedAction';
 import {performLaboratoryAction, type LaboratoryDice} from './laboratoryAction';
 
-const key = (id: string) => `bagofholding:combat-lab:${id}`;
+import { laboratoryKey as key, readStoredLaboratoryScene as readStored } from './laboratoryStorage';
+export { hasLaboratorySession, readStoredLaboratoryScene } from './laboratoryStorage';
 interface Snapshot { key: string; map: string; participants: number; round: number }
 interface LastAction {key: string; name: string}
 export interface LaboratoryHistory {start?: Snapshot; previous?: Snapshot; action?: LastAction}
@@ -21,11 +22,6 @@ interface StoredScene {
 }
 interface StoredAction {scene: StoredScene; command: SelectedAction}
 
-function readStored(id: string): string | null {
-  try { return localStorage.getItem(key(id)); }
-  catch { throw Error('Браузер не разрешил прочитать локальную сцену.'); }
-}
-export {readStored as readStoredLaboratoryScene};
 function writeStored(id: string, scene: StoredScene) {
   try { localStorage.setItem(key(id), JSON.stringify(scene)); }
   catch { throw Error('Не удалось записать сцену. Проверьте свободное место и доступ к хранилищу браузера.'); }
@@ -57,7 +53,6 @@ function decode(id: string, saved: StoredScene) {
   if(!state) throw Error('Не удалось прочитать тестовую сцену. Создайте новую сцену.');
   return {state, characters: saved.characters};
 }
-export function hasLaboratorySession(id: string) { return readStored(id) !== null; }
 export function readLaboratorySession(id: string) {
   const raw = readStored(id);
   return raw ? decode(id, parseScene(raw)) : null;

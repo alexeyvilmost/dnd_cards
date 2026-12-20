@@ -9,9 +9,11 @@ import {roguelikeApi} from '../roguelike/api';
 (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 const fixture = vi.hoisted(() => ({run: {
   id: 'winner', revision: 12, mode: 'urvin', status: 'victory', phase: 'ended', character_id: 'hero',
-  experience: 10000, encounters_won: 9, attempt: 1,
+  experience: 10000, encounters_won: 9, attempt: 1, gold: 9, game_clock_hours: 0, game_clock_remainder_seconds: 18,
+  character: {id:'hero', name:'Воин', currency:{gold:9,silver:2}},
   characters: [{id: 'hero', name: 'Воин'}, {id: 'ally', name: 'Маг'}],
-  journey: {stash: [{card_id: 'boss-loot', name: 'Награда хранителя'}]},
+  journey: {stash: [{card_id: 'boss-loot', name: 'Награда хранителя'}],
+    nodes:[{completed:true},{completed:false},{completed:true}], aura:{name:'Стартовый дар'}},
 }}));
 vi.mock('../roguelike/api', () => ({roguelikeApi: {
   get: vi.fn(async () => fixture.run),
@@ -30,6 +32,12 @@ it('lets a victorious party claim overflow boss loot for the selected member wit
       <Routes><Route path="/roguelike/:id" element={<RoguelikePage/>}/></Routes>
     </MemoryRouter>));
     expect(container.textContent).toContain('Победа!');
+    expect(container.querySelector('.run-ending-members')?.textContent).toContain('Маг');
+    expect(container.querySelector('.run-ending-aura')?.textContent).toContain('Стартовый дар');
+    const stats = container.querySelector('.roguelike-ending-stats')!.textContent;
+    expect(stats).toContain('2пройдено комнат');
+    expect(stats).toContain('9 зм 2 см');
+    expect(stats).toContain('18 с');
     expect(container.textContent).toContain('Награда хранителя');
     expect(container.querySelector('[href="/characters-v3/ally?roguelike=winner"]')).toBeNull();
     expect(container.textContent).toContain('Выберите участника со свободным местом');

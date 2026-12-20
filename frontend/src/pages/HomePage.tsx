@@ -3,26 +3,14 @@ import { useEffect } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import Layout from '../components/Layout';
 import { campaignsEnabled } from '../campaigns/availability';
+import { librarySections } from '../components/navigation/destinations';
+import { ResumeLinks } from '../components/navigation/QuickSearch';
 import './HomePage.css';
 
 // Preserve links to the former root catalog without redirecting a plain home URL.
 const catalogParams = new Set(['type', 'q', 'search', 'card', 'rarity', 'rarities', 'properties', 'tag', 'tag_id', 'page', 'source', 'category',
   'effect', 'template', 'slot', 'armor', 'resource', 'sort', 'view', 'spellLevel', 'spellClass', 'spellSubclass', 'spellSchool',
   'concentration', 'ritual', 'featCategory', 'repeatable', 'featAbility', 'backgroundAbility', 'backgroundSkill']);
-
-const librarySections = [
-  { label: 'Предметы', path: '/library' },
-  { label: 'Заклинания', path: '/library?type=spells' },
-  { label: 'Действия', path: '/library?type=actions' },
-  { label: 'Эффекты', path: '/library?type=effects' },
-  { label: 'Черты', path: '/library?type=feats' },
-  { label: 'Виды', path: '/library?type=races' },
-  { label: 'Классы', path: '/library?type=classes' },
-  { label: 'Предыстории', path: '/library?type=backgrounds' },
-  { label: 'Монстры', path: '/monsters' },
-  { label: 'Ресурсы', path: '/library?type=resources' },
-  { label: 'Понятия', path: '/library?type=concepts' },
-];
 
 export default function HomePage() {
   const location = useLocation();
@@ -37,6 +25,7 @@ export default function HomePage() {
       <p>Найдите нужное заклинание, создайте героя<br className="home-desktop-break" /> и отправляйтесь навстречу неизвестному.</p>
       <span className="home-seal" aria-hidden="true"><Dices strokeWidth={1} /></span>
     </div>
+    <ResumeLinks />
     <div className={withCampaigns ? 'home-tiles home-tiles-with-campaigns' : 'home-tiles'}>
       <section className="home-tile home-tile-library" aria-labelledby="home-library-title">
         <img className="home-tile-art" src="/images/home/library.jpg" alt="" loading="eager" />

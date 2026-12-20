@@ -106,8 +106,18 @@ describe('combat hotbar resource filter', () => {
 
     expect(combatActionTimingAvailability(reaction)).toEqual({
       enabled: false,
-      reason: 'Доступно только в окне реакции после подходящего события',
+      reason: 'Доступно только в окне реакции, когда по вам попадают атакой',
     });
     expect(filterCombatActionsByResource([reaction], 'reaction', new Set())).toEqual([reaction]);
+  });
+
+  it('uses declared reaction events for timing hints and never exposes unknown identifiers', () => {
+    const triggered = (trigger: Record<string, unknown>) => combatActionTimingAvailability({
+      ...action('other', 'reaction'), mechanics: {activation:{mode:'reaction',trigger}},
+    } as RuleActionDefinition);
+    expect(triggered({event:'hit_by_attack',events:['hit_by_attack','targeted_by_magic_missile']}))
+      .toEqual({enabled:false, reason:'Доступно только в окне реакции, когда по вам попадают атакой или в вас направляют волшебную стрелу'});
+    expect(triggered({event:'other_event'})).toEqual({enabled:false,reason:'Доступно только в окне реакции после подходящего события'});
+    expect(triggered({subject:'ally',event:'damage_taken'}).reason).not.toContain('вы получаете урон');
   });
 });

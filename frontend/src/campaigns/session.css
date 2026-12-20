@@ -1,0 +1,51 @@
+.campaign-session-index { margin-block: 36px; border-block: 1px solid var(--site-line); padding-block: 18px; }
+.campaign-session-index header, .campaign-session > header, .campaign-session-line, .campaign-session-entry,
+.campaign-session h2, .campaign-session-index h2, .campaign-session a { display: flex; align-items: center; gap: 10px; }
+.campaign-session-index header, .campaign-session > header { flex-wrap: wrap; }
+.campaign-session-index header { justify-content: space-between; }
+.campaign-session-index > button { display: grid; width: 100%; text-align: left; grid-template-columns: minmax(0, 1fr) 165px 100px; padding: 14px; margin-top: 8px; }
+.campaign-session-index button span { overflow-wrap: anywhere; display: flex; align-items: center; gap: 8px; }
+.campaign-session-index button span:first-child { font: 18px Georgia, serif; }
+.campaign-session-index strong, .campaign-session strong, .campaign-session h2 svg, .campaign-session-index h2 svg { color: var(--site-gold); }
+.campaign-session { max-width: 1280px; margin: auto; padding: 22px clamp(14px, 3vw, 40px) 55px; }
+.campaign-session > header { gap: 20px; }
+.campaign-session input[type=date] { color-scheme: dark; }
+.campaign-session > header > button { margin-left: auto; }
+.campaign-session-grid { display: grid; gap: 24px; grid-template-columns: minmax(0, 1.65fr) minmax(285px, 1fr); margin-top: 24px; }
+.campaign-session-block { margin-bottom: 20px; padding: 20px; background: var(--site-panel); border: 1px solid var(--site-line); border-radius: 8px; overflow-wrap: anywhere; }
+.campaign-session-block.is-private { border-left: 3px solid var(--site-gold); }
+.campaign-session .campaign-muted, .campaign-session-index .campaign-muted { font-size: 13px; line-height: 1.6; }
+.campaign-session-block h2, .campaign-session-index h2 { font-size: 21px; margin: 0; }
+.campaign-session-block h3 { margin: 20px 0 9px; color: var(--site-gold); font-size: 14px; font-weight: 500; }
+.campaign-session-entry { padding-block: 6px; border-top: 1px solid var(--site-line); }
+.campaign-session-entry > :first-child { flex: 1; background: none; padding: 6px 0; min-width: 0; text-align: left; justify-content: flex-start; border: 0; }
+.campaign-session-entry > :first-child:hover, .campaign-session a:hover { color: var(--site-gold); text-decoration: underline; text-underline-offset: 4px; }
+.campaign-session-entry img { width: 80px; height: 55px; object-fit: cover; border-radius: 4px; }
+.campaign-session-entry button[aria-pressed=true] { border-color: var(--site-gold); color: var(--site-gold); }
+.campaign-treasury { max-width: 920px; }
+.campaign-treasury-coins { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
+.campaign-treasury-coins strong { font: 20px Georgia, serif; }
+.campaign-treasury-count { width: min(120px, 30%); }
+.campaign-session a { color: inherit; }
+.campaign-session-line > label { min-width: 0; flex: 1; }
+.campaign-session-line > button { flex-shrink: 0; }
+.campaign-session-block form { margin-top: 16px; }
+.campaign-session-rolls { max-height: 240px; overflow-y: auto; }
+.campaign-session-rolls li { padding-block: 9px; border-top: 1px solid var(--site-line); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.campaign-session-rolls li span:first-child { display: flex; gap: 6px; color: var(--site-muted); font-size: 12px; }
+.campaign-map-fog { position: absolute; inset: 0; display: grid; pointer-events: none; }
+.campaign-map-fog button { min-height: 0; padding: 0; border-radius: 0; border: 1px solid #e2c48780; background: transparent; pointer-events: auto; }
+.campaign-map-fog button[aria-pressed=true], .campaign-map-fog .covered { background: #05100fd6; }
+.campaign-map-fog button:hover { background: #dfc78e66; }
+@media (max-width: 1010px) {
+  .campaign-session-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .campaign-session-index > button { grid-template-columns: minmax(0, 1fr) auto; }
+  .campaign-session-index > button > span:first-child { grid-column: 1 / -1; }
+}
+@media (max-width: 530px) {
+  .campaign-session > header > button { margin: 0; }
+  .campaign-session-block { padding: 14px; }
+  .campaign-session-line:has(label) { display: block; }
+  .campaign-session-entry { gap: 6px; }
+  .campaign-session-entry img { width: 44px; height: 36px; }
+}

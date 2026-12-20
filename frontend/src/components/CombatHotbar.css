@@ -270,3 +270,114 @@
 @media (prefers-reduced-motion: reduce) {
   .combat-hotbar.combat-hotbar--compact .combat-hotbar__hp-fill { transition: none; }
 }
+
+@media (max-width:900px), (max-height:560px) and (pointer:coarse) {
+  .solo-combat-page .combat-hotbar.combat-hotbar--compact {
+    --action-size:46px;
+    --action-rows:2;
+    --row-width:clamp(120px, calc(100vw - 184px), 240px);
+    position:relative;
+    inset:auto;
+    translate:none;
+    flex:none;
+    width:100%;
+    height:auto;
+    padding:4px max(5px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom)) max(5px, env(safe-area-inset-left));
+    grid-template-columns:74px minmax(0, 1fr) 84px;
+    grid-template-rows:auto auto;
+    gap:4px;
+    border-radius:12px 12px 0 0;
+  }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__resource-dock {
+    grid-column:1/-1;
+    grid-row:1;
+    position:static;
+    translate:none;
+    width:100%;
+    min-width:0;
+    max-width:none;
+    flex-wrap:nowrap;
+    align-items:center;
+    justify-content:center;
+    gap:4px;
+  }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__resource-filter,
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__tools {
+    gap:3px;
+    padding:3px;
+    border-radius:8px;
+    box-shadow:none;
+    scrollbar-width:thin;
+  }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__resource-filter .res-tile,
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__tool { min-width:44px; min-height:44px; flex-basis:44px; }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__character-resources {
+    order:0;
+    flex:0 1 auto;
+    flex-wrap:nowrap;
+    justify-content:safe center;
+    overflow-x:auto;
+    overscroll-behavior-x:contain;
+  }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__resources,
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__content,
+  .combat-hotbar.combat-hotbar--compact .combat-end-turn { grid-row:2; }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__resources { padding:0 5px 0 0; }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__portrait-frame,
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__portrait { width:52px; height:52px; font-size:22px; }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__sheet { inset:0; width:100%; height:100%; background:transparent; border:0; }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__sheet svg { position:absolute; top:-2px; right:-6px; border:1px solid #735b39; border-radius:5px; background:#241e17; }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__escape { inset:auto -7px -7px auto; }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__hp { height:18px; font-size:10px; white-space:nowrap; }
+  .combat-hotbar.combat-hotbar--compact .combat-end-turn { min-height:52px; padding:6px 2px; font-size:12px; }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__actions {
+    padding:4px 2px;
+    grid-template-rows:repeat(var(--action-rows),var(--action-size));
+    grid-auto-columns:var(--action-size);
+    gap:5px;
+    overscroll-behavior-x:contain;
+    scroll-snap-type:x proximity;
+    scrollbar-width:thin;
+  }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__action-group {
+    grid-template-rows:repeat(var(--action-rows),var(--action-size));
+    grid-auto-columns:var(--action-size);
+    gap:5px;
+  }
+  .combat-hotbar.combat-hotbar--compact .combat-sheet-action { min-width:0; width:var(--action-size); scroll-snap-align:start; }
+  .combat-hotbar.combat-hotbar--compact .combat-sheet-action .cs-action-tile { width:var(--action-size); height:var(--action-size); }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__actions.is-row-view,
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__actions.is-row-view .combat-hotbar__action-group {
+    grid-auto-columns:var(--row-width);
+    grid-template-rows:repeat(var(--action-rows),52px);
+  }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__actions.is-row-view .combat-sheet-action {
+    min-width:0;
+    width:var(--row-width);
+    max-height:52px;
+  }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__actions.is-row-view .sheet-item-row { padding:3px; gap:4px; }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__actions.is-row-view .sheet-item-row-detail { display:none; }
+}
+@media (max-width:480px) {
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__resource-dock {
+    overflow-x:auto;
+    justify-content:safe center;
+    overscroll-behavior-x:contain;
+    scrollbar-width:thin;
+  }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__character-resources { flex-shrink:0; max-width:none; overflow:visible; }
+}
+@media (max-width:900px) and (max-height:620px), (max-height:560px) and (pointer:coarse) {
+  .solo-combat-page .combat-hotbar.combat-hotbar--compact { --action-rows:1; }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__portrait-frame,
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__portrait { width:44px; height:44px; }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__character-summary { gap:1px; }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__temp-hp:empty { display:none; }
+}
+@media (max-height:500px) and (min-width:560px) and (max-width:900px) {
+  .solo-combat-page .combat-hotbar.combat-hotbar--compact { grid-template-columns:74px minmax(0,1fr) 84px; }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__resources,
+  .combat-hotbar.combat-hotbar--compact .combat-end-turn { grid-row:1/3; }
+  .combat-hotbar.combat-hotbar--compact .combat-hotbar__resource-dock { grid-column:2; }
+}

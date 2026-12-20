@@ -52,3 +52,18 @@ it('allows guests to inspect pins but never move or edit them', async () => {
   expect(menu.textContent).not.toMatch(/Изменить|Удалить|Добавить/);
   expect(changed).not.toHaveBeenCalled(); expect(edit).not.toHaveBeenCalled();
 });
+it('only the master can toggle map fog, guests request no original tiles while cells are hidden', async () => {
+  const onFog = vi.fn();
+  const masked = { ...file, content: { ...file.content, fog: [0] } };
+  const show = (owner: boolean) => act(async () => root.render(<MapCanvas file={masked} files={[]} scope="/c/world"
+    editing={owner} editable={owner} onEdit={edit} onChange={changed} onNavigate={() => {}} onFog={onFog} />));
+  await show(true);
+  await act(async () => Array.from(node.querySelectorAll('button')).find(button => button.textContent?.includes('Туман войны'))!.click());
+  await act(async () => node.querySelector<HTMLButtonElement>('[aria-label="Участок 1, 1"]')!.click());
+  expect(onFog).toHaveBeenCalledWith([]);
+  await act(async () => node.querySelector<HTMLButtonElement>('[aria-label="Участок 1, 2"]')!.click());
+  expect(onFog).toHaveBeenCalledWith([0, 1]);
+  await show(false);
+  expect(node.querySelector('.campaign-map-fog, .campaign-map-tile')).toBeNull();
+  expect(node.querySelector('.campaign-map-overview')).toBeTruthy();
+});

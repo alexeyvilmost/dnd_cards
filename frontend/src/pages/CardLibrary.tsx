@@ -1,4 +1,5 @@
 import LibraryEntityFilters from '../components/library/LibraryEntityFilters';
+import LibraryWorkspace, { LibraryBookmark } from '../components/library/LibraryWorkspace';
 import {entityFilterQuery, relevantEntityFilters} from '../components/library/entityFilterDefinitions';
 import ReviewStatusCorner from '../components/ReviewStatusCorner';
 import { useLibraryCatalogPage, type LibraryPageRequest } from '../components/library/useLibraryCatalogPage';
@@ -160,7 +161,7 @@ const CardLibrary = () => {
   const navigate = useNavigate();
   const { admin, canCreate, canEdit } = useContentPermissions();
   const [searchParams, setSearchParams] = useLibrarySearchParams();
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const initialFilters = useMemo(() => parseLibrarySearchParams(searchParams), []);
   const resourceOptions = useResourceOptions();
   const isMobile = useIsMobile();
@@ -1090,6 +1091,7 @@ const CardLibrary = () => {
           <span>{createTarget.label}</span>
         </Link>} />
 
+      <LibraryWorkspace userId={user?.id} kind={contentType} params={buildLibrarySearchParams(currentFilters)}>
       {admin && contentType === 'cards' && <LibraryBulkTags selection={selection} visibleIDs={loading ? [] : cards.map(card => card.id)} />}
 
       {/* Поиск и фильтры */}
@@ -1539,7 +1541,8 @@ const CardLibrary = () => {
           {viewMode === 'grid' ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-8">
               {variables.map((variable) => (
-                <div key={variable.variable_id} className="flex justify-center">
+                <div key={variable.variable_id} className="relative flex justify-center">
+                  <LibraryBookmark id={variable.id} name={variable.name} />
                   <VariablePreview variable={variable} onClick={() => handleVariableClick(variable)} />
                 </div>
               ))}
@@ -1547,9 +1550,9 @@ const CardLibrary = () => {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
               {variables.map((variable) => (
+                <LibraryBookmark key={variable.variable_id} id={variable.id} name={variable.name}>
                 <button
                   type="button"
-                  key={variable.variable_id}
                  onClick={() => handleVariableClick(variable)}
                   onMouseEnter={(e) => { setHoveredVariable(variable); placePreview(previewAnchor(e.currentTarget)); }}
                   onMouseLeave={leaveHover(() => setHoveredVariable(null))}
@@ -1567,6 +1570,7 @@ const CardLibrary = () => {
                     </div>
                   </div>
                 </button>
+                </LibraryBookmark>
               ))}
             </div>
           )}
@@ -1595,7 +1599,8 @@ const CardLibrary = () => {
           {viewMode === 'grid' ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-8">
               {concepts.map((concept) => (
-                <div key={concept.concept_id} className="flex justify-center">
+                <div key={concept.concept_id} className="relative flex justify-center">
+                  <LibraryBookmark id={concept.id} name={concept.name} />
                   <ConceptPreview concept={concept} onClick={() => handleConceptClick(concept)} />
                 </div>
               ))}
@@ -1604,8 +1609,8 @@ const CardLibrary = () => {
             <div className="relative">
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
                 {concepts.map((concept) => (
+                  <LibraryBookmark key={concept.concept_id} id={concept.id} name={concept.name}>
                   <button type="button"
-                    key={concept.concept_id}
                     onClick={() => handleConceptClick(concept)}
                     onMouseEnter={(e) => { setHoveredConcept(concept); placePreview(previewAnchor(e.currentTarget)); }}
                     onMouseLeave={leaveHover(() => setHoveredConcept(null))}
@@ -1622,6 +1627,7 @@ const CardLibrary = () => {
                       </div>
                     </div>
                   </button>
+                  </LibraryBookmark>
                 ))}
               </div>
               {hoveredConcept && (
@@ -1661,6 +1667,7 @@ const CardLibrary = () => {
                     data-selected={selection.enabled && selection.selected.has(card.id)}
                     onClick={() => handleCardClick(card)}
                   >
+                    {!selection.enabled && <LibraryBookmark id={card.id} name={card.name} />}
                     <LibrarySelectionCheckbox selection={selection} id={card.id} name={card.name} />
                     {isExtended ? (
                       <CardPreview card={card} />
@@ -1678,6 +1685,7 @@ const CardLibrary = () => {
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-8 gap-y-10 pt-7">
               {cards.map((card) => (
                 <div key={card.id} className="library-selectable relative flex justify-center" data-selected={selection.enabled && selection.selected.has(card.id)}>
+                  {!selection.enabled && <LibraryBookmark id={card.id} name={card.name} />}
                   <LibrarySelectionCheckbox selection={selection} id={card.id} name={card.name} />
                   <ItemPreview card={card} onClick={() => handleCardClick(card)} />
                 </div>
@@ -1703,6 +1711,7 @@ const CardLibrary = () => {
                     onMouseEnter={(e) => { setHoveredCard(card); placePreview(previewAnchor(e.currentTarget)); }}
                     onMouseLeave={leaveHover(() => setHoveredCard(null))}
                   >
+                    {!selection.enabled && <LibraryBookmark id={card.id} name={card.name} />}
                     <LibrarySelectionCheckbox selection={selection} id={card.id} name={card.name} />
                     <button
                       onClick={() => handleCardClick(card)}
@@ -1856,7 +1865,8 @@ const CardLibrary = () => {
                   <h2 className="text-sm font-medium text-gray-500 uppercase tracking-wide">{group.label}</h2>
                 </div>
               {group.effects.map((effect) => (
-                <div key={effect.id} className="flex justify-center">
+                <div key={effect.id} className="relative flex justify-center">
+                  <LibraryBookmark id={effect.id} name={effect.name} />
                   <EffectPreview effect={effect} onClick={() => handleEffectClick(effect)} />
                 </div>
               ))}
@@ -1871,8 +1881,8 @@ const CardLibrary = () => {
                     <h2 className="text-xs font-medium uppercase tracking-wide text-[#a59886]">{group.label}</h2>
                   </div>
                 {group.effects.map((effect) => (
+                  <LibraryBookmark key={effect.id} id={effect.id} name={effect.name}>
                   <button
-                    key={effect.id}
                    onClick={() => handleEffectClick(effect)}
                     onMouseEnter={(e) => { setHoveredEffect(effect); placePreview(previewAnchor(e.currentTarget)); }}
                     onMouseLeave={leaveHover(() => setHoveredEffect(null))}
@@ -1916,6 +1926,7 @@ const CardLibrary = () => {
                       </div>
                     </div>
                   </button>
+                  </LibraryBookmark>
                 ))}
                 </Fragment>)}
               </div>
@@ -1947,7 +1958,8 @@ const CardLibrary = () => {
             /* Сетка действий */
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {actions.map((action) => (
-                <div key={action.id} className="flex justify-center">
+                <div key={action.id} className="relative flex justify-center">
+                  <LibraryBookmark id={action.id} name={action.name} />
                   <ActionPreview action={action} onClick={() => handleActionClick(action)} resources={resourceOptions} />
                 </div>
               ))}
@@ -1957,8 +1969,8 @@ const CardLibrary = () => {
             <div className="relative">
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
                 {actions.map((action) => (
+                  <LibraryBookmark key={action.id} id={action.id} name={action.name}>
                   <button
-                    key={action.id}
                    onClick={() => handleActionClick(action)}
                     onMouseEnter={(e) => { setHoveredAction(action); placePreview(previewAnchor(e.currentTarget)); }}
                     onMouseLeave={leaveHover(() => setHoveredAction(null))}
@@ -2002,6 +2014,7 @@ const CardLibrary = () => {
                       </div>
                     </div>
                   </button>
+                  </LibraryBookmark>
                 ))}
               </div>
               
@@ -2036,7 +2049,8 @@ const CardLibrary = () => {
                     <div className="text-sm font-medium text-gray-500 uppercase tracking-wide">{group.label}</div>
                   </div>
                   {group.spells.map((spell) => (
-                    <div key={spell.id} className="flex justify-center">
+                    <div key={spell.id} className="relative flex justify-center">
+                      <LibraryBookmark id={spell.id} name={spell.name} />
                       <SpellPreview spell={spell} onClick={() => handleSpellClick(spell)} />
                     </div>
                   ))}
@@ -2053,8 +2067,8 @@ const CardLibrary = () => {
                       <div className="text-xs font-medium uppercase tracking-wide text-[#a59886]">{group.label}</div>
                     </div>
                     {group.spells.map((spell) => (
+                      <LibraryBookmark key={spell.id} id={spell.id} name={spell.name}>
                       <button
-                        key={spell.id}
                         onClick={() => handleSpellClick(spell)}
                         onMouseEnter={(e) => { setHoveredSpell(spell); placePreview(previewAnchor(e.currentTarget)); }}
                         onMouseLeave={leaveHover(() => setHoveredSpell(null))}
@@ -2082,6 +2096,7 @@ const CardLibrary = () => {
                           </div>
                         </div>
                       </button>
+                      </LibraryBookmark>
                     ))}
                   </Fragment>
                 ))}
@@ -2125,7 +2140,8 @@ const CardLibrary = () => {
           {viewMode === 'grid' ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-8">
               {resources.map((resource) => (
-                <div key={resource.resource_id} className="flex justify-center">
+                <div key={resource.resource_id} className="relative flex justify-center">
+                  <LibraryBookmark id={resource.id} name={resource.name} />
                   <ResourcePreview resource={resource} onClick={() => handleResourceClick(resource)} />
                 </div>
               ))}
@@ -2133,9 +2149,9 @@ const CardLibrary = () => {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
               {resources.map((resource) => (
+                <LibraryBookmark key={resource.resource_id} id={resource.id} name={resource.name}>
                 <button
                   type="button"
-                  key={resource.resource_id}
                  onClick={() => handleResourceClick(resource)}
                   onMouseEnter={(e) => { setHoveredResource(resource); placePreview(previewAnchor(e.currentTarget)); }}
                   onMouseLeave={leaveHover(() => setHoveredResource(null))}
@@ -2162,6 +2178,7 @@ const CardLibrary = () => {
                     </div>
                   </div>
                 </button>
+                </LibraryBookmark>
               ))}
             </div>
           )}
@@ -2183,7 +2200,8 @@ const CardLibrary = () => {
                     <div className="text-sm font-medium text-gray-500 uppercase tracking-wide">{group.label}</div>
                   </div>
                   {group.feats.map((feat) => (
-                    <div key={feat.id} className="flex justify-center">
+                    <div key={feat.id} className="relative flex justify-center">
+                      <LibraryBookmark id={feat.id} name={feat.name} />
                       <FeatPreview feat={feat} onClick={() => handleFeatClick(feat)} />
                     </div>
                   ))}
@@ -2199,8 +2217,8 @@ const CardLibrary = () => {
                       <div className="text-xs font-medium uppercase tracking-wide text-[#a59886]">{group.label}</div>
                     </div>
                     {group.feats.map((feat) => (
+                      <LibraryBookmark key={feat.id} id={feat.id} name={feat.name}>
                       <button
-                        key={feat.id}
                         onClick={() => handleFeatClick(feat)}
                         onMouseEnter={(e) => { setHoveredFeat(feat); placePreview(previewAnchor(e.currentTarget)); }}
                         onMouseLeave={leaveHover(() => setHoveredFeat(null))}
@@ -2217,6 +2235,7 @@ const CardLibrary = () => {
                           </div>
                         </div>
                       </button>
+                      </LibraryBookmark>
                     ))}
                   </Fragment>
                 ))}
@@ -2241,7 +2260,8 @@ const CardLibrary = () => {
           {viewMode === 'grid' ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-8">
               {backgrounds.map((bg) => (
-                <div key={bg.id} className="flex justify-center">
+                <div key={bg.id} className="relative flex justify-center">
+                  <LibraryBookmark id={bg.id} name={bg.name} />
                   <BackgroundPreview background={bg} onClick={() => handleBackgroundClick(bg)} />
                 </div>
               ))}
@@ -2250,8 +2270,8 @@ const CardLibrary = () => {
             <div className="relative">
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
                 {backgrounds.map((bg) => (
+                  <LibraryBookmark key={bg.id} id={bg.id} name={bg.name}>
                   <button
-                    key={bg.id}
                     onClick={() => handleBackgroundClick(bg)}
                     onMouseEnter={(e) => { setHoveredBackground(bg); placePreview(previewAnchor(e.currentTarget)); }}
                     onMouseLeave={leaveHover(() => setHoveredBackground(null))}
@@ -2268,6 +2288,7 @@ const CardLibrary = () => {
                       </div>
                     </div>
                   </button>
+                  </LibraryBookmark>
                 ))}
               </div>
               {hoveredBackground && (
@@ -2303,7 +2324,8 @@ const CardLibrary = () => {
           {viewMode === 'grid' ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-8">
               {mainRaces.map((race) => (
-                <div key={race.id} className="flex justify-center">
+                <div key={race.id} className="relative flex justify-center">
+                  <LibraryBookmark id={race.id} name={race.name} />
                   <RacePreview race={race} onClick={() => handleRaceClick(race)} />
                 </div>
               ))}
@@ -2313,7 +2335,8 @@ const CardLibrary = () => {
                 </div>
               )}
               {subraceRaces.map((race) => (
-                <div key={race.id} className="flex justify-center">
+                <div key={race.id} className="relative flex justify-center">
+                  <LibraryBookmark id={race.id} name={race.name} />
                   <RacePreview
                     race={race}
                     parentRaceName={race.parent_race_id ? raceParentById.get(race.parent_race_id)?.name : undefined}
@@ -2326,8 +2349,8 @@ const CardLibrary = () => {
             <div className="relative">
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
                 {mainRaces.map((race) => (
+                  <LibraryBookmark key={race.id} id={race.id} name={race.name}>
                   <button
-                    key={race.id}
                     onClick={() => handleRaceClick(race)}
                     onMouseEnter={(e) => { setHoveredRace(race); placePreview(previewAnchor(e.currentTarget)); }}
                     onMouseLeave={leaveHover(() => setHoveredRace(null))}
@@ -2344,6 +2367,7 @@ const CardLibrary = () => {
                       </div>
                     </div>
                   </button>
+                  </LibraryBookmark>
                 ))}
                 {mainRaces.length > 0 && subraceRaces.length > 0 && (
                   <div className="col-span-full border-t border-[#8a7320]/40 my-3 pt-4 pb-1">
@@ -2351,8 +2375,8 @@ const CardLibrary = () => {
                   </div>
                 )}
                 {subraceRaces.map((race) => (
+                  <LibraryBookmark key={race.id} id={race.id} name={race.name}>
                   <button
-                    key={race.id}
                     onClick={() => handleRaceClick(race)}
                     onMouseEnter={(e) => { setHoveredRace(race); placePreview(previewAnchor(e.currentTarget)); }}
                     onMouseLeave={leaveHover(() => setHoveredRace(null))}
@@ -2369,6 +2393,7 @@ const CardLibrary = () => {
                       </div>
                     </div>
                   </button>
+                  </LibraryBookmark>
                 ))}
               </div>
               {hoveredRace && (
@@ -2391,7 +2416,8 @@ const CardLibrary = () => {
           {viewMode === 'grid' ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-8">
               {mainClasses.map((characterClass) => (
-                <div key={characterClass.id} className="flex justify-center">
+                <div key={characterClass.id} className="relative flex justify-center">
+                  <LibraryBookmark id={characterClass.id} name={characterClass.name} />
                   <ClassPreview characterClass={characterClass} onClick={() => handleClassClick(characterClass)} />
                 </div>
               ))}
@@ -2401,7 +2427,8 @@ const CardLibrary = () => {
                 </div>
               )}
               {subclassClasses.map((characterClass) => (
-                <div key={characterClass.id} className="flex justify-center">
+                <div key={characterClass.id} className="relative flex justify-center">
+                  <LibraryBookmark id={characterClass.id} name={characterClass.name} />
                   <ClassPreview characterClass={characterClass} onClick={() => handleClassClick(characterClass)} />
                 </div>
               ))}
@@ -2410,8 +2437,8 @@ const CardLibrary = () => {
             <div className="relative">
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
                 {mainClasses.map((characterClass) => (
+                  <LibraryBookmark key={characterClass.id} id={characterClass.id} name={characterClass.name}>
                   <button
-                    key={characterClass.id}
                     onClick={() => handleClassClick(characterClass)}
                     onMouseEnter={(e) => { setHoveredClass(characterClass); placePreview(previewAnchor(e.currentTarget)); }}
                     onMouseLeave={leaveHover(() => setHoveredClass(null))}
@@ -2435,6 +2462,7 @@ const CardLibrary = () => {
                       </div>
                     </div>
                   </button>
+                  </LibraryBookmark>
                 ))}
                 {mainClasses.length > 0 && subclassClasses.length > 0 && (
                   <div className="col-span-full border-t border-[#8a7320]/40 my-3 pt-4 pb-1">
@@ -2442,8 +2470,8 @@ const CardLibrary = () => {
                   </div>
                 )}
                 {subclassClasses.map((characterClass) => (
+                  <LibraryBookmark key={characterClass.id} id={characterClass.id} name={characterClass.name}>
                   <button
-                    key={characterClass.id}
                     onClick={() => handleClassClick(characterClass)}
                     onMouseEnter={(e) => { setHoveredClass(characterClass); placePreview(previewAnchor(e.currentTarget)); }}
                     onMouseLeave={leaveHover(() => setHoveredClass(null))}
@@ -2467,6 +2495,7 @@ const CardLibrary = () => {
                       </div>
                     </div>
                   </button>
+                  </LibraryBookmark>
                 ))}
               </div>
               {hoveredClass && (
@@ -2573,6 +2602,7 @@ const CardLibrary = () => {
         onClose={() => { setIsVariableModalOpen(false); setSelectedVariable(null); }}
         onDelete={handleDeleteVariable}
       />
+      </LibraryWorkspace>
       </div>
     </div>
   );

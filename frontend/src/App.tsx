@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import ErrorBoundary from './components/ErrorBoundary';
 import AudioDirector from './audio/AudioDirector';
@@ -11,13 +11,14 @@ import { PinModeProvider } from './hooks/usePinMode';
 import { EntityDetailProvider } from './components/EntityDetailProvider';
 import { CharacterFormulaRoot } from './contexts/CharacterFormulaContext';
 import Layout from './components/Layout';
+import { QuickSearch } from './components/navigation/QuickSearch';
 import AuthenticatedSectionGate from './components/AuthenticatedSectionGate';
 import ProtectedRoute from './components/ProtectedRoute';
 import ContentEditorGate from './components/ContentEditorGate';
 import NotFound from './pages/NotFound';
 import MobileSuggestion from './mobile/MobileSuggestion';
 import CharacterV3AccessNotice from './components/CharacterV3AccessNotice';
-import { campaignsEnabled } from './campaigns/availability';
+import { campaignsEnabled, discoverCampaigns } from './campaigns/availability';
 
 // Ленивая загрузка страниц (code-splitting по роутам) — уменьшает основной чанк.
 const Settings = lazy(() => import('./pages/Settings'));
@@ -180,7 +181,7 @@ function AppContent() {
         <Route path="/handouts/:id" element={<Layout><HandoutBuilder /></Layout>} />
         {campaignsEnabled() && <>
           <Route path="/campaigns" element={<Layout workspace><CampaignsPage /></Layout>} />
-          <Route path="/campaigns/share/:token" element={<Layout workspace><CampaignsPage /></Layout>} />
+          <Route path="/campaigns/share/:token?" element={<Layout workspace><CampaignsPage /></Layout>} />
           <Route path="/campaigns/:campaignId" element={<ProtectedRoute><Layout workspace><CampaignsPage /></Layout></ProtectedRoute>} />
         </>}
         <Route path="/encounters" element={
@@ -481,10 +482,18 @@ function AppContent() {
 
 function App() {
   const {pathname} = useLocation();
+  const [discovered, setDiscovered] = useState(() => document.documentElement.dataset.campaigns !== 'detect');
+  useEffect(() => {
+    if (discovered || isRulesLabPath(pathname)) return;
+    let active = true;
+    void discoverCampaigns().then(() => { if (active) setDiscovered(true); });
+    return () => {active = false;};
+  }, [discovered, pathname]);
   if (isRulesLabPath(pathname)) return <AppContent/>;
+  if (!discovered && /^\/campaigns(?:\/|$)/.test(pathname)) return <main role="status">Открываем кампанию…</main>;
   // Keep one director mounted across the normal and paper-sheet branches.
   // The isolated rules lab still unmounts it and stops any previous theme.
-  return <AuthProvider><AudioDirector/><AppContent/></AuthProvider>;
+  return <AuthProvider><AudioDirector/><QuickSearch/><AppContent/></AuthProvider>;
 }
 
 export default App;
