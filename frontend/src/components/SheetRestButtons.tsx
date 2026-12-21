@@ -418,12 +418,14 @@ export default function SheetRestButtons({
   // набор карточек предметов меняется; buildResourceRuntimePatch остаётся
   // идемпотентным и не пишет состояние, если все пулы уже актуальны.
   useEffect(() => {
-    if (!autoSyncResources) return;
+    // A linked sheet's revision may already be pinned by an offer on the
+    // board. Loading item/action declarations must never write to that sheet.
+    if (!autoSyncResources || character.current_encounter_id) return;
     const signature = `${character.id}:${itemResourceSignature}:${grantedActionResourceSignature}`;
     if (syncAttemptedFor.current === signature) return;
     syncAttemptedFor.current = signature;
     syncResources();
-  }, [autoSyncResources, character.id, itemResourceSignature, grantedActionResourceSignature, syncResources]);
+  }, [autoSyncResources, character.id, character.current_encounter_id, itemResourceSignature, grantedActionResourceSignature, syncResources]);
 
 
   const resolveTurnReaction = async (state: RuntimeState, offer: ReactionOffer) => {

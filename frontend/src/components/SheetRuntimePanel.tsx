@@ -188,6 +188,8 @@ export default function SheetRuntimePanel({ character, assembled, ruleState, onU
   }, [character, ctx, assembled, encounterApply, onUpdated, ruleState.maxHP, ruleState.freeuseSpells, itemCards, grantedActions]);
 
   useEffect(() => {
+    // Mounting a linked sheet is read-only, including during reconnect.
+    if (character.current_encounter_id) return;
     if (syncAttempted.current || (!resourcesNeedSync(character) && !hpNeedsSync(character, ruleState.maxHP))) return;
     syncAttempted.current = true;
     syncResources();

@@ -49,6 +49,25 @@ function reviewedFixture(t,{completedRestore=false,detailed=false,rerun=false,pr
  const root=mkdtempSync(path.join(tmpdir(),'baseline-reviewed-'));t.after(()=>{assert.equal(path.dirname(root),path.resolve(tmpdir()));assert.ok(path.basename(root).startsWith('baseline-reviewed-'));rmSync(root,{recursive:true,force:true});});const directory=path.join(root,'infra','reviewed-deployment-refusals');mkdirSync(directory,{recursive:true});const file=path.join(directory,`9-${proof.failed.attempt}.json`);writeFileSync(file,JSON.stringify(proof));
  return {...f,proof,file,select:()=>selectLatestDeployedRun(f.get,{repository,now,controlRoot:root})};
 }
+test('a rehearsal and a later pre-capture refusal retain the same deployed baseline',async t=>{
+ const f=reviewedFixture(t,{detailed:true});
+ const earlier=f.proof;
+ earlier.schemaVersion=3;earlier.failed.event='workflow_dispatch';
+ earlier.rehearsalFailure.stage='writer-compatibility';
+ earlier.rehearsalFailure.completedChecks=['snapshot','migrations','full-candidate-health','image-contract','historical-inventory','historical-replay','pending-decision','duplicate-command'];
+ writeFileSync(f.file,JSON.stringify(earlier));
+ const later=structuredClone(earlier);
+ Object.assign(later.failed,{id:10,event:'workflow_run',completedAt:at(10,60000)});
+ later.observedAt=at(10,120000);later.kind='reviewed-followon-pre-capture-refusal-audit';
+ later.phaseHashes=earlier.phaseHashes.slice(0,4);
+ for(const k of ['rehearsalHash','rehearsalRunId','rehearsalCompletedAt','rehearsalFailure'])delete later[k];
+ const file=path.join(path.dirname(f.file),'10-1.json');
+ writeFileSync(file,JSON.stringify(later));
+ f.runs.unshift(run(10,{conclusion:'failure'}));f.jobs.set(10,[job(10,'failure')]);
+ const selected=await f.select();
+ assert.equal(selected.id,8);assert.deepEqual(selected.reviewedRefusals,[later,earlier]);
+ later.baseline.id=7;writeFileSync(file,JSON.stringify(later));await assert.rejects(f.select());
+});
 test('individually reviewed rehearsal refusal retains genuine predecessor and never becomes a successful baseline',async t=>{
  const f=reviewedFixture(t),selected=await f.select();assert.equal(selected.id,8);assert.deepEqual(selected.reviewedRefusals,[f.proof]);assert.ok(!f.requested.some(r=>r.startsWith('actions/runs/9/artifacts')));
 });

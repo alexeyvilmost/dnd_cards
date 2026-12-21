@@ -3,6 +3,25 @@ import test from'node:test';import assert from'node:assert/strict';import {readF
 import {validateReviewedDeploymentRefusal,loadReviewedDeploymentRefusal,assertReviewedRefusalRun,assertReviewedRefusalBaseline,reviewedRefusalPhaseScripts,isCompletedRestoreRefusal,isPreCaptureRefusal,preCaptureRefusalKind,assertReviewedRehearsalRefusal}from'./reviewed-deployment-refusal.mjs';
 import {assertReviewedRefusalObservation,assertHostReviewedDeploymentRefusal,snapshotRefusalOperations}from'./reviewed-deployment-refusal-host.mjs';
 import {evidenceHash,compositionFingerprint,candidateRehearsalStages}from'./validate-manifest.mjs';import {uiFixture}from'./ui-release-unit-fixture.mjs';
+import {isArchivedCatalogRefusal}from'./reviewed-deployment-refusal.mjs';
+test('only the exact historical catalog observation is pinned, and stale checksums remain undeployable',()=>{
+ const load=id=>loadReviewedDeploymentRefusal({id,attempt:1,repository:'alexeyvilmost/dnd_cards'});
+ const old=load(50786083623),next=load(50806393295);
+ assert.deepEqual(old.baseline,next.baseline);
+ assert.equal(isArchivedCatalogRefusal(old),true);
+ assert.equal(isArchivedCatalogRefusal(next),false);
+ for(const change of [
+  x=>x.failed.controlCommit=next.failed.controlCommit,
+  x=>x.failed.attempt++,
+  x=>x.candidateManifestHash=next.candidateManifestHash,
+  x=>x.transferHash=next.transferHash,
+  x=>x.rehearsalHash=next.transferHash,
+  x=>x.baseline.activeHash=next.transferHash,
+ ]){const p=structuredClone(old);change(p);assert.throws(()=>isArchivedCatalogRefusal(p));}
+ const manifest=structuredClone(uiFixture().planning.input.previousManifest);
+ manifest.migrationSet.push({id:'309_catalog_versions',checksum:'sha256:a8636a48c935fb7d3225ac267e87e5335eb81ec00f22d7a3604ce6f234b6732a'});
+ assert.throws(()=>compositionFingerprint(manifest),/Exact reviewed catalog migration identity required/);
+});
 const original=JSON.parse(readFileSync(new URL('../../infra/reviewed-deployment-refusals/37405297914-1.json',import.meta.url),'utf8'));
 const observation=p=>({...structuredClone(p),activeHash:p.baseline.activeHash,cleanupComplete:true});
 function preCaptureFixture(){const p=structuredClone(original);p.schemaVersion=3;p.kind=preCaptureRefusalKind;p.failed.event='workflow_dispatch';for(const key of ['rehearsalHash','rehearsalRunId','rehearsalCompletedAt'])delete p[key];p.phaseHashes=p.phaseHashes.slice(0,4);return p;}

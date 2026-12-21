@@ -5,6 +5,8 @@ import path from'node:path';import {fileURLToPath}from'node:url';import {createH
 import {evidenceHash}from'./validate-manifest.mjs';import {validateHostPacket}from'./ssh-host-release.mjs';import {observeUIHost,localDockerRead}from'./ui-host-observation.mjs';
 import {validateReviewedDeploymentRefusal,loadReviewedDeploymentRefusal,reviewedRefusalPhaseScripts,isCompletedRestoreRefusal,isPreCaptureRefusal,isCaptureOnlyRefusal,isDetailedRehearsalRefusal,assertReviewedRehearsalRefusal}from'./reviewed-deployment-refusal.mjs';
 import {observeCompletedRestoreRefusal}from'./completed-restore-refusal.mjs';
+import {isArchivedCatalogRefusal}from'./reviewed-deployment-refusal.mjs';
+import {assertHostAttemptDirectory}from'./ssh-host-release.mjs';
 import {pairedReleaseId,exactRefusalPair,inspectEpoch,requireStableEpoch} from './paired-runtime-reattestation.mjs';
 const hash=b=>'sha256:'+createHash('sha256').update(b).digest('hex');
 function bytes(file){assert.equal(realpathSync(file),path.resolve(file));const s=lstatSync(file);assert.ok(s.isFile()&&!s.isSymbolicLink()&&s.size<=32*1024*1024);if(process.platform!=='win32')assert.equal(s.mode&0o077,0);return readFileSync(file);}
@@ -61,6 +63,19 @@ export function observeCaptureOnlyRefusal({config,old,active,actual,proof}){
 function assertValidatorAbsent(directory){
  assert.equal(process.platform,'linux');for(const id of readdirSync('/proc').filter(n=>/^[1-9]\d*$/.test(n))){let b;try{b=readFileSync('/proc/'+id+'/cmdline');}catch(e){if(['ENOENT','ESRCH'].includes(e.code))continue;throw e;}assert.ok(b.length<1024*1024&&!b.toString().split('\0').some(s=>s.includes(directory)),'Prior host attempt still running');}
 }
+// Read historical evidence only. Never return an archived packet as a
+// deployable candidate or execute code from the failed attempt.
+function readPriorAttempt(directory,proof){
+ const buffer=bytes(path.join(directory,'transfer.json'));
+ assert.equal(hash(buffer),proof.transferHash);
+ const packet=JSON.parse(buffer);
+ if(isArchivedCatalogRefusal(proof)){
+  assertHostAttemptDirectory(packet.request,directory);
+  assert.equal(packet.request.sourceCommit,proof.failed.controlCommit);
+  assert.equal(evidenceHash(JSON.parse(packet.files['manifest.json'].text)),proof.candidateManifestHash);
+ }else validateHostPacket(packet,directory);
+ return packet;
+}
 export async function assertHostReviewedDeploymentRefusal({directory,underLock=false,command=localDockerRead,observe=observeUIHost,get}){
  const packet=read(path.join(directory,'transfer.json')),request=validateHostPacket(packet,directory),control=path.join(directory,'control');
  const candidate=JSON.parse(packet.files['candidate.json'].text),root=path.join(control,'infra','reviewed-deployment-refusals');
@@ -78,7 +93,7 @@ export async function assertHostReviewedDeploymentRefusal({directory,underLock=f
  const start=pair?inspectEpoch({config,active,pair,actual,command}):null;
  for(const proof of proofs){
   assert.equal(evidenceHash(active.manifest),proof.baseline.manifestHash);assert.equal(evidenceHash(active),proof.baseline.activeHash);
-  const old=path.join(request.attemptRoot,`deploy-${proof.failed.id}-${proof.failed.attempt}`),previous=read(path.join(old,'transfer.json')),oldRequest=validateHostPacket(previous,old);
+  const old=path.join(request.attemptRoot,`deploy-${proof.failed.id}-${proof.failed.attempt}`),previous=readPriorAttempt(old,proof),oldRequest=previous.request;
   assert.equal(oldRequest.mode,'apply');assert.equal(oldRequest.repository,proof.repository);assert.equal(oldRequest.controlCommit,proof.failed.controlCommit);assert.equal(String(oldRequest.runId),String(proof.failed.id));assert.equal(Number(oldRequest.attempt),proof.failed.attempt);assert.equal(oldRequest.eventName,proof.failed.event??'workflow_dispatch');
   const oldCandidate=JSON.parse(previous.files['candidate.json'].text);assert.equal(oldRequest.sourceCommit,oldCandidate.manifest.releaseCommit);assert.equal(evidenceHash(oldCandidate.manifest),proof.candidateManifestHash);assert.equal(oldCandidate.manifest.releaseId,proof.failedReleaseId);
   const scripts=reviewedRefusalPhaseScripts(proof);assert.deepEqual(readdirSync(old).filter(n=>n.startsWith('phase-')).sort(),proof.phaseHashes.map(r=>r.file));for(const[i,row]of proof.phaseHashes.entries())assert.deepEqual(read(path.join(old,row.file)),{script:scripts[i],status:'started'});

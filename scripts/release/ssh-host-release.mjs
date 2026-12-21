@@ -22,9 +22,12 @@ export function validateTransferredCandidate(packet){
 }
 export function validateHostPacket(packet,directory){
   const request=validateTransferredCandidate(packet);
+  assertHostAttemptDirectory(request,directory);
+  return request;
+}
+export function assertHostAttemptDirectory(request,directory){
   if(path.resolve(directory)!==attemptDirectory(request)||realpathSync(directory)!==path.resolve(directory)
     ||lstatSync(directory).isSymbolicLink()||(lstatSync(directory).mode&0o077)!==0)throw Error('Private exact attempt directory required');
-  return request;
 }
 export async function runHostRelease({directory,token,run=execute}){
   const packet=read(path.join(directory,'transfer.json')),request=validateHostPacket(packet,directory);

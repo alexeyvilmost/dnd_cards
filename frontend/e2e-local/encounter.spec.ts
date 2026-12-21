@@ -172,6 +172,15 @@ for (const [name, reply] of [
         await member.request('POST', path + '/join', { invite_token: token });
         await member.request('POST', path + '/commands', { command_id: randomUUID(), expected_seq, add: [{ actorId: hero.id, characterId: hero.id }] });
       }
+      // Start before either sheet mounts. Loading resources or reconnecting
+      // must not write even when a pending action is already on the board.
+      const before = await left.request('GET', '/characters-v3/' + caster.id);
+      const beforeTarget = await right.request('GET', '/characters-v3/' + ally.id);
+      const runtimePatches: string[] = [];
+      for (const view of [source, target]) view.on('request', request => {
+        const path = new URL(request.url()).pathname;
+        if (request.method() === 'PATCH' && path.endsWith('/runtime')) runtimePatches.push(path);
+      });
       await Promise.all([signIn(source, left), signIn(target, right), signIn(page, api)]);
       await Promise.all([source.goto('/characters-v3/' + caster.id), target.goto('/characters-v3/' + ally.id), page.goto('/encounter/' + room.id)]);
       const selectedAction = source.getByRole('button', { name, exact: true }).first();
@@ -179,8 +188,6 @@ for (const [name, reply] of [
       await selectedAction.click();
       const picker = source.getByRole('dialog').filter({ hasText: 'Выберите цель на доске' });
       await picker.getByRole('button', { name: new RegExp(ally.name) }).first().click();
-      const before = await left.request('GET', '/characters-v3/' + caster.id);
-      const beforeTarget = await right.request('GET', '/characters-v3/' + ally.id);
       const request = source.waitForResponse(r => r.url().endsWith(path + '/commands') && r.request().method() === 'POST');
       await picker.getByRole('button', { name: 'Применить' }).click();
       const sent = await request;
@@ -190,6 +197,7 @@ for (const [name, reply] of [
       await expect(accept).toBeVisible();
       await target.reload();
       await expect(accept).toBeVisible();
+      expect(runtimePatches).toEqual([]);
       expect((await left.request('GET', '/characters-v3/' + caster.id)).runtime_revision).toBe(before.runtime_revision);
       expect((await right.request('GET', '/characters-v3/' + ally.id)).runtime_revision).toBe(beforeTarget.runtime_revision);
       const confirmation = target.waitForResponse(r => r.url().endsWith(path + '/commands') && r.request().method() === 'POST');
@@ -211,6 +219,7 @@ for (const [name, reply] of [
       } else expect(afterTarget.current_hp).toBeLessThanOrEqual(beforeTarget.current_hp);
       await page.getByRole('button', { name: /Журнал боя/ }).click();
       await expect(page.getByText(new RegExp(name))).toHaveCount(1);
+      expect(runtimePatches).toEqual([]);
       errors.forEach(check => check());
     } finally { await a.close(); await b.close(); }
   });

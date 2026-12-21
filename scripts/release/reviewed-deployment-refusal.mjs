@@ -48,6 +48,15 @@ function validateRehearsalFailure(failure){
  for(const key of ['inputHash','captureHash'])assert.match(failure[key],hash);
  assert.ok(Number.isSafeInteger(failure.cleanupResourceCount)&&failure.cleanupResourceCount>=0&&failure.cleanupResourceCount<=256);
 }
+// This exact refusal predates the transactional version-ID fix in 309/310.
+// The proof commits to every transfer byte and both manifest identities.
+// Only its historical observation uses the original composition fingerprint.
+// The deployment and writer gates must still reject the old checksums.
+export function isArchivedCatalogRefusal(proof){
+ if(proof.failed?.id!==50786083623)return false;
+ assert.equal(evidenceHash(proof),'sha256:c7335c1dfca6c7fdfdc0ed4784ca8471f4b703c87b3c915db36bdf167ed4fc8c');
+ return true;
+}
 export function assertReviewedRehearsalRefusal(proof,{candidate,input,capture,report,inputHash,captureHash}){
  validateReviewedDeploymentRefusal(proof);assert.ok(isDetailedRehearsalRefusal(proof));
  assert.equal(inputHash,proof.rehearsalFailure.inputHash);assert.equal(captureHash,proof.rehearsalFailure.captureHash);
@@ -57,7 +66,10 @@ export function assertReviewedRehearsalRefusal(proof,{candidate,input,capture,re
  assert.equal(capture.schemaVersion,1);assert.equal(capture.kind,'candidate-capture');assert.equal(capture.status,'captured');assert.equal(capture.activeHash,proof.baseline.activeHash);assert.equal(capture.releaseManifestHash,proof.baseline.manifestHash);assert.equal(capture.createdAt,input.backup.createdAt);
  assert.equal(report.schemaVersion,1);assert.equal(report.kind,'candidate-rehearsal');assert.equal(report.execution,'docker');assert.equal(report.status,'failed');assert.equal(report.failure,'candidate-rehearsal-failed');
  for(const key of ['candidateHash','activeHash','backupHash'])assert.equal(report[key],input[key]);
- assert.equal(report.compositionFingerprint,compositionFingerprint(candidate.manifest));assert.equal(input.compositionFingerprint,report.compositionFingerprint);
+ const fingerprint=isArchivedCatalogRefusal(proof)
+  ?'sha256:374864ca44b0773c01bcd63420ad29bb8ee3f2dfc00715bc01e6d6e639e53c8f'
+  :compositionFingerprint(candidate.manifest);
+ assert.equal(report.compositionFingerprint,fingerprint);assert.equal(input.compositionFingerprint,report.compositionFingerprint);
  assert.equal(report.releaseId,proof.failedReleaseId);assert.equal(report.runId,proof.rehearsalRunId);assert.equal(report.completedAt,proof.rehearsalCompletedAt);
  assert.ok(date(report.startedAt)&&Date.parse(report.startedAt)<=Date.parse(report.completedAt)&&Date.parse(capture.createdAt)<=Date.parse(report.startedAt));
  const stage=proof.rehearsalFailure.stage,index=rehearsalStages(candidate.manifest).indexOf(stage);assert.ok(index>=0||stage==='start');

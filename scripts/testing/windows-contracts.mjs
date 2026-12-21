@@ -30,7 +30,7 @@ async function contractArchive(files) {
   sources.push('infra/release-manifest.schema.json', 'backend/migrations/data/retire-legacy-characters-302.sql');
   if (files.includes('scripts/release/reviewed-deployment-refusal.test.mjs')) {
     sources.push('scripts/release/candidate-rehearsal.mjs', 'scripts/release/backup-manifest.mjs');
-    for (const id of ['37405297914','37414694346','37420370284','37428679118','37481467119']) {
+    for (const id of ['37405297914','37414694346','37420370284','37428679118','37481467119','50786083623','50806393295']) {
       sources.push(`infra/reviewed-deployment-refusals/${id}-1.json`);
     }
   }
