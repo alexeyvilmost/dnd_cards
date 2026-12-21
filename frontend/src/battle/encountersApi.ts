@@ -4,10 +4,22 @@ import { newRequestId, safeRequestId } from '../api/requestId';
 import { readPersistedAuthToken, signalUnauthorized } from '../api/authSession';
 import type { PatchCharacterRuntimeRequest } from '../character/api';
 import type { ForgeCharacter } from '../character/types';
-import type { Encounter, EncounterState, Combatant, EncounterEvent, BattleLogEntry } from './encounterTypes';
+import type { Encounter, EncounterState, Combatant, EncounterEvent, BattleLogEntry, EncounterRelation } from './encounterTypes';
 
 export interface ApplyOp {
   command_id?: string;
+  interaction?: {
+    kind: 'offer';
+    offer: {
+      source: string;
+      target: string;
+      expected_runtime_revision: number;
+      action_id: string;
+      spell_option_id?: string;
+      relation: EncounterRelation;
+      choices?: Record<string, string[]>;
+    };
+  } | { kind: 'accept' | 'cancel' | 'decline'; id: string };
   sheet?: {
     character_id: string;
     patch: Omit<PatchCharacterRuntimeRequest, 'current_hp' | 'active_effects'> & { expected_runtime_revision: number };
@@ -228,6 +240,7 @@ export const encountersApi = {
       throw new RangeError('expectedSeq must be a non-negative safe integer');
     }
     const keyed = op.command_id !== undefined || Boolean(('decision' in op && op.decision) || ('sheet' in op && op.sheet)
+      || ('interaction' in op && op.interaction)
       || ('revoke_user_id' in op && op.revoke_user_id) || ('assign_creature' in op && op.assign_creature));
     if (keyed && !isEncounterCreationId(op.command_id)) throw new RangeError('Отсутствует номер команды боя');
     const r = await apiClient.post<EncounterApplyResult>(`/api/encounters/${id}/${keyed ? 'commands' : 'apply'}`, {

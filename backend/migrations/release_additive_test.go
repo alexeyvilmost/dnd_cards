@@ -27,6 +27,9 @@ func releaseFixtureOn(t *testing.T, db *sql.DB) (*sql.DB, ReleaseMigrationReques
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err = db.Exec(versionSourceStubs); err != nil {
+		t.Fatal(err)
+	}
 	request := ReleaseMigrationRequest{SchemaVersion: 1, ReleaseID: "owned-additive-test", Target: []MigrationIdentity{}, ExpectedCurrent: []MigrationIdentity{}}
 	allowed := map[string]string{}
 	for _, row := range AdditiveMigrationIdentities() {

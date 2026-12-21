@@ -18,7 +18,7 @@ test('a different PostgreSQL endpoint or a missing runner marker cannot receive 
 });
 
 test('each reviewed spell has a unique key, two distinct full hashes and only targeted edits', () => {
-  const rows = JSON.parse(readFileSync(new URL('./scenario-spells-repair.json', import.meta.url), 'utf8'));
+  const rows = JSON.parse(readFileSync(new URL('../../backend/migrations/data/scenario-spells-repair.json', import.meta.url), 'utf8'));
   assert.equal(rows.length, 8);
   assert.equal(new Set(rows.map(r => r.id)).size, rows.length);
   assert.equal(new Set(rows.map(r => r.card_number)).size, rows.length);

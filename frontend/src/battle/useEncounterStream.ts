@@ -162,7 +162,9 @@ export function useEncounterStream(id: string | undefined) {
           setSnapshot((prev) => prev && { ...prev, seq: result.seq, state: normalizeState(result.state) });
         }
         const committed = result.committed_seq ?? result.seq;
-        if (committed === session.journalSeq + 1) appendEvent(session, { ...op, seq: committed });
+        // The worker writes the outcome only after target consent. Never
+        // advance past that server-authored entry with an empty client log.
+        if (!op.interaction && committed === session.journalSeq + 1) appendEvent(session, { ...op, seq: committed });
         return result;
       } catch (reason) {
         if (sessionRef.current === session && (isEncounterConflict(reason) || isUnconfirmedCommand(reason)

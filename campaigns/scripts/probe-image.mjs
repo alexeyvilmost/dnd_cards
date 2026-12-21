@@ -11,7 +11,7 @@ async function probe(url,enable) {
   const result=await response.json();
   assert.equal(result.service,'campaigns');
   assert.equal(result.status,'ok');
-  assert.equal(result.schema,3);
+  assert.equal(result.schema,4);
   assert.equal(result.database,'ok');
   assert.equal(result.enabled,enable);
   assert.equal((await request('campaigns')).status,401);

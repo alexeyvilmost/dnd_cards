@@ -76,7 +76,7 @@ function fixture(t) {
       const state = containers.get(sub);
       assert.equal(state.State.Running, true);
       const rejected = f.rejectProbe === state.Config.Labels[role] && f.rejectId === state.Config.Labels['ru.bagofholding.campaigns.run'];
-      return JSON.stringify({ status: 'ok', http: 200, service: 'campaigns', schema: 3, database: 'ok',
+      return JSON.stringify({ status: 'ok', http: 200, service: 'campaigns', schema: state.Config.Labels['ru.bagofholding.campaigns.run'] === f.legacyRun ? 3 : 4, database: 'ok',
         enabled: state.Config.Env.includes('CAMPAIGNS_ENABLED=1'), anonymous: rejected ? 200 : 401 });
     }
     if (cmd === 'run') {
@@ -158,6 +158,19 @@ test('bootstrap, verify, idempotent retry and upgrades retain each live director
   assert.equal(f.containers.size, 3);
   assert.deepEqual(readFileSync(f.main), original);
   assert.equal(existsSync(join(f.root, 'deploy.lock')), false);
+});
+
+test('the installed v3 service is checked against its receipt before the v4 upgrade', async t => {
+  const f = fixture(t);
+  await f.invoke();
+  const prior = parse(f.active);
+  prior.probe.schema = 3;
+  f.legacyRun = prior.deploymentId;
+  for (const file of [f.active,join(f.history('1'),'receipt.json')]) writeFileSync(file, JSON.stringify(prior));
+  const result = await f.invoke('2');
+  assert.equal(result.backup.schema, 3);
+  assert.equal(result.rehearsal.schema, 4);
+  assert.equal(result.probe.schema, 4);
 });
 
 test('strict CLI, main release, API, revision, free space and shared lock checks precede any container change', async t => {

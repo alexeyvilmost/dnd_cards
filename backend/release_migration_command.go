@@ -18,7 +18,8 @@ import (
 // Runs before .env, HTTP, image jobs or application constructors. The DSN stays
 // in the one-off container environment; the request contains no credentials.
 func runReleaseMigrationCommand(args []string, input io.Reader, output io.Writer) (bool, error) {
-	if len(args) == 0 || (args[0] != "--apply-catalog-presentation" && args[0] != "--migrate-release" && args[0] != "--inspect-release-migrations" && args[0] != "--inspect-character-retirement" && args[0] != "--execute-character-retirement" && args[0] != "--reconcile-character-retirement") {
+	spellCommand := len(args) > 0 && (args[0] == "--check-scenario-spells" || args[0] == "--apply-scenario-spells")
+	if len(args) == 0 || (!spellCommand && args[0] != "--apply-catalog-presentation" && args[0] != "--migrate-release" && args[0] != "--inspect-release-migrations" && args[0] != "--inspect-character-retirement" && args[0] != "--execute-character-retirement" && args[0] != "--reconcile-character-retirement") {
 		return false, nil
 	}
 	if len(args) != 1 {
@@ -37,7 +38,7 @@ func runReleaseMigrationCommand(args []string, input io.Reader, output io.Writer
 	var execution migrations.ReleaseRetirementExecutionRequest
 	var catalog migrations.CatalogPresentationRequest
 	var decoded any = &request
-	if args[0] == "--apply-catalog-presentation" {
+	if spellCommand || args[0] == "--apply-catalog-presentation" {
 		decoded = &catalog
 	} else if args[0] == "--inspect-character-retirement" {
 		decoded = &retirement
@@ -52,7 +53,7 @@ func runReleaseMigrationCommand(args []string, input io.Reader, output io.Writer
 		return true, errors.New("one bounded migration request required")
 	}
 	releaseID, sourceCommit, fingerprint := request.ReleaseID, request.CandidateSourceCommit, request.CandidateInputFingerprint
-	if args[0] == "--apply-catalog-presentation" {
+	if spellCommand || args[0] == "--apply-catalog-presentation" {
 		releaseID, sourceCommit, fingerprint = catalog.ReleaseID, catalog.CandidateSourceCommit, catalog.CandidateInputFingerprint
 	} else if args[0] == "--inspect-character-retirement" {
 		releaseID, sourceCommit, fingerprint = retirement.ReleaseID, retirement.CandidateSourceCommit, retirement.CandidateInputFingerprint
@@ -75,7 +76,12 @@ func runReleaseMigrationCommand(args []string, input io.Reader, output io.Writer
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	var result any
-	if args[0] == "--apply-catalog-presentation" {
+	if spellCommand {
+		if os.Getenv("RELEASE_ID") != releaseID || os.Getenv("RELEASE_COMMIT") != sourceCommit {
+			return true, errors.New("spell correction must match the installed release")
+		}
+		result, err = migrations.NewMigrator(db).ApplyScenarioSpells(ctx, catalog, args[0] == "--check-scenario-spells")
+	} else if args[0] == "--apply-catalog-presentation" {
 		err = migrations.NewMigrator(db).ApplyCatalogPresentation(ctx, catalog)
 		result = map[string]interface{}{"status": "verified", "manifestHash": migrations.CatalogPresentationManifestHash(), "releaseId": releaseID}
 	} else if args[0] == "--inspect-character-retirement" {

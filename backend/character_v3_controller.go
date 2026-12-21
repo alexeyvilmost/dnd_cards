@@ -1030,6 +1030,12 @@ func (cc *CharacterV3Controller) PatchCharacterRuntime(c *gin.Context) {
 				"roguelike_level_up_not_pending", "сначала завершите мастер повышения уровня", locked.ID,
 			)
 		}
+		if changesLinkedCompanions(locked, req.TurnState) {
+			return &characterRuntimeCommandError{
+				Status: http.StatusConflict, Code: "encounter_summon_conflict",
+				Message: "Призванные существа участвуют в общем бою. Обновите лист и повторите действие в бою.", CharacterID: locked.ID.String(),
+			}
+		}
 		updates, err := prepareLockedRuntimeUpdates(tx, locked, req, roguelikeRun, canManageEntityTags(c))
 		if err != nil {
 			return err

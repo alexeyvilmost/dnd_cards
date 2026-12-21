@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"time"
 )
@@ -21,6 +22,7 @@ type additiveExecer interface {
 // historical Migrator.Run API and historical migration implementations remain.
 //
 //go:embed compact_receipts_298.go frozen_catalogs_299.go image_jobs_300.go character_lifecycle_301.go catalog_presentation_schema_307.sql catalog_presentation_schema_307.go handouts_308.go
+//go:embed catalog_versions_309.go scenario_spells_310.go private_copies_311.go data/scenario-spells-repair.json
 var additiveSources embed.FS
 
 type MigrationIdentity struct {
@@ -64,6 +66,9 @@ func additiveRegistry() []additiveMigration {
 		{"301_character_lifecycle", "character_lifecycle_301.go", addCharacterLifecycle301On},
 		{"307_catalog_presentation", "catalog_presentation_schema_307.sql", addCatalogPresentation307On},
 		{"308_handouts", "handouts_308.go", addHandouts308On},
+		{"309_catalog_versions", "catalog_versions_309.go", addCatalogVersions309On},
+		{"310_scenario_spells", "scenario_spells_310.go", addScenarioSpells310On},
+		{"311_private_copies", "private_copies_311.go", addPrivateCopies311On},
 	}
 }
 func hashBytes(bytes []byte) string {
@@ -83,6 +88,9 @@ func AdditiveMigrationIdentities() []MigrationIdentity {
 				panic(err)
 			}
 			source = append(append(executor, []byte("\n--embedded-ddl--\n")...), source...)
+		}
+		if migration.id == "310_scenario_spells" {
+			source = append(append(source, []byte("\n--reviewed-spells--\n")...), scenarioSpellPlan...)
 		}
 		result = append(result, MigrationIdentity{ID: migration.id, Checksum: hashBytes(source)})
 	}
@@ -191,13 +199,17 @@ func validateReleaseMigrationRequest(request ReleaseMigrationRequest) (map[strin
 			}
 			before[id] = target[id] // A tagged ID-only observation, never an applied checksum.
 		}
-	} else if (request.Kind != "" && request.Kind != "handouts-after-retirement") || len(request.ExpectedCurrentIDs) != 0 || request.BaselineObservationHash != "" {
+	} else if (request.Kind != "" && request.Kind != "handouts-after-retirement" && request.Kind != catalogExpansionKind) || len(request.ExpectedCurrentIDs) != 0 || request.BaselineObservationHash != "" {
 		return nil, nil, errors.New("ambiguous migration baseline format")
 	}
 	if request.Kind == "handouts-after-retirement" {
 		if request.SchemaVersion != 1 || before[retirement302Version] != RetirementMigrationIdentity().Checksum ||
 			!handoutsRetainWriterFormats(before, target) || request.RetirementProofHash != "" && !validIdentityHash(request.RetirementProofHash) {
 			return nil, nil, errors.New("exact installed retirement and only the handouts expansion required")
+		}
+	} else if request.Kind == catalogExpansionKind {
+		if request.SchemaVersion != 1 || !validIdentityHash(request.RetirementProofHash) || !catalogRetainsWriterFormats(before, target) {
+			return nil, nil, errors.New("exact 308 baseline, retained 302 proof and reviewed catalog expansion required")
 		}
 	} else if request.RetirementProofHash != "" {
 		return nil, nil, errors.New("unexpected retirement proof")
@@ -211,7 +223,7 @@ func validateReleaseMigrationRequest(request ReleaseMigrationRequest) (map[strin
 		if registered[id] {
 			continue
 		}
-		if id == retirement302Version && request.Kind == "handouts-after-retirement" {
+		if id == retirement302Version && (request.Kind == "handouts-after-retirement" || request.Kind == catalogExpansionKind) {
 			expectedTargetIDs = append(expectedTargetIDs, id)
 			continue
 		}
@@ -328,8 +340,16 @@ func (m *Migrator) releaseAdditive(ctx context.Context, request ReleaseMigration
 	// This command has no retirement DDL. It must observe the original receipt
 	// and unchanged pre-308 structure, including on retries and rollback checks.
 	var retirementProof string
-	if request.Kind == "handouts-after-retirement" {
-		retirementProof, err = retirementStructureProof(ctx, tx, sortedIdentityIDs(before), nil)
+	if request.Kind == "handouts-after-retirement" || request.Kind == catalogExpansionKind {
+		predecessor := sortedIdentityIDs(before)
+		if request.Kind == catalogExpansionKind {
+			if present["309_catalog_versions"] != present["310_scenario_spells"] || present["309_catalog_versions"] != present["311_private_copies"] {
+				return result, errors.New("partial catalog expansion ledger")
+			}
+			// Bind the original 302 receipt, before the 308 table was added.
+			predecessor = slices.DeleteFunc(predecessor, func(id string) bool { return id == "308_handouts" })
+		}
+		retirementProof, err = retirementStructureProof(ctx, tx, predecessor, nil)
 		if err != nil || request.RetirementProofHash != "" && retirementProof != request.RetirementProofHash {
 			return result, errors.New("installed retirement proof differs from handouts baseline")
 		}
@@ -370,7 +390,7 @@ func (m *Migrator) releaseAdditive(ctx context.Context, request ReleaseMigration
 	if !reflect.DeepEqual(result.ObservedVersions, sortedIdentityIDs(target)) {
 		return result, errors.New("post-migration registry mismatch")
 	}
-	result.RollbackReadersSafe, err = oldReadersSafe(ctx, tx, lifecycleRetainsWriterFormats(before, target) || presentationRetainsWriterFormats(before, target) || handoutsRetainWriterFormats(before, target))
+	result.RollbackReadersSafe, err = oldReadersSafe(ctx, tx, lifecycleRetainsWriterFormats(before, target) || presentationRetainsWriterFormats(before, target) || handoutsRetainWriterFormats(before, target) || catalogRetainsWriterFormats(before, target))
 	if err != nil {
 		return result, err
 	}
@@ -432,6 +452,29 @@ func presentationRetainsWriterFormats(before, target map[string]string) bool {
 
 func handoutsRetainWriterFormats(before, target map[string]string) bool {
 	return exactExpansionRetainsWriterFormats(before, target, "308_handouts")
+}
+
+const catalogExpansionKind = "catalog-after-handouts"
+
+func catalogRetainsWriterFormats(before, target map[string]string) bool {
+	if len(target) != len(before)+3 || before[retirement302Version] != RetirementMigrationIdentity().Checksum ||
+		before["309_catalog_versions"] != "" || before["310_scenario_spells"] != "" || before["311_private_copies"] != "" {
+		return false
+	}
+	for id, digest := range before {
+		if target[id] != digest {
+			return false
+		}
+	}
+	for _, migration := range AdditiveMigrationIdentities() {
+		if target[migration.ID] != migration.Checksum {
+			return false
+		}
+		if migration.ID != "309_catalog_versions" && migration.ID != "310_scenario_spells" && migration.ID != "311_private_copies" && before[migration.ID] != migration.Checksum {
+			return false
+		}
+	}
+	return true
 }
 
 func exactExpansionRetainsWriterFormats(before, target map[string]string, expansion string) bool {

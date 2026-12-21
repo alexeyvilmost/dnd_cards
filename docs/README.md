@@ -5,6 +5,8 @@
 | Изменения в проекте | [Правила репозитория](../AGENTS.md) |
 | Правила игры | [Руководство по механикам](mechanics-guide.md), [контракт механик](data-driven-rules.md), [границы движка](rules-runtime-boundary.md) |
 | Аудит каталога | [Локальная матрица механик и проверка замечаний](mechanics-audit.md) |
+| Изменение каталога | [История версий и восстановление](catalog-versions.md), [проверка механики заклинаний](mechanics-scenarios.md) |
+| Общая доска | [Действия между игроками](encounter-transactions.md), [призванные существа](encounter-summons.md) |
 | Подготовка и проведение игры | [Сессии, раздатки, совместный бой и инвентарь](play-session.md), [забеги в Урвине](urvin-run.md) |
 | Локальная разработка | `node scripts/start-local.mjs` · [подготовка, состояние и остановка](roguelike-local-development.md) |
 | Локальные проверки | [Наборы проверок](testing-suites.md), [одноразовый тестовый стек](../scripts/testing/README.md) |

@@ -65,12 +65,15 @@ func registerPassivePresentationRoutes(api *gin.RouterGroup, auth *AuthService, 
 			c.JSON(404, entityCreateErrorBody{Error: "Пассив не найден.", Code: "not_found", RequestID: c.GetString(requestIDContextKey)})
 			return
 		}
-		result := db.Model(&row).Where("version = ?", request.Version).Updates(map[string]any{
-			"name": strings.TrimSpace(request.Name), "description": request.Description, "image_url": image,
-			"enabled_description": request.EnabledDescription, "disabled_description": request.DisabledDescription, "version": request.Version + 1,
-		})
-		if result.Error != nil {
-			writeEntityUpdateDatabaseError(c, "пассив", result.Error)
+		var result *gorm.DB
+		if err := catalogChange(c, db, func(tx *gorm.DB) error {
+			result = tx.Model(&row).Where("version = ?", request.Version).Updates(map[string]any{
+				"name": strings.TrimSpace(request.Name), "description": request.Description, "image_url": image,
+				"enabled_description": request.EnabledDescription, "disabled_description": request.DisabledDescription, "version": request.Version + 1,
+			})
+			return result.Error
+		}); err != nil {
+			writeEntityUpdateDatabaseError(c, "пассив", err)
 			return
 		}
 		if result.RowsAffected != 1 {

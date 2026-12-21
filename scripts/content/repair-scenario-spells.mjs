@@ -3,7 +3,7 @@ import {assertTestDsn} from '../testing/guards.mjs';
 
 // Reviewed data, separate from gameplay rules. Hashes are SHA-256 over the
 // UTF-8 bytes of PostgreSQL mechanics::jsonb::text on the catalog snapshot.
-const rows = JSON.parse(readFileSync(new URL('./scenario-spells-repair.json', import.meta.url), 'utf8'));
+const rows = JSON.parse(readFileSync(new URL('../../backend/migrations/data/scenario-spells-repair.json', import.meta.url), 'utf8'));
 
 // Available only in a disposable, runner-owned database. All changes and
 // trigger effects are discarded with that database once the report is built.

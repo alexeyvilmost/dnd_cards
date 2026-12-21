@@ -41,7 +41,7 @@ export async function prepareRoguelikeCombatParticipant(
   character: ForgeCharacter,
   catalog: FrozenCombatCatalog,
   basicActionIds: readonly string[],
-  options: {consumedCatalog?: boolean} = {},
+  options: {consumedCatalog?: boolean; linkedEncounter?: boolean} = {},
 ): Promise<PreparedCombatParticipant> {
   if (catalog.schemaVersion !== 1) throw new Error('Несовместимая версия каталога боя');
   const needs = new Map<string, CombatCatalogNeed>();
@@ -134,7 +134,8 @@ export async function prepareRoguelikeCombatParticipant(
   });
   try {
     const basicActions = await Promise.all(basicActionIds.map(id => get('action', id)));
-    const participant = await sheet.loadSheetCombatParticipant({character: structuredClone(character), basicActions,
+    const load = options.linkedEncounter ? sheet.loadSheetCanonicalParticipant : sheet.loadSheetCombatParticipant;
+    const participant = await load({character: structuredClone(character), basicActions,
       // Candidate cache entries may contain formerly owned cards. Hydration is
       // the canonical source of carried/bound cards; a cache is not inventory.
       cards: new Map((options.consumedCatalog ? [] : catalog.entities.card).map(card => [card.id, card]))});

@@ -255,7 +255,7 @@ function participantActorClosure(world: WorldState, participantId: string): Set<
   while (changed) {
     changed = false;
     for (const actor of Object.values(world.actors)) {
-      const ownerId = actor.familiarState?.ownerActorId;
+      const ownerId = actor.familiarState?.ownerActorId ?? actor.ownedSummon?.ownerActorId;
       const referencedByChain = [...closure].some((ownerActorId) => (
         world.actors[ownerActorId]?.warlockPacts?.chain?.activeFamiliar?.actorId === actor.id
       ));
@@ -634,7 +634,7 @@ export function assertLiveSheetCombatSession(session: SheetCombatSession): void 
   }
 }
 
-export async function createSheetCombatSession(input: {
+interface SheetCombatInput {
   source: SheetCombatParticipantSeed;
   targets: readonly SheetCombatParticipantSeed[];
   /** Ephemeral targets owned by the scene, not by a writable character sheet. */
@@ -643,15 +643,29 @@ export async function createSheetCombatSession(input: {
   sceneMode?: 'exploration' | 'encounter';
   /** Solo combat separately executes additional data-owned capabilities through rules-core. */
   allowAdditionalActorActions?: boolean;
-}): Promise<SheetCombatSession> {
-  const seeds = [input.source, ...input.targets];
-  if (new Set(seeds.map(({ character }) => character.id)).size !== seeds.length) {
-    throw new SheetCombatSessionError('Combat participants must be unique');
-  }
-  if (seeds.some(({ character }) => character.current_encounter_id)) {
+}
+
+export async function createSheetCombatSession(input: SheetCombatInput): Promise<SheetCombatSession> {
+  if ([input.source, ...input.targets].some(({ character }) => character.current_encounter_id)) {
     throw new SheetCombatSessionError(
       'Linked online-encounter characters require encounter authority',
     );
+  }
+  return buildSheetCombatSession(input);
+}
+
+/** Worker adapter for server-locked linked sheets, never a browser request. */
+export function createEncounterCombatSession(source: SheetCombatParticipantSeed, target: SheetCombatParticipantSeed) {
+  if (!source.character.current_encounter_id || source.character.current_encounter_id !== target.character.current_encounter_id) {
+    throw new SheetCombatSessionError('Combat participants must be linked to the same encounter');
+  }
+  return buildSheetCombatSession({ source, targets: [target], sceneMode: 'encounter' });
+}
+
+function buildSheetCombatSession(input: SheetCombatInput): SheetCombatSession {
+  const seeds = [input.source, ...input.targets];
+  if (new Set(seeds.map(({ character }) => character.id)).size !== seeds.length) {
+    throw new SheetCombatSessionError('Combat participants must be unique');
   }
   for (const { character, canonical } of seeds) {
     if (canonical.actorId !== character.id || !canonical.world.actors[character.id]) {

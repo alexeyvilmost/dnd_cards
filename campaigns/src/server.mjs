@@ -6,7 +6,7 @@ import { mkdir, readFile, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { openStore, transaction, unpack } from './store.mjs';
-import { assert, problem, name, icon, content, ID, visibleFiles, publicContent, embeddedIDs, stripSecrets } from './content.mjs';
+import { assert, problem, name, icon, content, ID, visibleFiles, publicContent, embeddedIDs, stripSecrets, fogCells } from './content.mjs';
 import { roll } from './dice.mjs';
 import { mapPreview } from './fog.mjs';
 import { guestSessions } from './guest.mjs';
@@ -20,6 +20,9 @@ const summary = file => {
 };
 const MAX_UPLOAD = 128 * 1024 * 1024;
 const MAX_CAMPAIGN = 2 * 1024 * 1024 * 1024;
+// ':' cannot occur in a valid file ID. A v3 binary cannot interpret this
+// link as an ordinary invitation if the deployment is rolled back.
+const FOG_PREFIX = 'fog:';
 
 export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || './data',
   enabled = process.env.CAMPAIGNS_ENABLED === '1',
@@ -46,7 +49,8 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
     try {
       const { user_version: schema } = db.prepare('PRAGMA user_version').get();
       db.prepare('SELECT id,page_type FROM files LIMIT 1').get();
-      if (schema !== 3) throw new Error('Unexpected schema');
+      db.prepare('SELECT token_hash,map_id,cells FROM share_fog LIMIT 1').get();
+      if (schema !== 4) throw new Error('Unexpected schema');
       res.json({ status: 'ok', service: 'campaigns', schema, database: 'ok', enabled: enabled === true });
     } catch {
       res.status(503).json({ status: 'error', service: 'campaigns', database: 'error' });
@@ -93,7 +97,6 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
     req.campaign = db.prepare('SELECT * FROM campaigns WHERE id=? AND owner=?').get(req.params.cid, req.user);
     assert(req.campaign, 'Кампания не найдена', 404); next();
   }
-  function allFiles(cid) { return db.prepare("SELECT * FROM files WHERE campaign_id=? AND deleted=0 ORDER BY (kind='folder') DESC, name COLLATE NOCASE").all(cid); }
   function fileMetadata(cid) {
     return db.prepare(`SELECT id,campaign_id,parent_id,kind,page_type,name,icon,hidden,mime,size,width,height,revision,created_at,updated_at,
       CASE WHEN page_type='session' THEN json_object('date',json_extract(content,'$.date'),'phase',json_extract(content,'$.phase')) ELSE '{}' END AS content
@@ -194,7 +197,7 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
       assert(!db.prepare('SELECT 1 FROM files WHERE parent_id=? AND deleted=0').get(row.id), 'Сначала переместите или удалите содержимое папки');
       saveVersion(row);
       db.prepare('UPDATE files SET deleted=1,revision=revision+1,updated_at=? WHERE id=?').run(now(), row.id);
-      db.prepare('DELETE FROM shares WHERE file_id=?').run(row.id);
+      revokeFileLinks(req.campaign.id, row.id);
     });
     res.status(204).end();
   });
@@ -207,20 +210,44 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
     const row = db.prepare('SELECT snapshot FROM versions WHERE file_id=? AND revision=?').get(req.params.fid, Number(req.params.revision));
     assert(row, 'Версия не найдена', 404); res.json(JSON.parse(row.snapshot));
   });
-  own.post('/shares', (req, res) => {
-    const fid = req.body.file_id ?? null;
-    assert(fid === null || (typeof fid === 'string' && ID.test(fid)), 'Укажите файл или всю кампанию');
+  function revokeFileLinks(cid, fid) {
+    db.prepare(`DELETE FROM shares WHERE campaign_id=? AND (file_id IN (?,?)
+      OR token_hash IN (SELECT token_hash FROM share_fog WHERE map_id=?))`).run(cid, fid, FOG_PREFIX + fid, fid);
+  }
+  function issueShare(cid, body, personal) {
+    assert(body && typeof body === 'object' && !Array.isArray(body));
+    const fid = body.file_id ?? null;
+    assert((!personal && fid === null) || (typeof fid === 'string' && ID.test(fid)), 'Укажите файл или всю кампанию');
+    let cells;
     if (fid) {
-      const file = fileRow(req.campaign.id, fid);
-      assert(file.kind !== 'folder' && visibleFiles(allFiles(req.campaign.id)).some(row => row.id === fid), 'Скрытые файлы, шаблоны и папки нельзя открыть по отдельной ссылке');
+      const file = fileRow(cid, fid);
+      const visible = new Set(visibleFiles(fileMetadata(cid)).map(row => row.id));
+      assert(file.kind !== 'folder' && visible.has(fid), 'Скрытые файлы, шаблоны и папки нельзя открыть по отдельной ссылке');
+      if (personal) {
+        assert(typeof body.map_id === 'string' && ID.test(body.map_id) && visible.has(body.map_id), 'Укажите открытую карту кампании');
+        const map = fileRow(cid, body.map_id);
+        assert(map.kind === 'map' && (fid === map.id || (file.page_type === 'session' &&
+          unpack(file).content.links.some(link => link.id === map.id && link.role === 'map' && link.shared === true))),
+          'Выберите карту или откройте её игрокам в материалах сессии');
+        assert(map.revision === body.revision, 'Карта изменилась. Обновите карту перед созданием ссылки.', 409);
+        cells = fogCells(body.cells);
+        assert(cells.length > 0, 'Укажите участки, которые нужно скрыть');
+      }
     }
+    if (!personal) assert(!('map_id' in body || 'cells' in body), 'Для персонального тумана нужна отдельная ссылка');
     const token = randomBytes(32).toString('base64url');
-    db.prepare('INSERT INTO shares(token_hash,campaign_id,file_id,created_at) VALUES(?,?,?,?)').run(digest(token), req.campaign.id, fid, now());
-    res.status(201).json({ token, file_id: fid });
-  });
+    const hash = digest(token);
+    db.prepare('INSERT INTO shares(token_hash,campaign_id,file_id,created_at) VALUES(?,?,?,?)').run(hash, cid, personal ? FOG_PREFIX + fid : fid, now());
+    if (personal) db.prepare('INSERT INTO share_fog(token_hash,map_id,cells) VALUES(?,?,?)').run(hash, body.map_id, JSON.stringify(cells));
+    return { token, file_id: fid };
+  }
+  // Deliberately separate path. A previous server returns 404 rather than
+  // accepting the body and creating an unrestricted link.
+  own.post('/shares/fog', (req, res) => res.status(201).json(transaction(db, () => issueShare(req.campaign.id, req.body, true))));
+  own.post('/shares', (req, res) => res.status(201).json(transaction(db, () => issueShare(req.campaign.id, req.body, false))));
   own.delete('/shares', (req, res) => {
     assert(req.body.file_id == null || (typeof req.body.file_id === 'string' && ID.test(req.body.file_id)), 'Укажите файл или всю кампанию');
-    if (req.body.file_id) db.prepare('DELETE FROM shares WHERE campaign_id=? AND file_id=?').run(req.campaign.id, req.body.file_id);
+    if (req.body.file_id) revokeFileLinks(req.campaign.id, req.body.file_id);
     else db.prepare('DELETE FROM shares WHERE campaign_id=?').run(req.campaign.id);
     res.status(204).end();
   });
@@ -300,6 +327,13 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
     const shareHash = sessions.authenticate(req);
     const share = db.prepare('SELECT * FROM shares WHERE token_hash=?').get(shareHash);
     assert(share, 'Ссылка отозвана или не существует', 404);
+    const mask = db.prepare('SELECT map_id,cells FROM share_fog WHERE token_hash=?').get(shareHash);
+    if (share.file_id?.startsWith(FOG_PREFIX)) {
+      share.file_id = share.file_id.slice(FOG_PREFIX.length);
+      assert(mask && ID.test(share.file_id) && ID.test(mask.map_id), 'Приглашение недоступно', 404);
+      mask.cells = fogCells(JSON.parse(mask.cells));
+      assert(mask.cells.length, 'Приглашение недоступно', 404);
+    } else assert(!mask, 'Приглашение недоступно', 404);
     const rows = visibleFiles(fileMetadata(share.campaign_id));
     const visible = new Set(rows.map(row => row.id));
     let files = rows.map(unpack);
@@ -310,10 +344,14 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
       // Session links are explicit, non-transitive grants. Recompute the scope
       // for every request so hiding a parent or withdrawing a link takes effect.
       const selected = new Set(root.content.links?.map(link => link.id));
+      if (mask && root.id !== mask.map_id) {
+        assert(root.kind === 'session', 'Приглашение недоступно', 404);
+        if (!root.content.links.some(link => link.role === 'map' && link.id === mask.map_id)) selected.delete(mask.map_id);
+      }
       files = files.filter(file => file.id === root.id || selected.has(file.id) ||
         (root.kind !== 'session' && file.kind === 'asset' && embeds.has(file.id)));
     }
-    req.share = share; req.publicFiles = files;
+    req.share = share; req.publicFiles = files; req.mask = mask;
   }
   const guest = express.Router({ mergeParams: true });
   api.use('/public/:guestID', (req, _res, next) => { resolveShare(req); next(); }, guest);
@@ -327,9 +365,19 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
     const file = req.publicFiles.find(file => file.id === req.params.fid);
     assert(file, 'Файл недоступен по этой ссылке', 404); return file;
   }
-  guest.get('/files/:fid', (req, res) => {
+  // JSON, pin filtering, the download and all tile routes must agree about
+  // the *same* effective mask. Never mutate the file or send the two layers.
+  function guestRow(req) {
     sharedFile(req);
-    const file = publicContent(unpack(fileRow(req.share.campaign_id, req.params.fid)), new Set(req.publicFiles.map(file => file.id)));
+    const row = fileRow(req.share.campaign_id, req.params.fid);
+    if (req.mask?.map_id !== row.id) return row;
+    assert(row.kind === 'map', 'Карта недоступна', 404);
+    const value = JSON.parse(row.content);
+    value.fog = [...new Set([...(value.fog ?? []), ...req.mask.cells])].sort((a, b) => a - b);
+    return { ...row, content: JSON.stringify(value) };
+  }
+  guest.get('/files/:fid', (req, res) => {
+    const file = publicContent(unpack(guestRow(req)), new Set(req.publicFiles.map(file => file.id)));
     if (req.share.file_id) file.parent_id = null;
     res.json(file);
   });
@@ -354,22 +402,21 @@ export async function createApp({ directory = process.env.CAMPAIGNS_DATA_DIR || 
   }
   own.get('/files/:fid/media', (req, res) => sendMedia(req, res, fileRow(req.campaign.id, req.params.fid)));
   guest.get('/files/:fid/media', async (req, res) => {
-    sharedFile(req);
-    const row = fileRow(req.share.campaign_id, req.params.fid);
+    const row = guestRow(req);
     if (row.kind === 'map' && unpack(row).content.fog?.length) {
       // Never send the original (including Range and download requests).
       const preview = await obscuredPreview(row);
       // The master could have changed the fog or revoked access during rendering.
       resolveShare(req);
-      assert(sharedFile(req).revision === row.revision, 'Карта обновлена', 409);
+      const fresh = guestRow(req);
+      assert(fresh.revision === row.revision && fresh.content === row.content, 'Карта обновлена', 409);
       return res.type('image/webp').send(preview);
     }
     sendMedia(req, res, row);
   });
   own.get('/files/:fid/tiles/:level/:x/:y', (req, res) => sendTile(req, res, fileRow(req.campaign.id, req.params.fid)));
   guest.get('/files/:fid/tiles/:level/:x/:y', (req, res) => {
-    sharedFile(req);
-    const row = fileRow(req.share.campaign_id, req.params.fid);
+    const row = guestRow(req);
     assert(row.kind !== 'map' || !unpack(row).content.fog?.length, 'Тайл недоступен', 404);
     sendTile(req, res, row);
   });

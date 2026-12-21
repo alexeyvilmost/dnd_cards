@@ -14,7 +14,7 @@ export async function discoverCampaigns() {
       cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer' });
     if (!r.ok) return;
     const data = await r.json();
-    if (data.service === 'campaigns' && data.status === 'ok' && data.schema === 3 &&
+    if (data.service === 'campaigns' && data.status === 'ok' && (data.schema === 3 || data.schema === 4) &&
         data.database === 'ok' && data.enabled === true && document.documentElement.dataset.campaigns === 'detect') {
       document.documentElement.dataset.campaigns = '1';
     }

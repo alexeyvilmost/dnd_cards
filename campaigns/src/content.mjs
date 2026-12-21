@@ -23,6 +23,12 @@ function list(value, limit, parse) {
   return parsed;
 }
 function requiredID(id) { assert(typeof id === 'string' && ID.test(id), 'Нужен идентификатор'); return id; }
+export function fogCells(value) {
+  return list(value, FOG_SIDE ** 2, cell => {
+    assert(Number.isInteger(cell) && cell >= 0 && cell < FOG_SIDE ** 2, 'Некорректный участок карты');
+    return cell;
+  });
+}
 function sessionContent(value) {
   const date = value.date ?? '';
   assert(date === '' || (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) &&
@@ -56,10 +62,7 @@ export function content(kind, value = {}) {
     const pins = (value.pins ?? []).map(pin => ({ id: ref(pin.id), x: number(pin.x, 0, 1), y: number(pin.y, 0, 1),
       name: name(pin.name), icon: icon(pin.icon), color: color(pin.color), text: text(pin.text ?? ''), target: ref(pin.target), hidden: !!pin.hidden }));
     assert(pins.every(pin => pin.id) && new Set(pins.map(pin => pin.id)).size === pins.length, 'Идентификаторы пинов должны быть уникальны');
-    const fog = list(value.fog ?? [], FOG_SIDE ** 2, cell => {
-      assert(Number.isInteger(cell) && cell >= 0 && cell < FOG_SIDE ** 2, 'Некорректный участок карты');
-      return cell;
-    });
+    const fog = fogCells(value.fog ?? []);
     return fog.length ? { pins, fog } : { pins };
   }
   if (kind === 'board') {

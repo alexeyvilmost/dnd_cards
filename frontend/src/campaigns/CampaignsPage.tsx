@@ -13,6 +13,8 @@ import { AppearanceDialog, CampaignIcon } from './Appearance';
 import ContextMenu, { menuPosition, type MenuPosition } from './ContextMenu';
 import { formatMarkdown, TEXT_FORMATS, type TextFormat } from './formatting';
 import './campaigns.css';
+import { parseSessionBoardInvite } from './sessionBoardInvite';
+import InvitationFog, { type FogPlan } from './InvitationFog';
 import Session, { SessionIndex } from './Session';
 import Treasury from './Treasury';
 import { acknowledgeSave, readDraft, writeDraft } from './drafts';
@@ -116,12 +118,16 @@ function CreateFileModal({ scope, files, parent, upload, template, session, onCr
   </form></Modal>;
 }
 
-function ShareModal({ scope, file, dirty, onClose, sessionOnly }: { scope: string; file?: CampaignFile | null; dirty: boolean; onClose: () => void; sessionOnly?: boolean }) {
+function ShareModal({ scope, file, dirty, onClose, sessionOnly, files }: { scope: string; files: FileSummary[]; file?: CampaignFile | null; dirty: boolean; onClose: () => void; sessionOnly?: boolean }) {
   const [target, setTarget] = useState(file && file.kind !== 'folder' && file.kind !== 'template' ? file.id : '');
   const [url, setUrl] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [message, setMessage] = useState('');
+  const [fog, setFog] = useState<FogPlan>();
+  const changeFog = (plan?: FogPlan) => { setFog(plan); setUrl(''); setMessage(''); setError(''); };
   async function generate() {
     setBusy(true); setError(''); setMessage('');
-    try { const { token } = await campaignsApi.share(scope, target || null); setUrl(invitationURL(window.location.origin, token)); }
+    try { const { token } = fog && target
+      ? await campaignsApi.shareFog(scope, target, fog.map, fog.revision, fog.cells)
+      : await campaignsApi.share(scope, target || null); setUrl(invitationURL(window.location.origin, token)); }
     catch (reason) { setError(errorText(reason)); } finally { setBusy(false); }
   }
   async function revoke() {
@@ -130,11 +136,13 @@ function ShareModal({ scope, file, dirty, onClose, sessionOnly }: { scope: strin
     catch (reason) { setError(errorText(reason)); } finally { setBusy(false); }
   }
   return <Modal title={sessionOnly ? 'Показать игрокам' : 'Доступ по ссылке'} onClose={onClose}>
-    {!sessionOnly && <label>Что открыть<select disabled={busy} value={target} onChange={event => { setTarget(event.target.value); setUrl(''); setMessage(''); }}><option value="">Всю кампанию</option>{file && !['folder', 'template'].includes(file.kind) && <option value={file.id}>Только «{file.name}»</option>}</select></label>}
+    {!sessionOnly && <label>Что открыть<select disabled={busy} value={target} onChange={event => { setTarget(event.target.value); changeFog(); }}><option value="">Всю кампанию</option>{file && !['folder', 'template'].includes(file.kind) && <option value={file.id}>Только «{file.name}»</option>}</select></label>}
     {target && file?.kind === 'session' ? <p>Любой человек со ссылкой увидит название сессии, дату, этап, текст для игроков, отмеченные материалы и общие броски. Скрытые файлы и заметки мастера останутся за ширмой.</p>
       : <><p>Любой человек со ссылкой сможет просматривать материалы. Скрытые файлы, скрытые папки, шаблоны и секреты мастера ему недоступны.</p><p className="campaign-muted">{target ? 'Ссылка на отдельный файл открывает только его и встроенные изображения.' : 'Ссылка на кампанию открывает все видимые файлы, включая материалы вне сессии.'}</p></>}
     {dirty && <p className="campaign-hint">Сначала сохраните изменения: ссылка показывает сохранённую версию.</p>}
-    <button className="campaign-primary" disabled={busy || dirty} onClick={() => void generate()}>Создать ссылку</button>
+    {target && file && !dirty && <InvitationFog key={target} scope={scope} file={file} files={files}
+      disabled={busy} plan={fog} onChange={changeFog} />}
+    <button className="campaign-primary" disabled={busy || dirty || (fog && !fog.cells.length)} onClick={() => void generate()}>Создать ссылку</button>
     {url && <label>Ссылка для просмотра<input value={url} readOnly onFocus={event => event.target.select()} /><button onClick={() => void navigator.clipboard.writeText(url).then(() => setMessage('Ссылка скопирована.')).catch(() => setMessage('Выделите и скопируйте ссылку из поля.'))}><Copy size={15} />Скопировать</button><a href={url} target="_blank" rel="noopener noreferrer">Проверить просмотр →</a></label>}
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}<footer><button disabled={busy} className="campaign-danger" onClick={() => void revoke()}>{target ? 'Отозвать ссылки файла' : 'Отозвать все ссылки кампании'}</button></footer>
   </Modal>;
@@ -153,7 +161,7 @@ function VersionsModal({ scope, file, onRestore, onClose }: { scope: string; fil
   return <Modal title="История файла" onClose={onClose}><p>Текущая версия: {file.revision}. Восстановление открывает черновик; проверьте его и сохраните.</p>{versions.map(version => <div className="campaign-version" key={version.revision}><span>Версия {version.revision} · {new Date(version.created_at).toLocaleString('ru-RU')}</span><button disabled={busy} onClick={() => void restore(version.revision)}>Восстановить</button></div>)}{!versions.length && <p>Предыдущих версий пока нет.</p>}{error && <p role="alert">{error}</p>}</Modal>;
 }
 
-function CampaignWorkspace({ scope, guest = false }: { scope: string; guest?: boolean }) {
+function CampaignWorkspace({ scope, guest = false, board }: { scope: string; guest?: boolean; board?: BoardInvite }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const { hash } = useLocation();
@@ -346,7 +354,7 @@ function CampaignWorkspace({ scope, guest = false }: { scope: string; guest?: bo
           </div>}
           <article className="campaign-article">{editing && <p className="campaign-preview-label">ПРЕДПРОСМОТР</p>}{active.content.markdown ? <Markdown text={active.content.markdown} scope={scope} fileId={active.id} files={files} onNavigate={select} guest={guest} /> : <div className="campaign-empty"><FileText size={32} strokeWidth={1} /><p>{guest ? 'На этой странице пока нет текста.' : 'У каждой истории есть начало. Нажмите «Редактировать», чтобы написать своё.'}</p></div>}</article>
         </div>}
-        {active.kind === 'session' && <Session key={active.id} file={active} files={files} scope={scope} guest={guest} editing={editing}
+        {active.kind === 'session' && <Session key={active.id} boardInvite={guest && active.id === view.file_id ? board : undefined} file={active} files={files} scope={scope} guest={guest} editing={editing}
           hidden={effectiveHidden} onNavigate={select} onChange={setDraft} dirty={dirty} onShare={() => setModal('present')} />}
         {active.kind === 'treasury' && <Treasury key={active.id} file={active} editing={editing && !guest} onChange={setDraft} />}
         {active.kind === 'map' && <MapCanvas key={active.id} file={active} files={files} scope={scope} editing={editing && !guest} editable={!guest} onEdit={() => setEditing(true)} onNavigate={select} onChange={pins => setDraft({ ...active, content: { ...active.content, pins } })} onFog={fog => setDraft({ ...active, content: { ...active.content, fog } })} />}
@@ -361,8 +369,8 @@ function CampaignWorkspace({ scope, guest = false }: { scope: string; guest?: bo
     ]} />}
     {modal === 'appearance' && active && !guest && <AppearanceDialog title="Иконка файла" icon={active.icon} onIcon={icon => setDraft({ ...active, icon })} onClose={() => setModal(null)} />}
     {(modal === 'create' || modal === 'session' || modal === 'upload' || modal === 'template') && <CreateFileModal scope={scope} files={files} parent={parent} upload={modal === 'upload'} session={modal === 'session'} template={modal === 'template' ? active : undefined} onCreated={created} onClose={() => setModal(null)} />}
-    {modal === 'present' && !guest && active?.kind === 'session' && <ShareModal scope={scope} file={active} dirty={dirty} sessionOnly onClose={() => setModal(null)} />}
-    {modal === 'share' && <ShareModal scope={scope} file={active} dirty={dirty} onClose={() => setModal(null)} />}
+    {modal === 'present' && !guest && active?.kind === 'session' && <ShareModal scope={scope} files={files} file={active} dirty={dirty} sessionOnly onClose={() => setModal(null)} />}
+    {modal === 'share' && <ShareModal scope={scope} files={files} file={active} dirty={dirty} onClose={() => setModal(null)} />}
     {modal === 'references' && <ReferencePicker files={files} onInsert={insert} onClose={() => setModal(null)} />}
     {modal === 'versions' && active && <VersionsModal scope={scope} file={active} onRestore={file => { setDraft(file); setEditing(true); setMessage('Версия восстановлена в черновик. Проверьте и сохраните.'); }} onClose={() => setModal(null)} />}
     {modal === 'settings' && active && <Modal title="Настройки файла" onClose={() => setModal(null)}><label>Название<input maxLength={200} value={active.name} onChange={event => setDraft({ ...active, name: event.target.value })} /></label><label>Папка<select value={active.parent_id || ''} onChange={event => setDraft({ ...active, parent_id: event.target.value || null })}><option value="">Корень кампании</option>{files.filter(file => file.kind === 'folder' && file.id !== active.id).map(file => <option key={file.id} value={file.id}>{file.name}</option>)}</select></label><label className="campaign-check"><input type="checkbox" checked={active.hidden} onChange={event => setDraft({ ...active, hidden: event.target.checked })} />Скрытый файл</label><p className="campaign-muted">Скрытый файл недоступен по ссылкам. Скрытая папка закрывает всё своё содержимое.</p><div className="campaign-settings-actions"><button onClick={() => setModal('versions')}><History size={16} />История версий</button><button className="campaign-danger" onClick={() => setModal('delete')}><Trash2 size={16} />Удалить файл</button>{dirty && <button onClick={() => { setDraft(saved); setMessage('Черновик сброшен.'); setModal(null); }}>Сбросить черновик</button>}</div><footer><button className="campaign-primary" onClick={() => setModal(null)}>Готово</button></footer><p className="campaign-muted">После закрытия нажмите «Сохранить» в панели файла.</p></Modal>}
@@ -370,7 +378,8 @@ function CampaignWorkspace({ scope, guest = false }: { scope: string; guest?: bo
   </div>;
 }
 
-function GuestWorkspace({ secret }: { secret: string }) {
+type BoardInvite = { id: string; token: string };
+function GuestWorkspace({ secret, board }: { secret: string; board?: BoardInvite }) {
   const [scope, setScope] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
@@ -393,7 +402,7 @@ function GuestWorkspace({ secret }: { secret: string }) {
     const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 9 * 60 * 1000);
     return () => { active = false; clearInterval(timer); };
   }, [secret]);
-  if (scope) return <CampaignWorkspace key={scope} scope={scope} guest />;
+  if (scope) return <CampaignWorkspace key={scope} scope={scope} guest board={board} />;
   return error ? <div className="campaigns campaign-loading"><h1>Кампания недоступна</h1><p role="alert">{error}</p>
     <button onClick={() => window.location.reload()}>Повторить</button></div>
     : <div className="campaigns campaign-loading" role="status">Проверяю приглашение…</div>;
@@ -405,6 +414,9 @@ export default function CampaignsPage() {
   if (token && /^[\w-]{43}$/.test(token)) {
     return <Navigate replace to={{ pathname: '/campaigns/share', search, hash: '#' + token }} />;
   }
-  if (token || /^\/campaigns\/share\/?$/.test(pathname)) return <GuestWorkspace key={hash} secret={hash.slice(1)} />;
+  if (token || /^\/campaigns\/share\/?$/.test(pathname)) {
+    const invite = parseSessionBoardInvite(hash);
+    return <GuestWorkspace key={hash} secret={invite?.secret ?? ''} board={invite?.board} />;
+  }
   return campaignId ? <CampaignWorkspace key={campaignId} scope={`/c/${campaignId}`} /> : <CampaignIndex />;
 }

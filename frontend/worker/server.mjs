@@ -225,7 +225,7 @@ export async function createRulesWorker({artifactFile, artifactsDirectory, token
     if (request.method === 'GET' && request.url === '/health') return send(200, {status: 'ok', ...identity});
     const suppliedAuth = Buffer.from(request.headers.authorization || '');
     if (suppliedAuth.length !== expectedAuth.length || !timingSafeEqual(suppliedAuth, expectedAuth)) return send(401, {error: 'unauthorized'});
-    if (request.method !== 'POST' || !['/initialize', '/transition', '/prefetch', '/upgrade', '/rest', '/camp-action', '/camp-inventory', '/equipment', '/initiative-options', '/journey-check', '/journey-effect'].includes(request.url)) return send(404, {error: 'not_found'});
+    if (request.method !== 'POST' || !['/encounter-summons', '/encounter-action', '/initialize', '/transition', '/prefetch', '/upgrade', '/rest', '/camp-action', '/camp-inventory', '/equipment', '/initiative-options', '/journey-check', '/journey-effect'].includes(request.url)) return send(404, {error: 'not_found'});
     try {
       let size = 0;
       const chunks = [];
@@ -259,6 +259,10 @@ export async function createRulesWorker({artifactFile, artifactsDirectory, token
         return send(200, {...result, artifactHash,
           trace: {beforeHash: snapshotHash(body.envelope), afterHash: snapshotHash(result.envelope), runtimeRevision: body.envelope.state.runtimeRevision}});
       }
+      if (request.url === '/encounter-summons') {
+        const result = await timedAsync('worker_execute_ms', () => artifact.reconcileEncounterCompanions(body.input));
+        return send(200, {...result, artifactHash: hash});
+      }
       if (request.url === '/initiative-options') {
         if (typeof artifact.prepareInitiativeOptions !== 'function') return send(409, {error: 'initiative_options_unavailable'});
         const result = await timedAsync('worker_execute_ms', () => artifact.prepareInitiativeOptions(body.input));
@@ -272,6 +276,10 @@ export async function createRulesWorker({artifactFile, artifactsDirectory, token
       if (request.url === '/journey-check' || request.url === '/journey-effect') {
         const result=await timedAsync('worker_execute_ms', () => artifact[request.url==='/journey-check'?'executeJourneyCheck':'executeJourneyEffect'](body.input));
         return send(200,{...result,artifactHash:hash});
+      }
+      if (request.url === '/encounter-action') {
+        const result = await timedAsync('worker_execute_ms', () => artifact.executeEncounterAction(body.input));
+        return send(200, {...result, artifactHash: hash});
       }
       if (request.url === '/camp-action') {
         const result = await timedAsync('worker_execute_ms', () => artifact.executeRoguelikeCampAction(body.input));

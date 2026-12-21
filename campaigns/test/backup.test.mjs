@@ -48,7 +48,8 @@ async function fixture(t, options = {}) {
       INSERT INTO shares VALUES ('PRIVATE_HASH','world','map','today');
       INSERT INTO rolls VALUES ('command','actor','map','1d20','{"total":7}','today');
     `);
-    if (options.old) db.exec('ALTER TABLE files DROP COLUMN page_type; PRAGMA user_version=2');
+    if (options.old) db.exec('DROP TABLE share_fog; ALTER TABLE files DROP COLUMN page_type; PRAGMA user_version=2');
+    else db.exec("INSERT INTO share_fog(token_hash,map_id,cells) VALUES ('PRIVATE_HASH','map','[7]')");
     if (options.invalid) db.exec("PRAGMA foreign_keys=OFF; UPDATE files SET campaign_id='missing'");
     if (options.wal) {
       // Capture the exact stopped/crashed state with committed frames still in WAL.
@@ -73,8 +74,8 @@ test('offline copy checkpoints WAL on the destination only and rehearses a compl
   const before = await snapshot();
   const report = run(create);
   assert.deepEqual(await snapshot(), before);
-  assert.equal(report.schema, 3);
-  assert.deepEqual(report.counts, { campaigns: 1, files: 1, versions: 1, shares: 1, rolls: 1 });
+  assert.equal(report.schema, 4);
+  assert.deepEqual(report.counts, { campaigns: 1, files: 1, versions: 1, shares: 1, rolls: 1, share_fog: 1 });
   const manifest = await readFile(join(backup, 'manifest.json'));
   assert.equal(report.sha256, hash(manifest));
   assert.doesNotMatch(manifest.toString(), /PRIVATE_|secret|actor/);
@@ -89,6 +90,7 @@ test('offline copy checkpoints WAL on the destination only and rehearses a compl
     assert.equal(db.prepare('SELECT snapshot FROM versions').get().snapshot, '{"secret":true}');
     assert.equal(db.prepare('SELECT result FROM rolls').get().result, '{"total":7}');
     assert.equal(db.prepare('SELECT token_hash FROM shares').get().token_hash, 'PRIVATE_HASH');
+    assert.equal(db.prepare('SELECT cells FROM share_fog').get().cells, '[7]');
     assert.equal(db.prepare('SELECT hidden FROM files').get().hidden, 1);
     db.exec("UPDATE campaigns SET name='rehearsal'");
   } finally { db.close(); }
@@ -103,7 +105,7 @@ test('old deployments can be backed up and opened by the new service on the rehe
   assert.equal(run(restore(report.sha256)).schema, 2);
   const db = openStore(restored);
   try {
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
     assert.equal(db.prepare('SELECT page_type FROM files').get().page_type, null);
     assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
   } finally { db.close(); }

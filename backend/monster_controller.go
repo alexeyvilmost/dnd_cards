@@ -199,7 +199,7 @@ func (mc *MonsterController) Create(c *gin.Context) {
 		return
 	}
 	monster := monsterFromRequest(req)
-	if err := contentEntityWrite(mc.db).Create(&monster).Error; err != nil {
+	if err := createCatalogEntity(c, mc.db, &monster); err != nil {
 		writeEntityCreateDatabaseError(c, "монстра", err)
 		return
 	}
@@ -235,7 +235,9 @@ func (mc *MonsterController) Update(c *gin.Context) {
 		return
 	}
 	updates := monsterFromRequest(req)
-	if err := mc.db.Model(&current).Select(monsterEditableColumns).Updates(&updates).Error; err != nil {
+	if err := catalogChange(c, mc.db, func(tx *gorm.DB) error {
+		return tx.Model(&current).Select(monsterEditableColumns).Updates(&updates).Error
+	}); err != nil {
 		writeEntityUpdateDatabaseError(c, "монстра", err)
 		return
 	}

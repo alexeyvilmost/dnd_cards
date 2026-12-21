@@ -157,7 +157,7 @@ describe('CharacterSheet atomic retry ownership', () => {
     const render = (custom: boolean) => {
       const layout = sheetLayout(custom ? {columns: ['gear','controls','stats'], controls: ['spells','actions']} : {});
       return act(async () => root.render(<SheetPreferencesContext.Provider value={{
-        layout, favorites: [], key: 'owner', temporary: false, save: vi.fn(),
+        layout, favorites: [], key: 'owner', ownerId: 'owner', characterId: 'hero', temporary: false, save: vi.fn(), restore: vi.fn(),
       }}><Harness /></SheetPreferencesContext.Provider>));
     };
     await render(false);
@@ -171,7 +171,7 @@ describe('CharacterSheet atomic retry ownership', () => {
     expect(action.dataset.commandId).toBe('atomic-command');
     expect(spell.dataset.commandId).toBe('atomic-command');
     await act(async () => root.render(<SheetPreferencesContext.Provider value={{
-      layout: sheetLayout({columns: ['gear','controls','stats']}), favorites: [], key: 'owner', temporary: false, save: vi.fn(),
+      layout: sheetLayout({columns: ['gear','controls','stats']}), favorites: [], key: 'owner', ownerId: 'owner', characterId: 'hero', temporary: false, save: vi.fn(), restore: vi.fn(),
     }}><CharacterSheet {...baseProps} readOnly pendingAtomicRetry={null} onPendingAtomicRetryChange={vi.fn()} />
     </SheetPreferencesContext.Provider>));
     expect(container.querySelector('.csheet-col:first-child [data-testid="equipment-panel"]')).toBeNull();

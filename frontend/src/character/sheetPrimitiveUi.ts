@@ -38,6 +38,7 @@ export const SHEET_NO_PENDING_PRIMITIVES = [
   'item_tool',
   'pact_blade_bond',
   'find_familiar',
+  'owned_summon',
   WILD_COMPANION_PRIMITIVE,
   'temporary_hp_melee_retaliation',
   'detect_magic_world_sensing',
@@ -68,6 +69,10 @@ export const SHEET_PENDING_COMBAT_PRIMITIVES = [
 export type SheetPendingCombatPrimitive = typeof SHEET_PENDING_COMBAT_PRIMITIVES[number];
 
 const PENDING_COMBAT = new Set<string>(SHEET_PENDING_COMBAT_PRIMITIVES);
+
+export function isEncounterAttackPrimitive(type: string | null): boolean {
+  return type === WEAPON_ATTACK_PRIMITIVE || type === LIGHT_WEAPON_EXTRA_ATTACK_PRIMITIVE || type === UNARMED_STRIKE_PRIMITIVE;
+}
 
 export type SheetPrimitiveWorldForm =
   | 'item_tool'

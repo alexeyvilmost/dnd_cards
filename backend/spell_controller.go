@@ -300,7 +300,7 @@ func (sc *SpellController) CreateSpell(c *gin.Context) {
 		spell.Author = "Admin"
 	}
 
-	if err := contentEntityWrite(sc.db).Create(&spell).Error; err != nil {
+	if err := createCatalogEntity(c, sc.db, &spell); err != nil {
 		writeEntityCreateDatabaseError(c, "заклинание", err)
 		return
 	}
@@ -452,7 +452,7 @@ func (sc *SpellController) UpdateSpell(c *gin.Context) {
 		spell.IsExtended = req.IsExtended
 	}
 
-	if err := contentEntityWrite(sc.db).Save(&spell).Error; err != nil {
+	if err := saveCatalogEntity(c, sc.db, &spell); err != nil {
 		writeEntityUpdateDatabaseError(c, "заклинание", err)
 		return
 	}

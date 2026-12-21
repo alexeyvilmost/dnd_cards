@@ -383,9 +383,17 @@ func (client roguelikeWorkerClient) call(ctx context.Context, endpoint string, b
 		if len(result.Envelope) == 0 || !roguelikeSnapshotHash.MatchString(result.ArtifactHash) || len(result.Trace) == 0 {
 			return nil, fmt.Errorf("incomplete rules upgrade result")
 		}
+	} else if endpoint == "/encounter-summons" {
+		if result.Status != "ready" || len(result.Public) == 0 {
+			return nil, fmt.Errorf("incomplete encounter summons result")
+		}
 	} else if endpoint == "/initiative-options" {
 		if result.Status != "ready" || result.InitiativeOptions == nil || len(result.InitiativeOptions) > 256 {
 			return nil, fmt.Errorf("incomplete initiative options result")
+		}
+	} else if endpoint == "/encounter-action" {
+		if result.Status != "ready" || len(result.Public) == 0 || !runtimeCommandSHA256Pattern.MatchString(result.ContentManifestHash) {
+			return nil, fmt.Errorf("incomplete encounter action")
 		}
 	} else if endpoint == "/equipment" {
 		if result.Status != "ready" || result.PreparedCommand == nil {

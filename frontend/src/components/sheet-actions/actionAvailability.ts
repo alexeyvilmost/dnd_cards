@@ -8,7 +8,7 @@ import {bindItemLightFuel} from '../../rules-core/itemLight';
 import {runCampTargetIssue} from '../../character/sheetInteractionScope';
 import {activeEffectRequirementIssue} from '../../engine/actionRequirements';
 import {UNTRAINED_ARMOR_SPELL_REASON} from '../../character/untrainedArmor';
-import {sheetPrimitiveDisabledReason, sheetPrimitiveDefinitionIssue, isSheetPendingCombatPrimitive, sheetActionRequiresActorTargets} from '../../character/sheetPrimitiveUi';
+import {sheetPrimitiveDisabledReason, sheetPrimitiveDefinitionIssue, isEncounterAttackPrimitive, isSheetPendingCombatPrimitive, sheetActionRequiresActorTargets} from '../../character/sheetPrimitiveUi';
 import {sheetPrimitiveCastTimingIssue, collectSheetPrimitiveChoices, type SheetCanonicalActionContext} from '../../character/sheetActionOrchestrator';
 import {playerFacingSheetActionError} from '../../character/sheetActionError';
 import {assertLiveSheetCombatActorAction, type SheetCombatSession} from '../../character/sheetCombatSession';
@@ -128,8 +128,8 @@ export function sheetActionAvailability(action: SheetAction, input: SheetActionA
           reason: 'Этот канонический примитив требует выбора персонажа и явных фактов цели; продолжение ещё не подключено',
         };
       }
-      if (pendingCombat && encounterId) {
-        return { disabled: true, reason: 'Двухлистовая атомарная команда пока недоступна внутри онлайн-боя' };
+      if (pendingCombat && encounterId && !isEncounterAttackPrimitive(primitive)) {
+        return { disabled: true, reason: 'Для этого действия нужен отдельный боевой сценарий' };
       }
       const legacyCombat = pendingCombat && combatContinuation.session?.catalogAuthority !== 'live'
         && !!combatContinuation.session;
@@ -178,7 +178,7 @@ export function sheetActionAvailability(action: SheetAction, input: SheetActionA
   }
   const avail = weaponActionAvailability(action.mechanics, runtime.equipment, equipCards,passives);
   if (!avail.available) return { disabled: true, reason: avail.reason };
-  if (!primitive
+  if (!primitive && !encounterId
     && !legacyUnarmedTargetAction(action)
     && !(selectedSheetTarget && actionInteractsWithTarget(action.mechanics))) {
     const targetFactsIssue = explicitSheetTargetFactsIssue(action.mechanics, {

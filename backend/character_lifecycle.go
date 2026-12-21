@@ -27,7 +27,7 @@ func removeDeletedCharacterFromEncounter(tx *gorm.DB, encounter *Encounter, char
 	active, _ := numberFromJSON(state["activeIndex"])
 	remaining, nextActive := 0, active
 	for index, actor := range combatants {
-		if fmt.Sprint(actor["characterId"]) == characterID.String() {
+		if fmt.Sprint(actor["characterId"]) == characterID.String() || encounterSummonOwner(actor) == characterID.String() {
 			remove = append(remove, fmt.Sprint(actor["actorId"]))
 			if index < active {
 				nextActive--
@@ -46,9 +46,22 @@ func removeDeletedCharacterFromEncounter(tx *gorm.DB, encounter *Encounter, char
 		nextActive = 0
 	}
 	request := ApplyRequest{Remove: remove, ActiveIndex: &nextActive}
+	pending, err := readEncounterOffer(state)
+	if err != nil {
+		return err
+	}
+	if pending != nil {
+		clearEncounterInteraction(state, &request, pending)
+	}
 	next := JSONMap(applyOps(state, request))
 	encounter.State, encounter.Seq = &next, encounter.Seq+1
 	payload := opPayload(request)
+	if pending != nil {
+		pinEncounterReaders(payload, request, map[string]encounterActorAccess{
+			pending.Offer.Source: {IsCharacter: true, ControllerUserID: pending.Sender},
+			pending.Offer.Target: {IsCharacter: true, ControllerUserID: pending.Recipient},
+		})
+	}
 	if err := tx.Save(encounter).Error; err != nil {
 		return err
 	}

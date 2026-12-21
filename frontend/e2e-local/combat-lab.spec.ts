@@ -1,6 +1,6 @@
 import {test, expect, signIn, copyPreset, hash, watchPageErrors} from './fixtures';
 
-test('combat lab can replay a saved setup and recover the last attempt without changing the source sheet', async ({page, api}) => {
+test('combat lab can replay a saved setup and recover the last attempt without changing the source sheet', async ({page, api, browser, local}) => {
   const clean = watchPageErrors(page);
   page.setDefaultTimeout(15000);
   await signIn(page, api);
@@ -69,6 +69,44 @@ test('combat lab can replay a saved setup and recover the last attempt without c
   await checkScene();
   await expect(level).toHaveValue(testLevel);
   await expect(scene.getByRole('combobox', {name:'к20',exact:true})).toHaveValue('');
+  await button('Копия в аккаунте').click();
+  await expect(scene.getByText('В аккаунте пока нет копии.')).toBeVisible();
+  await expect(button('Загрузить')).toHaveCount(0);
+  await button('Сохранить в аккаунте').click();
+  await expect(scene.getByText(/Копия сохранена/)).toBeVisible();
+  const second=await browser.newContext({baseURL:local.uiOrigin,serviceWorkers:'block'});
+  try {
+    await local.isolateBrowser(second);
+    const another=await second.newPage();
+    const check=watchPageErrors(another);
+    await signIn(another,api);
+    await another.addInitScript(()=>localStorage.setItem('site-settings',JSON.stringify({dice3d:false,audioEnabled:false})));
+    await another.goto('/combat-lab');
+    await another.getByLabel('Персонаж',{exact:true}).selectOption(source.id);
+    const click=(name:string)=>another.getByRole('button',{name,exact:true}).click();
+    await click('Копия в аккаунте');
+    await expect(another.getByRole('button',{name:'Загрузить',exact:true})).toBeVisible();
+    await expect(another.getByRole('button',{name:'Сохранить в аккаунте'})).toHaveCount(0);
+    await click('Загрузить');
+    await click('Заменить');
+    await expect(another).toHaveURL(url=>url.pathname==='/combat-lab/'+source.id&&!url.search);
+    const resumed=another.getByLabel('Конструктор сцены',{exact:true});
+    const transferredLevel=resumed.getByLabel('Тестовый уровень',{exact:true});
+    await expect(transferredLevel).toHaveValue(testLevel);
+    await expect(another.getByRole('button',{name:'Вернуть попытку'})).toBeEnabled();
+    await click('Повторить действие');
+    await expect(resumed.getByRole('status')).toContainText('Рывок');
+    await click('Повторить действие');
+    await expect(another.getByRole('button',{name:'Отмена'})).toHaveCount(0);
+    await click('Повторить бой');
+    await click('Повторить бой');
+    await expect(transferredLevel).toHaveValue(initialLevel);
+    await another.reload();
+    await expect(transferredLevel).toHaveValue(initialLevel);
+    check();
+  } finally {await second.close();}
+  await button('Копия в аккаунте').click();
+  await expect(level).toHaveValue(testLevel);
   await button('Повторить действие').click();
   await expect(scene.getByRole('status')).toContainText('Рывок');
   await button('Повторить действие').click();

@@ -79,6 +79,7 @@ export interface RoguelikeReward {
 type RunMember = ForgeCharacter & {source_template_id?: string | null};
 
 export interface RoguelikeRun {
+  can_repeat_start?: boolean;
   mode?: 'classic'|'urvin';
   journey?: UrvinJourney;
   command_events?: CharacterEventRow[];
@@ -178,6 +179,14 @@ export const roguelikeApi = {
       ...options,
     });
     return data.run;
+  },
+  repeatStart: async (runId: string, commandId: string): Promise<string> => {
+    const { data } = await apiClient.post<{run_id: string}>('/api/roguelike/runs', {
+      repeat_run_id: runId, command_id: commandId,
+    });
+    if (!data.run_id) throw new Error('Сервер не подтвердил новый забег. Повторите запрос.');
+    notifyRunUpdated();
+    return data.run_id;
   },
   command: async (
     id: string,

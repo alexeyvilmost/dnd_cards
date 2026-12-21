@@ -26,13 +26,14 @@ import (
 // Postgres LISTEN/NOTIFY (без Redis): запись делает pg_notify, единый listener на процесс
 // загружает событие из журнала и рассылает локальным SSE-подписчикам.
 type EncounterController struct {
-	db            *gorm.DB
-	hub           *EncounterHub
-	inviteService *EncounterInviteService
+	db                *gorm.DB
+	hub               *EncounterHub
+	inviteService     *EncounterInviteService
+	interactionWorker encounterInteractionWorker
 }
 
 func NewEncounterController(db *gorm.DB, hub *EncounterHub, inviteService *EncounterInviteService) *EncounterController {
-	return &EncounterController{db: db, hub: hub, inviteService: inviteService}
+	return &EncounterController{db: db, hub: hub, inviteService: inviteService, interactionWorker: prepareEncounterInteraction}
 }
 
 // applyOps — ЧИСТАЯ функция применения операции к состоянию боя (тестируется без БД).
@@ -72,6 +73,11 @@ func applyOps(state map[string]interface{}, req ApplyRequest) map[string]interfa
 	for _, a := range req.Add {
 		combatants = append(combatants, a)
 	}
+	if len(req.summonOrder) == len(combatants) && len(combatants) > 0 {
+		byID := map[string]map[string]any{}
+		for _, row := range combatants { byID[row["actorId"].(string)] = row }
+		for i, id := range req.summonOrder { combatants[i] = byID[id] }
+	}
 	arr := make([]interface{}, len(combatants))
 	for i, c := range combatants {
 		arr[i] = c
@@ -98,6 +104,8 @@ func opPayload(req ApplyRequest) JSONMap {
 	delete(m, "revoke_user_id")
 	delete(m, "decision")
 	delete(m, "sheet")
+	delete(m, "interaction")
+	if len(req.summonOrder) > 0 { m["summonOrder"] = req.summonOrder }
 	return m
 }
 
@@ -413,6 +421,10 @@ func (ec *EncounterController) createEncounter(c *gin.Context, requireKey bool) 
 		writeEncounterError(c, err, "не удалось создать бой")
 		return
 	}
+	if err := projectEncounterStates(ec.db.WithContext(c.Request.Context()), owner, []Encounter{enc}); err != nil {
+		writeEncounterError(c, err, "Не удалось загрузить бой.")
+		return
+	}
 	c.JSON(status, enc)
 }
 
@@ -709,7 +721,7 @@ func (ec *EncounterController) apply(c *gin.Context, keyed bool) {
 		return
 	}
 	if (keyed && (req.CommandID == nil || req.CommandID.Version() != 4 || req.CommandID.Variant() != uuid.RFC4122)) ||
-		(!keyed && (req.CommandID != nil || req.RevokeUserID != nil || req.AssignCreature != nil || req.Decision != nil || req.Sheet != nil)) {
+		(!keyed && (req.CommandID != nil || req.RevokeUserID != nil || req.AssignCreature != nil || req.Decision != nil || req.Sheet != nil || req.Interaction != nil)) {
 		writeGameplayError(c, http.StatusBadRequest, "invalid_encounter_command", gin.H{"error": "Проверьте код команды и адрес запроса."})
 		return
 	}
@@ -844,7 +856,13 @@ func (ec *EncounterController) apply(c *gin.Context, keyed bool) {
 		if err := expandEncounterControl(&enc, caller, state, actors, &normalizedReq); err != nil {
 			return err
 		}
+		if err := ec.resolveInteraction(c.Request.Context(), tx, &enc, caller, state, combatants, actors, characters, &normalizedReq); err != nil {
+			return err
+		}
 		if err := normalizeEncounterTurn(state, combatants, &normalizedReq); err != nil {
+			return err
+		}
+		if err := reconcileEncounterSummons(tx, &enc, state, combatants, characters, &normalizedReq, loadEncounterSummons); err != nil {
 			return err
 		}
 		before := characterIDsInState(state)
@@ -934,6 +952,15 @@ func (ec *EncounterController) apply(c *gin.Context, keyed bool) {
 				return err
 			}
 		}
+		// A resolved invitation has already written both complete CAS patches.
+		// Its board projections must not write through or bump revisions twice.
+		if req.Interaction != nil && req.Interaction.Kind == "accept" {
+			for _, actor := range actors {
+				if actor.IsCharacter {
+					delete(changed, actor.ActorID)
+				}
+			}
+		}
 		if err := syncCombatantsToCharacters(tx, newState, changed, characterOwners); err != nil {
 			return err
 		}
@@ -946,7 +973,7 @@ func (ec *EncounterController) apply(c *gin.Context, keyed bool) {
 				return errors.New("encounter sheet revision was not advanced exactly once")
 			}
 		}
-		if err := writeCharacterJournal(tx, req.Log, journalCharacters); err != nil {
+		if err := writeCharacterJournal(tx, normalizedReq.Log, journalCharacters); err != nil {
 			return err
 		}
 		if keyed {

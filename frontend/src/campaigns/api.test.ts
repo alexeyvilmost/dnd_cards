@@ -35,14 +35,16 @@ describe('campaign service responses', () => {
     await expect(exchangeInvitation('invalid')).rejects.toMatchObject({ status: 400 });
   });
 
-  it('renews a scoped cookie after expiry, retrying the same command only within its original scope', async () => {
+  it.each(['', '&board=01234567-abcd-4567-89ab-cdef01234567&invite=v1.test.' + 'x'.repeat(43)])(
+    'renews a scoped cookie after expiry, retrying the same command only within its original scope', async suffix => {
     const secret = 'c'.repeat(43), id = 'd'.repeat(32);
-    vi.stubGlobal('window', { location: { hash: '#' + secret } });
+    vi.stubGlobal('window', { location: { hash: '#' + secret + suffix } });
     const calls = vi.fn().mockResolvedValueOnce(new Response('{}', { status: 401 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ id })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ total: 14 })));
     vi.stubGlobal('fetch', calls);
     await expect(campaignsApi.roll('/public/' + id, 'game', '1d20', 'cmd', true)).resolves.toMatchObject({ total: 14 });
+    expect(calls.mock.calls[1][1].headers).toEqual({ Authorization: 'Bearer ' + secret });
     expect(calls.mock.calls[2]).toEqual(calls.mock.calls[0]);
     calls.mockReset().mockResolvedValueOnce(new Response('{}', { status: 401 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'e'.repeat(32) })));

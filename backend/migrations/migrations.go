@@ -1559,6 +1559,9 @@ CREATE INDEX IF NOT EXISTS idx_roguelike_combat_replay ON roguelike_combat_event
 		}},
 		{Version: "307_catalog_presentation", Description: "Add presentation metadata columns and retained catalog application preimages without altering existing rows", Up: addCatalogPresentation307, Down: func(db *sql.DB) error { return fmt.Errorf("Presentation rollback requires retained source preimages") }},
 		{Version: "308_handouts", Description: "Persist printable handouts with ownership and revision protection", Up: addHandouts308, Down: func(db *sql.DB) error { return fmt.Errorf("Handout documents must be retained") }},
+		{Version: "309_catalog_versions", Description: "Record revisions of editable catalog content", Up: addCatalogVersions309, Down: func(db *sql.DB) error { return fmt.Errorf("Catalog revisions must be retained") }},
+		{Version: "310_scenario_spells", Description: "Record application of reviewed concentration and recipient corrections", Up: addScenarioSpells310, Down: func(db *sql.DB) error { return fmt.Errorf("Catalog migration receipts must be retained") }},
+		{Version: "311_private_copies", Description: "Private account copies for library, handouts, sheet and laboratory", Up: addPrivateCopies311, Down: func(db *sql.DB) error { return fmt.Errorf("Private account copies must be retained") }},
 	}
 }
 

@@ -6,22 +6,24 @@ import { charactersV3Api } from '../character/api';
 import { encountersApi } from '../battle/encountersApi';
 import { readHandoutSets } from '../handouts/sets';
 import { campaignsApi } from './api';
+import { parseSessionBoardInvite, type SessionBoardInvite } from './sessionBoardInvite';
 import Session, { SessionIndex } from './Session';
 import Treasury from './Treasury';
 import { acknowledgeSave, readDraft, writeDraft } from './drafts';
 import type { CampaignFile, FileSummary } from './types';
 
-vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'alice' } }) }));
+const auth = vi.hoisted(() => ({ user: { id: 'alice' } as { id: string } | null }));
+vi.mock('../contexts/AuthContext', () => ({ useAuth: () => auth }));
 vi.mock('../components/EntityReferences', () => ({ ReferenceItem: ({ reference }: { reference: { entity_id: string } }) => <span>{reference.entity_id}</span> }));
-vi.mock('../api/client', () => ({ cardsApi: { getCards: vi.fn(async () => ({ cards: [{ id: 'dagger' }] })) } }));
+vi.mock('../api/client', () => ({ ApiRequestError: class extends Error {}, cardsApi: { getCards: vi.fn(async () => ({ cards: [{ id: 'dagger' }] })) } }));
 vi.mock('../character/api', () => ({ charactersV3Api: { listPreviews: vi.fn(async () => [{ id: 'hero', name: 'Эрин', level: 8 }]) } }));
-vi.mock('../battle/encountersApi', () => ({ encountersApi: {
+vi.mock('../battle/encountersApi', async original => ({ ...await original<typeof import('../battle/encountersApi')>(), encountersApi: {
   list: vi.fn(async () => [{ id: 'room', name: 'Побег', owner_user_id: 'alice' }]),
   get: vi.fn(async () => ({ id: 'room', owner_user_id: 'alice', seq: 3, state: {combatants: []} })),
-  apply: vi.fn(),
+  apply: vi.fn(), issueInvite: vi.fn(), join: vi.fn(),
 } }));
 vi.mock('../handouts/sets', () => ({ readHandoutSets: vi.fn(() => [{ id: 'set', name: 'Письма' }]) }));
-vi.mock('./api', () => ({ CampaignError: class extends Error {}, campaignsApi: { media: () => '/media', roll: vi.fn(), sessionRolls: vi.fn(async () => [
+vi.mock('./api', async original => ({ ...await original<typeof import('./api')>(), campaignsApi: { file: vi.fn(), share: vi.fn(), media: () => '/media', roll: vi.fn(), sessionRolls: vi.fn(async () => [
   { id: 'hidden', author: 'gm', shared: false, formula: '5d12', total: 25, created_at: '' },
   { id: 'visible', author: 'player', shared: true, formula: '1d20', total: 18, created_at: '' },
 ]) } }));
@@ -43,6 +45,7 @@ const files: FileSummary[] = [
 ];
 const change = vi.fn();
 beforeEach(() => {
+  auth.user = { id: 'alice' };
   node = document.createElement('div'); document.body.append(node); root = createRoot(node);
   vi.clearAllMocks(); sessionStorage.clear(); localStorage.clear();
 });
@@ -68,6 +71,107 @@ async function clickAction(label: string) {
   expect(button).toBeDefined();
   await act(async () => button!.click());
 }
+
+const board = {
+  id: '01234567-abcd-4567-89ab-cdef01234567', name: 'Форт', owner_user_id: 'alice',
+  seq: 1, state: { combatants: [], round: 1, activeIndex: 0 },
+};
+const other = { ...board, id: '12345678-abcd-4567-89ab-cdef01234567', owner_user_id: 'bob', name: 'Чужой бой' };
+const linked = { ...file, content: { encounters: [other.id, board.id] } };
+const secret = 'x'.repeat(43);
+const invite = { id: board.id, token: 'v1.test.' + 'y'.repeat(43) };
+const fragment = '#' + secret + '&board=' + board.id + '&invite=' + invite.token;
+
+async function renderLinked({ guest = false, boardInvite, hidden = false, dirty = false, editing = false }: {
+  guest?: boolean; boardInvite?: SessionBoardInvite; hidden?: boolean; dirty?: boolean; editing?: boolean;
+} = {}) {
+  if (!guest) vi.mocked(encountersApi.list).mockResolvedValueOnce([board, other]);
+  await act(async () => root.render(<Session key={JSON.stringify([guest, hidden, dirty, editing])} file={linked}
+    files={files} scope={guest ? '/public/link' : '/c/world'} guest={guest} boardInvite={boardInvite}
+    editing={editing} hidden={() => hidden} onNavigate={vi.fn()} onShare={vi.fn()} onChange={change} dirty={dirty} />));
+}
+
+it('keeps ordinary session links and refuses malformed board fragments, duplicate parameters and external paths', () => {
+  expect(parseSessionBoardInvite('#' + secret)).toEqual({ secret });
+  expect(parseSessionBoardInvite(fragment.replace('v1.', 'v1%2E'))).toEqual({ secret, board: invite });
+  for (const bad of [fragment.slice(1), fragment.replace(board.id, '//host'), fragment + '&board=' + board.id,
+    fragment + '&invite=test', fragment + '%0A', fragment + '%ab', fragment + '/slash', fragment.replace(invite.token, '')]) {
+    expect(parseSessionBoardInvite(bad)).toBeNull();
+  }
+});
+
+it('requires confirmation of one owned board even without linked characters and leaves session-only sharing separate', async () => {
+  await renderLinked();
+  expect(node.querySelectorAll('.campaign-session-invite-trigger')).toHaveLength(1);
+  expect(node.querySelector('.campaign-session-invite-trigger')?.getAttribute('aria-label')).toContain(board.name);
+  await clickAction('Пригласить в сессию и бой');
+  expect(node.textContent).toContain('Доступы независимы');
+  await clickAction('Отмена');
+  expect(campaignsApi.file).not.toHaveBeenCalled();
+  expect(campaignsApi.share).not.toHaveBeenCalled();
+  expect(encountersApi.issueInvite).not.toHaveBeenCalled();
+  await clickAction('Пригласить в сессию и бой');
+  vi.mocked(campaignsApi.file).mockResolvedValueOnce(linked);
+  vi.mocked(encountersApi.get).mockResolvedValueOnce(board);
+  vi.mocked(encountersApi.issueInvite).mockResolvedValueOnce({ token: invite.token, expires_at: new Date(Date.now() + 900000).toISOString() });
+  vi.mocked(campaignsApi.share).mockResolvedValueOnce({ token: secret });
+  await clickAction('Создать общую ссылку');
+  expect(encountersApi.issueInvite).toHaveBeenCalledExactlyOnceWith(board.id);
+  expect(campaignsApi.share).toHaveBeenCalledExactlyOnceWith('/c/world', file.id);
+  await clickAction('Скопировать ссылку');
+  const link = new URL(node.querySelector<HTMLInputElement>('input[readonly]')!.value);
+  expect(link.origin).toBe(window.location.origin);
+  expect([link.pathname, link.search, link.hash]).toEqual(['/campaigns/share', '', fragment]);
+  await clickAction('Закрыть');
+  expect(node.querySelector('input[readonly]')).toBeNull();
+  for (const value of [localStorage, sessionStorage, location.href]) {
+    expect(JSON.stringify(value)).not.toContain(secret);
+    expect(JSON.stringify(value)).not.toContain(invite.token);
+  }
+});
+
+it('rechecks access, membership of the saved session and board signing before creating a session link', async () => {
+  for (const flags of [{ dirty: true }, { hidden: true }, { editing: true }]) {
+    await renderLinked(flags);
+    expect(node.querySelector('.campaign-session-invite-trigger')).toBeNull();
+  }
+  await renderLinked();
+  await clickAction('Пригласить в сессию и бой');
+  for (const [current, saved] of [[other, linked], [board, file], [board, { ...linked, revision: 3 }]] as const) {
+    vi.mocked(encountersApi.get).mockResolvedValueOnce(current);
+    vi.mocked(campaignsApi.file).mockResolvedValueOnce(saved);
+    await clickAction('Создать общую ссылку');
+    expect(node.textContent).toContain('привязку');
+  }
+  expect(encountersApi.issueInvite).not.toHaveBeenCalled();
+  vi.mocked(encountersApi.get).mockResolvedValueOnce(board);
+  vi.mocked(campaignsApi.file).mockResolvedValueOnce(linked);
+  vi.mocked(encountersApi.issueInvite).mockRejectedValueOnce(Error(invite.token));
+  await clickAction('Создать общую ссылку');
+  expect(campaignsApi.share).not.toHaveBeenCalled();
+  expect(node.textContent).not.toContain(invite.token);
+  expect(node.querySelector('input[readonly]')).toBeNull();
+});
+
+it('offers a deliberate join only to signed-in guests and never requests the private board on session load', async () => {
+  auth.user = null;
+  await renderLinked({ guest: true, boardInvite: invite });
+  expect(node.querySelector('a[href="/login"]')?.textContent).toContain('Войти в аккаунт');
+  expect(node.innerHTML).not.toContain(invite.token);
+  auth.user = { id: 'reader' };
+  await renderLinked({ guest: true });
+  expect(node.textContent).not.toContain('Войти в бой');
+  await renderLinked({ guest: true, boardInvite: invite });
+  const link = node.querySelector<HTMLAnchorElement>('a[href*="#invite="]')!;
+  expect(link.textContent).toBe('Войти в бой');
+  expect(link.href).toBe(window.location.origin + '/encounter/' + board.id + '#invite=' + invite.token);
+  expect(link.rel).toContain('noreferrer');
+  expect(node.querySelector('.campaign-session-invite-trigger')).toBeNull();
+  expect(encountersApi.list).not.toHaveBeenCalled();
+  expect(encountersApi.get).not.toHaveBeenCalled();
+  expect(encountersApi.join).not.toHaveBeenCalled();
+  expect(encountersApi.issueInvite).not.toHaveBeenCalled();
+});
 
 it('confirms enrollment over LAN HTTP and replays exactly the same request after disconnect', async () => {
   vi.stubGlobal('crypto', {getRandomValues: crypto.getRandomValues.bind(crypto)});

@@ -633,10 +633,29 @@ func TestCharacterV3DeleteSerializesWithEncounterLinkWrite(t *testing.T) {
 		responseChannel <- response
 	}()
 
-	select {
-	case response := <-responseChannel:
-		t.Fatalf("DELETE bypassed the character row lock: %d %s", response.Code, response.Body.String())
-	case <-time.After(75 * time.Millisecond):
+	// Wait for the DELETE transaction itself to reach SELECT FOR UPDATE.
+	// A fixed sleep could finish before the handler even loaded the original
+	// character, exercising a stale link instead of the intended race.
+	var blocker int
+	if err := linkTransaction.Raw("SELECT pg_backend_pid()").Scan(&blocker).Error; err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		var waiting bool
+		if err := fixture.db.Raw("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND ? = ANY(pg_blocking_pids(pid)))", blocker).Scan(&waiting).Error; err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case response := <-responseChannel:
+			t.Fatalf("DELETE bypassed the character row lock: %d %s", response.Code, response.Body.String())
+		case <-deadline:
+			t.Fatal("DELETE never reached the character row lock")
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 	encounterID := uuid.New()
 	if err := linkTransaction.Model(&CharacterV3{}).

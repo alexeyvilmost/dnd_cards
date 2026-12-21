@@ -524,8 +524,12 @@ func (rc *RoguelikeController) Create(c *gin.Context) {
 		return
 	}
 	var request CreateRoguelikeRunRequest
-	if err := c.ShouldBindJSON(&request); err != nil || (request.SourceCharacterID == uuid.Nil && len(request.SourceCharacterIDs) == 0 && len(request.Templates) == 0 && request.ChallengeCode == "") {
+	if err := c.ShouldBindJSON(&request); err != nil || (request.RepeatRunID == nil && request.SourceCharacterID == uuid.Nil && len(request.SourceCharacterIDs) == 0 && len(request.Templates) == 0 && request.ChallengeCode == "") {
 		writeGameplayError(c, http.StatusBadRequest, "source_required", gin.H{"error": "выберите персонажа для забега"})
+		return
+	}
+	if request.RepeatRunID != nil {
+		rc.repeatUrvinStart(c, userID, request)
 		return
 	}
 	var created *RoguelikeRun
@@ -537,7 +541,7 @@ func (rc *RoguelikeController) Create(c *gin.Context) {
 		if err := prepareUrvinRequest(tx, &request); err != nil {
 			return err
 		}
-		if len(request.Templates) > 0 {
+		if len(request.Templates) > 0 || len(request.SourceCharacterIDs) > 0 {
 			ids := request.SourceCharacterIDs
 			if request.SourceCharacterID != uuid.Nil {
 				if len(ids) > 0 {
@@ -546,21 +550,7 @@ func (rc *RoguelikeController) Create(c *gin.Context) {
 				ids = []uuid.UUID{request.SourceCharacterID}
 			}
 			var err error
-			created, err = createRoguelikePartyFromSelection(tx, userID, ids, request.Templates, request.ChallengeCode)
-			if err == nil {
-				err = configureRoguelikeMode(tx, created, request)
-			}
-			return err
-		}
-		if len(request.SourceCharacterIDs) > 0 {
-			if request.SourceCharacterID != uuid.Nil {
-				return roguelikeError(400, "ambiguous_party", "Передайте один способ выбора персонажей")
-			}
-			var err error
-			created, err = createRoguelikeParty(tx, userID, request.SourceCharacterIDs)
-			if err == nil {
-				err = configureRoguelikeMode(tx, created, request)
-			}
+			created, err = createRoguelikePartyFromSelection(tx, userID, ids, request)
 			return err
 		}
 		var source CharacterV3
@@ -624,7 +614,7 @@ func (rc *RoguelikeController) Create(c *gin.Context) {
 		run.Character = &clone
 		run.Character.AccessMode = characterV3AccessOwner
 		created = run
-		return configureRoguelikeMode(tx, run, request)
+		return configureRoguelikeMode(tx, run, request, []CharacterV3{source})
 	}, options...)
 	if err != nil {
 		writeRoguelikeError(c, err)
@@ -639,7 +629,7 @@ func (rc *RoguelikeController) List(c *gin.Context) {
 		return
 	}
 	var runs []RoguelikeRun
-	if err := rc.db.Preload("Character").Where("user_id = ?", userID).Order("updated_at DESC").Find(&runs).Error; err != nil {
+	if err := rc.db.Preload("Character", "user_id = ?", userID).Where("user_id = ?", userID).Order("updated_at DESC").Find(&runs).Error; err != nil {
 		writeRoguelikeError(c, err)
 		return
 	}
@@ -652,6 +642,7 @@ func (rc *RoguelikeController) List(c *gin.Context) {
 		}
 		if runs[index].Character != nil {
 			runs[index].Character.AccessMode = characterV3AccessOwner
+			runs[index].CanRepeatStart = canRepeatUrvinStart(&runs[index])
 		}
 	}
 	// Kept for older clients; source sheets are reusable run templates and are never occupied.
@@ -680,6 +671,7 @@ func (rc *RoguelikeController) Get(c *gin.Context) {
 		writeRoguelikeError(c, err)
 		return
 	}
+	run.CanRepeatStart = canRepeatUrvinStart(run)
 	rc.writeCombatReadResponse(c, run)
 }
 

@@ -54,6 +54,19 @@ export async function runMigrationRehearsal(input,adapter){
     if(!equal(after.versions,request.target.map(row=>row.id).sort())||after.historyHash!==before.historyHash)throw Error('Successful expansion altered history or omitted ledger rows');
     record('atomic-ddl-ledger',{schemaProofHash:applied.result.schemaProofHash,historyHash:after.historyHash,versions:after.versions});
 
+    // Treat the first successful receipt as lost: re-observe and run the same
+    // immutable request again. No failure flag or hidden application branch.
+    stage='repeat-after-commit';const observed=receiptValid(await adapter.execute(first,request,{inspectOnly:true}),request,{applied:0});
+    const repeated=receiptValid(await adapter.execute(first,request),request,{applied:0});
+    if(observed.result.schemaProofHash!==applied.result.schemaProofHash||repeated.result.schemaProofHash!==applied.result.schemaProofHash)throw Error('Lost-ack replay changed schema proof');
+    unchanged(after,await adapter.snapshot(first));
+    record('repeat-after-commit',{reapplied:0,schemaProofHash:repeated.result.schemaProofHash,historyHash:after.historyHash});
+
+    stage='schema-proof';await adapter.mutate(first,'trigger-when-false');const corrupt=await adapter.snapshot(first);
+    await rejected(()=>adapter.execute(first,request,{inspectOnly:true}));await rejected(()=>adapter.execute(first,request));unchanged(corrupt,await adapter.snapshot(first));
+    record('schema-proof',{tamperedTriggerRejected:true,noSilentRepair:true});
+    await retire(first);
+
     stage='crash-before-ledger';const crash=await trial(),crashBefore=await adapter.snapshot(crash);let handle;
     try{
       handle=await adapter.beginBlocked(crash,request,'ledger',metadata.migrationLockId);
@@ -65,14 +78,6 @@ export async function runMigrationRehearsal(input,adapter){
     receiptValid(await adapter.execute(crash,request),request);
     record('crash-before-ledger',{transactionRolledBack:true,restartPassed:true,committedBaselineHash:evidenceHash(crashBefore)});
     await retire(crash);
-
-    // Treat the first successful receipt as lost: re-observe and run the same
-    // immutable request again. No failure flag or hidden application branch.
-    stage='repeat-after-commit';const observed=receiptValid(await adapter.execute(first,request,{inspectOnly:true}),request,{applied:0});
-    const repeated=receiptValid(await adapter.execute(first,request),request,{applied:0});
-    if(observed.result.schemaProofHash!==applied.result.schemaProofHash||repeated.result.schemaProofHash!==applied.result.schemaProofHash)throw Error('Lost-ack replay changed schema proof');
-    unchanged(after,await adapter.snapshot(first));
-    record('repeat-after-commit',{reapplied:0,schemaProofHash:repeated.result.schemaProofHash,historyHash:after.historyHash});
 
     stage='same-connection-lock';const locked=await trial();handle=undefined;
     try{
@@ -89,11 +94,6 @@ export async function runMigrationRehearsal(input,adapter){
     record('unknown-migration-rejected',{rejected:true,committedStateHash:evidenceHash(unknownBefore)});
     await retire(unknown);
 
-    stage='schema-proof';await adapter.mutate(first,'trigger-when-false');const corrupt=await adapter.snapshot(first);
-    await rejected(()=>adapter.execute(first,request,{inspectOnly:true}));await rejected(()=>adapter.execute(first,request));unchanged(corrupt,await adapter.snapshot(first));
-    record('schema-proof',{tamperedTriggerRejected:true,noSilentRepair:true});
-    await retire(first);
-
     // Main clone is expanded only after all destructive fault scenarios ran on
     // private sibling databases. Old app reads/retries remain on this clone.
     stage='old-readers-after-expansion';const mainBefore=await adapter.snapshot('main');receiptValid(await adapter.execute('main',request),request);
@@ -109,6 +109,8 @@ export async function runMigrationRehearsal(input,adapter){
     const errors=[];for(const db of trials.reverse())try{await adapter.dropTrial(db);}catch{errors.push('owned-trial-cleanup-failed');}
     cleanup={status:errors.length?'failed':'trials-cleared',remaining:errors.length};if(errors.length)failed??=Error('Migration trial cleanup incomplete');
   }
+  // Keep the wire format canonical regardless of the order of the destructive trials.
+  checks.sort((a,b)=>migrationScenarios.indexOf(a.id)-migrationScenarios.indexOf(b.id));
   if(failed)throw Object.assign(Error('Exact-image additive rehearsal failed',{cause:failed}),{migrationReport:{status:'failed',failureStage:stage,checks,cleanup}});
   const report={schemaVersion:1,kind:'additive-migration-rehearsal',execution:'docker',status:'passed',candidateHash:input.candidateHash,
     candidateSourceCommit:request.candidateSourceCommit,candidateInputFingerprint:request.candidateInputFingerprint,

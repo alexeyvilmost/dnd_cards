@@ -34,7 +34,7 @@ export function validatePublicActive(active){
     // validateActive already applies the exact retirement state/request field
     // schema, including nested preimages; no private extras are projected away.
     if(d.status==='verified-character-retirement')return active;
-    const afterRetirement=r.kind==='handouts-after-retirement';
+    const afterRetirement=r.kind==='handouts-after-retirement'||r.kind==='catalog-after-handouts';
     const retained=afterRetirement&&r.retirementProofHash!==undefined;
     exact(d,['schemaVersion','status','migrationSet','schemaProofHash','approvalHash','request','executorImageDigest',...(retained?['retirementBaseline']:[])]);
     const common=['schemaVersion','releaseId','target','candidateSourceCommit','candidateInputFingerprint'];

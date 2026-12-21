@@ -16,6 +16,9 @@ const (
 // it opens a transaction. Legacy events are documented free-form log strings;
 // structured log payloads use the same EngineEvent validator as CharacterV3.
 func validateEncounterApplyEnvelope(req ApplyRequest) error {
+	if err := validateEncounterInteraction(req); err != nil {
+		return err
+	}
 	for _, field := range []struct {
 		name  string
 		count int

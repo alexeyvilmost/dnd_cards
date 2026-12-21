@@ -2,6 +2,7 @@ import { useContext, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronUp, LayoutDashboard, RotateCcw } from 'lucide-react';
 import DialogShell from '../DialogShell';
+import PrivateCopy from '../PrivateCopy';
 import {
   sheetBlockLabels, sheetLayout, SheetPreferencesContext, type SheetBlockGroup, type SheetLayout,
 } from './sheetPreferences';
@@ -18,6 +19,7 @@ function LayoutDialog({ layout, classic, hasSpells, close, apply }: {
   close: () => void; apply: (layout: SheetLayout) => void;
 }) {
   const [draft, setDraft] = useState(layout);
+  const preferences = useContext(SheetPreferencesContext);
   const groups: SheetBlockGroup[] = classic ? ['tabs'] : ['columns', ...draft.columns as (keyof typeof sheetBlockLabels.columns)[]];
   const reset = () => {
     const defaults = sheetLayout();
@@ -31,7 +33,11 @@ function LayoutDialog({ layout, classic, hasSpells, close, apply }: {
     <h2>Расположение блоков</h2>
     <p>{classic ? 'Измените порядок вкладок в нижнем меню.' :
       'Перемещайте колонки и разделы внутри них. На телефоне колонки идут сверху вниз.'}
-      {' '}Порядок сохранится для этого персонажа в этом браузере.</p>
+      {' '}Для переноса на другое устройство сохраните копию в аккаунте.</p>
+    {preferences && <PrivateCopy ownerId={preferences.ownerId} kind="sheet" scope={preferences.characterId}
+      read={() => ({layout: draft, favorites: preferences.favorites})}
+      beforeRestore={() => JSON.stringify([draft, localStorage.getItem(preferences.key)])}
+      restore={doc => {setDraft(preferences.restore(doc)); close();}} />}
     <div className="sheet-layout-lists">
       {groups.map(group => {
         const keys = visible(group);
@@ -74,7 +80,7 @@ export default function SheetLayoutButton({ classic, hasSpells }: { classic: boo
     <button type="button" className="sheet-header-btn" aria-label="Расположение блоков" aria-haspopup="dialog" onClick={() => setOpen(true)}>
       <LayoutDashboard size={16} /><span className="sheet-header-btn-label">Блоки</span>
     </button>
-    {open && <LayoutDialog layout={preferences.layout} classic={classic} hasSpells={hasSpells}
+    {open && <LayoutDialog key={preferences.key} layout={preferences.layout} classic={classic} hasSpells={hasSpells}
       close={() => setOpen(false)} apply={layout => { preferences.save({ layout }); setOpen(false); }} />}
   </>;
 }

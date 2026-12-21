@@ -5,6 +5,13 @@ const c = (actorId: string, hp: number): Combatant => ({ actorId, name: actorId,
 const st = (combatants: Combatant[], round = 1, activeIndex = 0): EncounterState => ({ combatants, round, activeIndex });
 
 describe('applyEncounterEvent (зеркало серверного applyOps)', () => {
+  it('вставляет призыв по серверной очереди, сохраняя ход противника',()=>{
+    const initial=st([c('hero',15),c('enemy',8)],1,1);
+    const result=applyEncounterEvent(initial,{seq:1,add:[c('spirit',6)],summonOrder:['hero','spirit','enemy'],active_index:2});
+    expect(result.combatants.map(row=>row.actorId)).toEqual(['hero','spirit','enemy']);
+    expect(result.combatants[result.activeIndex].actorId).toBe('enemy');
+    expect(applyEncounterEvent(result,{seq:2,summonOrder:['spirit','spirit','hero']}).combatants).toEqual(result.combatants);
+  });
   it('показывает управление только мастеру, владельцу листа или назначенному игроку', () => {
     const creature: Combatant = { ...c('pet', 4), controllerUserId: 'player', ownerUserId: 'other' };
     expect(canPatchCombatant(creature, 'other', false)).toBe(false);

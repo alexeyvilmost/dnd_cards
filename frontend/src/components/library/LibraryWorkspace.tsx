@@ -4,6 +4,7 @@ import { BookmarkPlus, Check, FolderPlus, ListFilter, Pencil, Star, Trash2, X } 
 import { Link } from 'react-router-dom';
 import { newRequestId } from '../../api/requestId';
 import DialogShell from '../DialogShell';
+import PrivateCopy from '../PrivateCopy';
 import { LIBRARY_CATALOG, type LibrarySection } from './libraryCatalog';
 import {
   filterQuery, libraryFilterPath, readWorkspace, refKey, toggleRef, workspaceKey, writeWorkspace,
@@ -156,7 +157,13 @@ function PersonalLibrary({ userId, kind, params, children }: Props & { userId: s
         </div>)}
       </>}
       {error && <span role="alert">{error}</span>}
-      <p className="library-chrome-status">Подборки и фильтры доступны вашему аккаунту в этом браузере.</p>
+      {(panel === 'entries' || panel === 'filters') && !issue && <PrivateCopy kind="library" scope="self" ownerId={userId} disabled={busy}
+        read={() => readWorkspace(userId)} beforeRestore={() => JSON.stringify(readWorkspace(userId))}
+        restore={document => {
+          const next = writeWorkspace(userId, data, document as Workspace);
+          setStored({data: next, issue: ''});
+          setTarget(''); currentTargets.delete(userId); setError('');
+        }} />}
     </DialogShell>, document.body)}
     {children}
   </WorkspaceContext.Provider>;

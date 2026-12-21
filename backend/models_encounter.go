@@ -76,11 +76,14 @@ type BattleLogEntry struct {
 // Сервер применяет всё, бампит seq, write-through боевого состояния в листы персонажей,
 // пишет журналы (боя + персонажей) и шлёт подписчикам.
 type ApplyRequest struct {
+	// Assigned only by the server, never deserialized from a request.
+	summonOrder []string
 	CommandID      *uuid.UUID            `json:"command_id,omitempty"`
 	RevokeUserID   *uuid.UUID            `json:"revoke_user_id,omitempty"`
 	AssignCreature *EncounterControl     `json:"assign_creature,omitempty"`
 	Decision       *EncounterDecision    `json:"decision,omitempty"`
 	Sheet          *EncounterSheetChange `json:"sheet,omitempty"`
+	Interaction    *EncounterInteraction `json:"interaction,omitempty"`
 	// ExpectedSeq is the encounter snapshot version the caller used to build
 	// this operation. It is required by Apply and compared while the encounter
 	// row is locked, before any state, journal, or CharacterV3 mutation.

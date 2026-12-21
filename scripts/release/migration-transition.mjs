@@ -1,4 +1,4 @@
-import {evidenceHash,compositionFingerprint,validateMigrationSet,assertObservedMigrationBinding,additiveMigrationIDs as allowed,handoutsWriterExpansion,handoutsMigrationIdentity} from './validate-manifest.mjs';
+import {evidenceHash,compositionFingerprint,validateMigrationSet,assertObservedMigrationBinding,additiveMigrationIDs as allowed,handoutsWriterExpansion,handoutsMigrationIdentity,catalogWriterExpansion,catalogExpansionIdentities} from './validate-manifest.mjs';
 import {isLegacyBaseline,validateLegacyBaseline,legacyMigrationBaseline} from './legacy-baseline.mjs';
 import {validateRetirementDatabaseState,retirementDatabaseStateFromInspection,retirementSQLHash} from './retirement-state.mjs';
 import {retirementInspectionFromExecution} from './retirement-execution-result.mjs';
@@ -27,9 +27,20 @@ export function databaseMigrationSet(active){return active.database?.migrationSe
 function installedRetirement(rows){
   return rows.some(row=>equal(row,{id:characterRetirementMigrationId,checksum:retirementSQLHash}));
 }
+const catalogKind='catalog-after-handouts';
+function recordedExpansion(request){
+  return request.kind==='handouts-after-retirement'||request.kind===catalogKind;
+}
 export function migrationRequestBaseline(active,candidate){
   const expectedCurrent=databaseMigrationSet(active);
   if(expectedCurrent.some(row=>row.id===characterRetirementMigrationId)){
+    if(catalogWriterExpansion(candidate,active.manifest)){
+      validateDatabaseState(active);
+      if(isLegacyBaseline(active)||!installedRetirement(expectedCurrent)||!equal(active.manifest.migrationSet,expectedCurrent)
+        ||active.database?.request?.kind!=='handouts-after-retirement'||!hash(active.database.request.retirementProofHash))
+        throw Error('Verified handouts installation and original retirement proof required');
+      return {schemaVersion:1,kind:catalogKind,expectedCurrent,retirementProofHash:active.database.request.retirementProofHash};
+    }
     if(isLegacyBaseline(active)||!installedRetirement(expectedCurrent)||!equal(active.manifest.migrationSet,expectedCurrent)
       ||!handoutsWriterExpansion(candidate,active.manifest))throw Error('Only handouts may follow an exactly adopted retirement');
     const saved=active.database?validateRetirementDatabaseState(active):null;
@@ -53,15 +64,17 @@ export function validateDatabaseState(active) {
     assertObservedMigrationBinding(data.migrationSet,data.request.expectedCurrentIds,data.request.baselineObservationHash);
   }else if(!validSet(data.request.expectedCurrent))throw Error('Invalid persisted migration baseline');
   if(data.migrationSet.some(row=>row.id===characterRetirementMigrationId)){
-    const baseline=data.request.expectedCurrent;
-    if(isLegacyBaseline(active)||observedLegacy||data.request.kind!=='handouts-after-retirement'||!installedRetirement(baseline)
-      ||!handoutsWriterExpansion({migrationSet:data.migrationSet},{migrationSet:baseline})
+    const baseline=data.request.expectedCurrent,catalog=data.request.kind===catalogKind;
+    const expansion=catalog?catalogWriterExpansion:handoutsWriterExpansion;
+    if(isLegacyBaseline(active)||observedLegacy||!recordedExpansion(data.request)||!installedRetirement(baseline)
+      ||!expansion({migrationSet:data.migrationSet},{migrationSet:baseline})
       ||!equal(active.manifest.migrationSet,baseline)&&!equal(active.manifest.migrationSet,data.migrationSet))throw Error('Installed retirement requires its separate recorded observation format');
-    if(data.retirementBaseline!==undefined||data.request.retirementProofHash!==undefined){
-      const saved=validateRetirementDatabaseState({manifest:{migrationSet:baseline},database:data.retirementBaseline});
-      if(!equal(saved.migrationSet,baseline)||data.request.retirementProofHash!==saved.schemaProofHash)throw Error('Retirement proof differs from installed predecessor');
+    if(catalog||data.retirementBaseline!==undefined||data.request.retirementProofHash!==undefined){
+      const original=catalog?baseline.slice(0,-1):baseline;
+      const saved=validateRetirementDatabaseState({manifest:{migrationSet:original},database:data.retirementBaseline});
+      if(!equal(saved.migrationSet,original)||data.request.retirementProofHash!==saved.schemaProofHash)throw Error('Retirement proof differs from installed predecessor');
     }
-  }else if(data.retirementBaseline!==undefined||data.request.retirementProofHash!==undefined||data.request.kind==='handouts-after-retirement')throw Error('Unexpected retirement binding');
+  }else if(data.retirementBaseline!==undefined||data.request.retirementProofHash!==undefined||recordedExpansion(data.request))throw Error('Unexpected retirement binding');
   for(const row of isLegacyBaseline(active)?active.migrationIds.map(id=>({id})):active.manifest.migrationSet)if(!data.migrationSet.some(item=>isLegacyBaseline(active)?item.id===row.id:equal(item,row)))throw Error('Application expects a migration absent from observed database');
   for(const row of data.migrationSet)if(!(observedLegacy?data.request.expectedCurrentIds.includes(row.id):data.request.expectedCurrent.some(item=>equal(item,row)))&&!allowed.has(row.id))throw Error('Persisted database expansion contains an unapproved migration');
 }
@@ -83,8 +96,8 @@ export function migrationTransition(candidate,bundle,active) {
     ||migrationScenarios.some(scenario=>!report.scenarios.includes(scenario)))throw Error('Matching additive migration rehearsal and backward compatibility approval required');
   if(legacy&&(approval.baselineObservationHash!==active.observationHash||report.baselineObservationHash!==active.observationHash))throw Error('Legacy migration approval belongs to another observation');
   const check=report.checks?.find(row=>row.id==='atomic-ddl-ledger'),proof=check?.schemaProofHash;
-  if(request.kind==='handouts-after-retirement'&&(check?.status!=='passed'||!hash(proof)||report.retirementProofHash!==request.retirementProofHash))throw Error('Exact post-retirement schema rehearsal required');
-  return {mode:'additive-298-300',baseline,target,added,approvalHash:evidenceHash(approval),...(request.kind==='handouts-after-retirement'?{expectedSchemaProofHash:proof}:{}),request:{...request,releaseId:candidate.releaseId,
+  if(recordedExpansion(request)&&(check?.status!=='passed'||!hash(proof)||report.retirementProofHash!==request.retirementProofHash))throw Error('Exact post-retirement schema rehearsal required');
+  return {mode:'additive-298-300',baseline,target,added,approvalHash:evidenceHash(approval),...(recordedExpansion(request)?{expectedSchemaProofHash:proof}:{}),request:{...request,releaseId:candidate.releaseId,
     target,candidateSourceCommit:candidate.components.backend.sourceCommit,candidateInputFingerprint:candidate.components.backend.inputFingerprint}};
 }
 export function databaseStateFromResult(plan,receipt) {
@@ -94,11 +107,13 @@ export function databaseStateFromResult(plan,receipt) {
     ||!equal(receipt.result.observedVersions,[...transition.target.map(row=>row.id)].sort())
     ||receipt.build?.sourceCommit!==transition.request.candidateSourceCommit||receipt.build?.inputFingerprint!==transition.request.candidateInputFingerprint||receipt.build?.provenance!=='baked')throw Error('Migration observation is incomplete or belongs to another candidate');
   if(transition.request.schemaVersion===2&&receipt.result.baselineObservationHash!==transition.request.baselineObservationHash)throw Error('Migration observation differs from legacy baseline');
-  if(transition.request.kind==='handouts-after-retirement'&&(receipt.result.schemaProofHash!==transition.expectedSchemaProofHash
+  const catalog=transition.request.kind===catalogKind;
+  const expected=catalog?catalogExpansionIdentities.map(r=>r.id):[handoutsMigrationIdentity.id];
+  if(recordedExpansion(transition.request)&&(receipt.result.schemaProofHash!==transition.expectedSchemaProofHash
     ||receipt.result.rollbackReadersSafe!==true||!Array.isArray(receipt.result.applied)
-    ||receipt.result.applied.length&&!equal(receipt.result.applied,[handoutsMigrationIdentity.id])))throw Error('Post-retirement schema differs from exact rehearsal');
+    ||receipt.result.applied.length&&!equal(receipt.result.applied,expected)))throw Error('Post-retirement schema differs from exact rehearsal');
   return {schemaVersion:1,status:'verified-additive',migrationSet:transition.target,schemaProofHash:receipt.result.schemaProofHash,
-    ...(transition.request.retirementProofHash?{retirementBaseline:structuredClone(plan.previous.database)}:{}),
+    ...(transition.request.retirementProofHash?{retirementBaseline:structuredClone(catalog?plan.previous.database.retirementBaseline:plan.previous.database)}:{}),
     approvalHash:transition.approvalHash,request:transition.request,executorImageDigest:plan.desired.manifest.components.backend.imageDigest};
 }
 export function stateWithDatabase(active,database){const state={...active,database};validateDatabaseState(state);return state;}

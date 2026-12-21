@@ -105,7 +105,7 @@ func TestReleaseRetirementInspectionReadOnlyAndRejectsDrift(t *testing.T) {
 			case "legacy-inventory-returned":
 				mutation = `INSERT INTO inventories VALUES(3,'character',1,NULL)`
 			case "missing-v3":
-				mutation = `DROP TABLE characters_v3`
+				mutation = `ALTER TABLE private_copies DROP CONSTRAINT private_copies_character_id_fkey; DROP TABLE characters_v3`
 			case "ledger-rule":
 				mutation = `CREATE RULE ledger_read AS ON DELETE TO schema_migrations DO INSTEAD NOTHING`
 			case "ledger-rls":

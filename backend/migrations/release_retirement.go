@@ -111,14 +111,12 @@ func (m *Migrator) InspectReleaseRetirement(ctx context.Context, request Release
 			ordinary = append(ordinary, row)
 		}
 	}
-	// Preserve inspection of historical receipts issued before 308. Only the
-	// inspection path may omit that one later table from its accepted proof.
+	// Historical retirement receipts predate later additive tables. Supply
+	// their exact identities for registry validation only, never for writes.
 	target := ordinary
-	if _, hasHandouts := identities["308_handouts"]; !hasHandouts {
-		for _, row := range AdditiveMigrationIdentities() {
-			if row.ID == "308_handouts" {
-				target = append(target, row)
-			}
+	for _, row := range AdditiveMigrationIdentities() {
+		if _, exists := identities[row.ID]; !exists && (row.ID == "308_handouts" || row.ID == "309_catalog_versions" || row.ID == "310_scenario_spells" || row.ID == "311_private_copies") {
+			target = append(target, row)
 		}
 	}
 	if _, _, err = validateReleaseMigrationRequest(ReleaseMigrationRequest{SchemaVersion: 1, ReleaseID: request.ReleaseID, ExpectedCurrent: ordinary, Target: target}); err != nil {
@@ -186,6 +184,17 @@ func retirementStructureProof(ctx context.Context, tx *sql.Tx, observed []string
 	}
 	if !slices.Contains(observed, "308_handouts") {
 		delete(additive, "handouts")
+	}
+	if !slices.Contains(observed, "309_catalog_versions") {
+		delete(additive, "catalog_versions")
+		delete(additive, "version_functions")
+		delete(additive, "version_triggers")
+	}
+	if !slices.Contains(observed, "310_scenario_spells") {
+		delete(additive, "scenario_spell_repairs")
+	}
+	if !slices.Contains(observed, "311_private_copies") {
+		delete(additive, "private_copies")
 	}
 	additiveProof, err := json.Marshal(additive)
 	if err != nil || request != nil && hashBytes(additiveProof) != request.ExpectedAdditiveSchemaProofHash {

@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {databaseStateFromRetirementInspection,stateWithDatabase,migrationTransition,databaseMigrationSet,requiresOldReaders,migrationScenarios,databaseStateFromResult} from './migration-transition.mjs';
-import {evidenceHash,compositionFingerprint,handoutsMigrationIdentity,lifecycleMigrationIdentity,presentationMigrationIdentity} from './validate-manifest.mjs';
+import {evidenceHash,compositionFingerprint,catalogExpansionIdentities,handoutsMigrationIdentity,lifecycleMigrationIdentity,presentationMigrationIdentity} from './validate-manifest.mjs';
 import {migrationRehearsalRequest} from './migration-rehearsal.mjs';
 import {validateActive,createDeploymentStore} from './deploy-state.mjs';
 import {validatePublicActive} from './active-projection.mjs';
@@ -38,6 +38,30 @@ for(const retained of [true,false])test('handouts preserve the previously adopte
  const rollback=stateWithDatabase(previous,database),active=stateWithDatabase({...previous,manifest:candidate},database);
  assert.equal(requiresOldReaders(rollback),true);assert.equal(requiresOldReaders(active),false);
  validatePublicActive(rollback);validatePublicActive(active);
+ const next=[...target,...catalogExpansionIdentities];
+ const catalog={...candidate,releaseId:'catalog-new',previousReleaseId:candidate.releaseId,migrationSet:next};
+ const propose=manifest=>migrationRehearsalRequest({active,manifest});
+ assert.throws(()=>propose({...catalog,migrationSet:next.slice(0,-1)}));
+ assert.throws(()=>propose({...catalog,migrationSet:[...next.slice(0,-1),{...next.at(-1),checksum:h('3')}]}));
+ if(!retained)assert.throws(()=>propose(catalog));
+ else{
+  const req2=propose(catalog);
+  assert.equal(req2.kind,'catalog-after-handouts');
+  assert.equal(req2.retirementProofHash,previous.database.schemaProofHash);
+  const report2={...report,baseline:target,target:next};
+  const bundle2={reports:{additiveMigrations:report2},migrationApproval:{...bundle.migrationApproval,baseline:target,target:next,
+   compositionFingerprint:compositionFingerprint(catalog),reportHash:evidenceHash(report2)}};
+  const change=migrationTransition(catalog,bundle2,active);
+  const plan2={migration:change,previous:active,desired:{manifest:catalog}};
+  const result2={...result,result:{...result.result,releaseId:catalog.releaseId,observedVersions:next.map(x=>x.id).sort(),applied:catalogExpansionIdentities.map(x=>x.id)}};
+  const db2=databaseStateFromResult(plan2,result2);
+  assert.deepEqual(db2.retirementBaseline,previous.database);
+  validatePublicActive(stateWithDatabase(active,db2));
+  validatePublicActive(stateWithDatabase({...active,manifest:catalog},db2));
+  for(const proof of [undefined,h('0')])
+   assert.throws(()=>validatePublicActive(stateWithDatabase(active,{...db2,request:{...db2.request,retirementProofHash:proof}})));
+  assert.throws(()=>databaseStateFromResult(plan2,{...result2,result:{...result2.result,applied:result2.result.applied.slice(1)}}));
+ }
  for(const change of [{schemaProofHash:h('9')},{applied:[retirementMigrationId]},{rollbackReadersSafe:false}])
   assert.throws(()=>databaseStateFromResult(plan,{...result,result:{...result.result,...change}}));
  for(const mutate of [s=>delete s.database.request.kind,s=>s.database.request.retirementProofHash=h('0'),s=>s.database.request.extra='private',

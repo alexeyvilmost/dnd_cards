@@ -59,12 +59,12 @@ test('actual executable metadata excludes retained ledger IDs while the rehearsa
  assert.throws(()=>assertExecutableMigrationRegistry(f.metadata,target,before.filter(row=>row.id!==retiredObservedMigrationIds[0])));
  assert.throws(()=>assertExecutableMigrationRegistry(f.metadata,[...target,{id:'012_unknown',kind:'observed-id-only',observationHash:hash('8')}],[...before,{id:'012_unknown'}]));
 });
-test('all scenarios fit three full database copies and retain the first until repeat/schema proof',async()=>{
+test('all scenarios fit two full database copies and retain the first until repeat/schema proof',async()=>{
  const f=fixture(),create=f.adapter.createTrial;let peak=f.dbs.size;
- f.adapter.createTrial=async()=>{assert.ok(f.dbs.size<3,'completed siblings must be retired before another full copy');const id=await create();peak=Math.max(peak,f.dbs.size);return id;};
+ f.adapter.createTrial=async()=>{assert.ok(f.dbs.size<2,'completed siblings must be retired before another full copy');const id=await create();peak=Math.max(peak,f.dbs.size);return id;};
  const result=await runMigrationRehearsal(f.input,f.adapter);validateMigrationRehearsal(f.input,result);
- assert.equal(peak,3);assert.deepEqual(result.report.checks.map(row=>row.id),migrationScenarios);
- assert.deepEqual(f.calls.filter(row=>row[0]==='drop').map(row=>row[1]),['trial2','trial3','trial4','trial1']);
+ assert.equal(peak,2);assert.deepEqual(result.report.checks.map(row=>row.id),migrationScenarios);
+ assert.deepEqual(f.calls.filter(row=>row[0]==='drop').map(row=>row[1]),['trial1','trial2','trial3','trial4']);
  assert.ok(f.calls.findIndex(row=>row[0]==='drop'&&row[1]==='trial1')>f.calls.findIndex(row=>row[0]==='mutate'&&row[2]==='trigger-when-false'));
  assert.deepEqual([...f.dbs.keys()],['main']);
 });

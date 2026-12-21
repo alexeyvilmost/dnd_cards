@@ -11,6 +11,8 @@ import { executeCombatAction, setSoloCombatMount } from './engine';
 import { validateMechanics } from '../engine/validateMechanics';
 import { immediateSoloCombatTargetIds } from './actionChoices';
 import { migrateWorldState } from '../rules-core/worldMigration';
+import {executeSheetCanonicalAction,settleSheetSummons} from '../character/sheetActionOrchestrator';
+import {projectEncounterSummons} from '../battle/encounterSummons';
 
 const RULESET: RulesetReference = {
   systemId: 'dnd5e-2024', releaseId: 'summon-test', contentHash: 'summon-hash', errataVersion: '2024',
@@ -104,6 +106,51 @@ function state(action = summonAction()): SoloCombatState {
 }
 
 describe('data-owned summon lifecycle', () => {
+  it('casts with ordinary sheet costs, then expires on loss of concentration, incapacitation or zero HP',()=>{
+    const action=summonAction();
+    const world=state(action).world;
+    world.scene={mode:'exploration'};
+    world.concentrations={};
+    const cast=executeSheetCanonicalAction({
+      canonical:{action,runtime:{actorId:'owner',world,actions:[action],cards:[],catalog:{getAction:id=>id===action.id?action:undefined},resourceBindings:{},actionFor:()=>action}},
+      state:world.actors.owner.runtime,
+      declaration:{sceneMode:'encounter',targetIds:[],spell:{grantId:'owner:summon-grant',mode:'normal',castLevel:2}},
+    });
+    expect(cast.state.resources).toMatchObject({action:0,spell_slot_2:0});
+    const sheet=cast.canonicalWorld;
+    const params={seed:'beast',round:8,previous:[],hp:10};
+    const row=projectEncounterSummons(sheet,'owner',params,[action]).companions[0];
+    expect(row).toMatchObject({kind:'spell',name:'Дух зверя',hp:20,maxHp:20,ac:13,duration:'concentration'});
+    const old={key:row.key,round:8};
+    for (const change of [{hp:0,previous:[old]},{hp:10,previous:[{...old,hp:0}]},{hp:10,previous:[{...old,removed:true}]}]){
+      const expired=projectEncounterSummons(sheet,'owner',{...params,...change},[]);
+      expect(expired.companions).toEqual([]);
+      expect(expired.updated!.concentrations.owner).toBeUndefined();
+    }
+    expect(projectEncounterSummons({...sheet,concentrations:{}},'owner',params,[action]).companions).toEqual([]);
+    expect(()=>projectEncounterSummons(sheet,'owner',params,[])).toThrow(/source/);
+  });
+
+  it('tracks a second data-driven profile across rounds and reentry without refreshing the duration',()=>{
+    const action=summonAction({rounds:2});
+    const primitive=action.mechanics.primitive as Record<string,unknown>;
+    primitive.name='Светлячок';
+    primitive.summon_key='firefly';
+    const world=state(action).world;
+    world.scene={mode:'exploration'};
+    const sheet=settleSheetSummons(world,'owner',action,3);
+    const params={seed:'firefly',round:8,previous:[],hp:10};
+    const row=projectEncounterSummons(sheet,'owner',params,[action]).companions[0];
+    expect(row).toMatchObject({kind:'spell',name:'Светлячок',hp:25,ac:14,rounds:2});
+    const previous=[{key:row.key,round:8,hp:12}];
+    const turn=projectEncounterSummons(sheet,'owner',{...params,round:9,previous},[]);
+    expect(turn.companions[0]).toMatchObject({hp:12,rounds:1});
+    expect(projectEncounterSummons(turn.updated!,'owner',params,[action]).companions[0]).toMatchObject({hp:12,rounds:1});
+    expect(projectEncounterSummons(sheet,'owner',{...params,round:10,previous},[]).companions).toEqual([]);
+    sheet.actors['owner:summon:firefly'].ac=42;
+    expect(()=>projectEncounterSummons(sheet,'owner',params,[action])).toThrow(/profile/);
+  });
+
   it('fails closed for malformed policies', () => {
     expect(immediateSoloCombatTargetIds(summonAction(), 'owner')).toBeNull();
     expect(validateMechanics(summonAction().mechanics, {

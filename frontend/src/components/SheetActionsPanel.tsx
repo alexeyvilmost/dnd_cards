@@ -54,6 +54,8 @@ import {
   writeRulesEngineRuntimeTurnState,
 } from '../character/runtime';
 import { encountersApi, type EncounterApply } from '../battle/encountersApi';
+import { relationName } from '../battle/EncounterInteraction';
+import { isUnconfirmedCommand } from '../battle/useEncounterStream';
 import { persistCharacterRuntime } from '../character/runtimePersistence';
 import type { Combatant, BattleLogEntry, PendingSave, PendingAttack, SaveOutcome } from '../battle/encounterTypes';
 import { pendingAttackDamage } from '../battle/pendingAttack';
@@ -111,6 +113,7 @@ import {
   sheetPrimitiveType,
   isSheetNoPendingPrimitive,
   isSheetPendingCombatPrimitive,
+  isEncounterAttackPrimitive,
   sheetActionRequiresActorTargets,
 } from '../character/sheetPrimitiveUi';
 import { projectRunnableSheetCanonicalActions } from '../character/sheetCanonicalActionProjection';
@@ -155,6 +158,7 @@ import {
 import {
   buildSheetCombatDeclaration,
   UNARMED_STRIKE_PRIMITIVE,
+  UNARMED_STRIKE_CHOICE_ID,
 } from '../character/sheetCombatDeclaration';
 import {
   advanceSheetCombatTurn,
@@ -957,7 +961,7 @@ export default function SheetActionsPanel({
     if (variantLoadError) return { runtime: null, error: new Error(`Не удалось загрузить варианты: ${variantLoadError}`) };
     if (spellVariantIds.some((id) => !spellVariantsById[id]) || actionVariantIds.some((id) => !actionVariantsById[id]))
       return { runtime: null, error: new Error('Варианты заклинаний и действий загружаются') };
-    const needsCanonical = allActions.some((candidate) => (
+    const needsCanonical = Boolean(encounterId) || allActions.some((candidate) => (
       sheetActionNeedsCanonicalAvailability(candidate, character.character_type)
     )) || assembled.effects.some(({ effect }) => (
       mechanicsPrimitiveType((effect.mechanics ?? {}) as Record<string, unknown>)?.startsWith('pact_') === true
@@ -1007,6 +1011,7 @@ export default function SheetActionsPanel({
     actionVariantsById,
     variantLoadError,
     canonicalSheetActions,
+    encounterId,
     assembled,
     character,
     runtime,
@@ -1423,9 +1428,14 @@ export default function SheetActionsPanel({
       encCombatantsRef.current = encounter.state?.combatants ?? [];
     }
     const command = { ...op, command_id: newRequestId() };
-    const result = encounterApply
-      ? await encounterApply(command, expectedSeq)
-      : await encountersApi.apply(encounterId, expectedSeq, command);
+    const seq = expectedSeq;
+    const send = () => encounterApply
+      ? encounterApply(command, seq)
+      : encountersApi.apply(encounterId, seq, command);
+    const result = await send().catch((cause) => {
+      if (op.interaction && isUnconfirmedCommand(cause)) return send();
+      throw cause;
+    });
     encounterSeqRef.current = result.seq;
     encCombatantsRef.current = result.state.combatants;
     return result;
@@ -1984,7 +1994,8 @@ export default function SheetActionsPanel({
         return;
       }
     }
-    if (primitive && isSheetPendingCombatPrimitive(primitive) && canonical) {
+    const boardAttack = !!encounterId && isEncounterAttackPrimitive(primitive);
+    if (primitive && isSheetPendingCombatPrimitive(primitive) && canonical && !boardAttack) {
       await runPendingCombatAction(action, canonical);
       return;
     }
@@ -2256,7 +2267,62 @@ export default function SheetActionsPanel({
       }
     }
 
-    const unarmedTargetAction = legacyUnarmedTargetAction(action);
+    // Choose another player's sheet before opening any dice dialog. The
+    // browser never needs their sheet, save modifier, predicted result or HP.
+    let boardTarget: string | undefined;
+    if (encounterId && requiresActorTarget) {
+      const combatants = await loadEncounterCombatants();
+      const owner = combatants.find(c => c.characterId === character.id);
+      const shared = combatants.filter(c => c.characterId && c.characterId !== character.id && c.ownerUserId !== character.user_id);
+      if (shared.length) {
+        const definition = canonical?.action ?? canonicalBuild.runtime?.actionFor(action);
+        if (!owner || !definition?.targeting || !Number.isSafeInteger(character.runtime_revision)) {
+          throw new Error('Для совместного действия дождитесь загрузки правил и участников боя.');
+        }
+        const relations = definition.targeting.allowedRelations.filter(r => r !== 'self');
+        const gm = encounterOwnerRef.current === character.user_id;
+        const candidates = combatants.flatMap<{actor: Combatant; relation?: keyof typeof relationName}>(c => {
+          if (c.characterId && charmerIds.has(c.characterId)) return [];
+          if (shared.includes(c)) return relations.map(relation => ({ actor: c, relation }));
+          if (boardAttack) return [];
+          if ((c.characterId === character.id && !allowsSelfTarget) || !canPatchCombatant(c, character.user_id, gm)) return [];
+          return [{ actor: c, relation: undefined }];
+        });
+        if (!candidates.length) throw new Error('Нет подходящей цели на доске боя.');
+        const origin = { kind: 'other' as const, id: action.id, name: action.name };
+        const picked = await choiceDialog.request([{
+          id: 'board_target', prompt: 'Выберите цель на доске', count: 1, source: 'explicit', context: 'in_play', origin,
+          items: candidates.map(({ actor, relation }, index) => ({
+            id: String(index), name: relation ? actor.name + ' · ' + relationName[relation] : actor.name,
+          })),
+        }], action.name, { summary: 'Другой игрок должен подтвердить действие. Сценарий для двух листов — 5 футов, прямая видимость, без укрытия. До ответа кости и ресурсы не расходуются.' });
+        if (!picked) return;
+        const selected = candidates[Number(picked.board_target?.[0])];
+        if (!selected) return;
+        if (selected.relation) {
+          const extra = boardAttack ? [] : collectInPlayActionChoices(definition.mechanics, origin);
+          if (extra.some(choice => !choice.items?.length)) throw new Error('Для такого выбора нужен мастер.');
+          const choices = await choiceDialog.request(extra, action.name);
+          if (!choices) return;
+          setBusy(true);
+          setError(null);
+          try {
+            await sendEncounter({ interaction: { kind: 'offer', offer: {
+              source: owner.actorId, target: selected.actor.actorId, action_id: definition.id,
+              expected_runtime_revision: Number(character.runtime_revision), relation: selected.relation,
+              ...(canonicalSpellOption ? { spell_option_id: canonicalSpellOption.id } : {}),
+              ...(primitive === UNARMED_STRIKE_PRIMITIVE ? { choices: { [UNARMED_STRIKE_CHOICE_ID]: ['damage'] } }
+                : extra.length ? { choices } : {}),
+            } } });
+          } finally { setBusy(false); }
+          return;
+        }
+        boardTarget = selected.actor.actorId;
+      }
+    }
+
+    if (boardAttack) throw new Error('В этом режиме выберите лист другого игрока на доске боя.');
+    const unarmedTargetAction = encounterId ? null : legacyUnarmedTargetAction(action);
     if (unarmedTargetAction && !selectedTargetForAction) {
       const declaration = await combatTargetDialog.request({
         title: `${action.name}: цели и факты`,
@@ -2503,7 +2569,8 @@ export default function SheetActionsPanel({
       if (targetId) {
         if (encounterId) {
           targetCb = encCombatantsRef.current.find((c) => c.actorId === targetId);
-          if (!targetCb || !canPatchCombatant(targetCb, character.user_id, encounterOwnerRef.current === character.user_id)) {
+          if (!targetCb || (targetCb.characterId && targetCb.ownerUserId !== character.user_id)
+            || !canPatchCombatant(targetCb, character.user_id, encounterOwnerRef.current === character.user_id)) {
             throw new Error('На общей доске эту цель может изменить только мастер или управляющий ею игрок.');
           }
           richTarget = await buildEncounterTarget(targetCb);
@@ -2655,19 +2722,20 @@ export default function SheetActionsPanel({
       // На общей доске выбор реальной цели обязателен и при автоматическом броске.
       const interactsWithTarget = requiresActorTarget && !sceneTarget;
       let targetOptions: { id: string; name: string; disabled?: boolean; reason?: string }[] | undefined;
-      let presetTargetId = canonicalTargetId ?? selectedTargetForAction?.id;
+      let presetTargetId = boardTarget ?? canonicalTargetId ?? selectedTargetForAction?.id;
       if (interactsWithTarget && (getSettings().diceDialog || encounterId)) {
         if (encounterId) {
           // В бою: цели — комбатанты боя (по actorId, включая монстров), кроме себя.
           const combatants = await loadEncounterCombatants();
           const gm = encounterOwnerRef.current === character.user_id;
-          if (selectedTargetForAction) {
+          if (selectedTargetForAction && !boardTarget) {
             const actor = combatants.find(c => c.characterId === selectedTargetForAction?.id);
             if (!actor) throw new Error('Выбранного персонажа нет на доске боя.');
             presetTargetId = actor.actorId;
           }
           targetOptions = combatants
-            .filter((c) => c.characterId !== character.id || allowsSelfTarget)
+            .filter((c) => (!c.characterId || c.ownerUserId === character.user_id)
+              && (c.characterId !== character.id || allowsSelfTarget))
             .map((c) => ({
               id: c.actorId, name: c.name,
               ...(!canPatchCombatant(c, character.user_id, gm) ? { disabled: true, reason: 'только мастер или владелец цели' }

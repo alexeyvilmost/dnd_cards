@@ -9,6 +9,8 @@ import { CampaignIcon } from './Appearance';
 import Markdown from './Markdown';
 import SessionRolls from './SessionRolls';
 import SessionEncounter, {pathToEncounter} from './SessionEncounter';
+import SessionBoardInvitation, { GuestBoardLink } from './SessionBoardInvitation';
+import type { SessionBoardInvite } from './sessionBoardInvite';
 import type { CampaignFile, FileSummary, SessionContent, SessionInfo, SessionLink } from './types';
 import './session.css';
 
@@ -40,9 +42,10 @@ interface SessionProps {
   file: CampaignFile; files: FileSummary[]; scope: string; guest: boolean; editing: boolean;
   hidden: (file: FileSummary) => boolean; onNavigate: (id: string) => void;
   onChange: (file: CampaignFile) => void; onShare: () => void; dirty: boolean;
+  boardInvite?: SessionBoardInvite;
 }
 
-export default function Session({ file, files, scope, guest, editing, hidden, onNavigate, onChange, onShare, dirty }: SessionProps) {
+export default function Session({ file, files, scope, guest, editing, hidden, onNavigate, onChange, onShare, dirty, boardInvite }: SessionProps) {
   const session: SessionContent = { date: '', phase: 'planned', links: [], markdown: '', ...file.content };
   const { date, phase, links, markdown, notes, branches } = session;
   const [role, setRole] = useState<SessionLink['role']>('map');
@@ -118,7 +121,9 @@ export default function Session({ file, files, scope, guest, editing, hidden, on
         </section>}
       </div>
       <div>
-        {!guest && <PrivateResources session={session} editing={editable} patch={patch}
+        {guest && boardInvite && <GuestBoardLink board={boardInvite} />}
+        {!guest && <PrivateResources session={session} editing={editable} patch={patch} scope={scope}
+          shareableFile={hidden(file) ? undefined : file}
           allowEnrollment={!dirty && !editing && session.phase !== 'done'} />}
         <SessionRolls scope={scope} fileId={file.id} guest={guest} />
       </div>
@@ -138,8 +143,9 @@ function path(source: Source, id: string) {
   return source === 'characters' ? '/characters-v3/' + value : source === 'encounters' ? pathToEncounter(id) : '/handouts?set=' + value;
 }
 
-function PrivateResources({ session, editing, patch, allowEnrollment }: {
+function PrivateResources({ session, editing, patch, allowEnrollment, scope, shareableFile }: {
   session: SessionContent; editing: boolean; patch: (change: Partial<SessionContent>) => void; allowEnrollment: boolean;
+  scope: string; shareableFile?: CampaignFile;
 }) {
   const { user } = useAuth();
   const [catalog, setCatalog] = useState<Partial<Record<Source, Option[] | null>>>({});
@@ -183,10 +189,14 @@ function PrivateResources({ session, editing, patch, allowEnrollment }: {
               : <span>{options === undefined ? 'Загрузка…' : 'Недоступно'}</span>}
             {editing && <button aria-label={`Убрать · ${item?.label ?? title}`} onClick={() => change(chosen.filter(entry => entry !== id))}><X size={15} /></button>}
           </div>;
-          return source === 'encounters' && allowEnrollment && item?.owned && user && session.characters?.length
-            ? <div key={id}>{entry}<SessionEncounter key={JSON.stringify([id, user.id, ...session.characters])}
-                encounterId={id} ownerId={user.id} characterIds={session.characters} /></div>
-            : entry;
+          if (source !== 'encounters' || !allowEnrollment || !item?.owned || !user) return entry;
+          return <div key={id}>
+            {entry}
+            {shareableFile && <SessionBoardInvitation key={JSON.stringify([shareableFile.id, shareableFile.revision, user.id])}
+              scope={scope} file={shareableFile} ownerId={user.id} encounterId={id} name={item.label} />}
+            {!!session.characters?.length && <SessionEncounter key={JSON.stringify([id, user.id, ...session.characters])}
+              encounterId={id} ownerId={user.id} characterIds={session.characters} />}
+          </div>;
         })}
         {options === null && <button onClick={() => setRefresh(value => value + 1)}>Повторить загрузку</button>}
         {!editing && !chosen.length && <p className="campaign-muted">Пока не выбрано</p>}

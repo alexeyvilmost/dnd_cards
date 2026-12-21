@@ -1,4 +1,5 @@
 import { familiarFormLabel } from './familiarLabels';
+import { compileOwnedSummon, ownedSummonExpired } from '../solo-combat/ownedSummons';
 import { extractDiceFromEvents, type PlannedDie } from '../engine/dicePlan';
 import { executeAction } from '../engine/execute';
 import { evaluate, type FormulaContext } from '../engine/formula';
@@ -569,6 +570,19 @@ function engineEvents(
   });
 }
 
+/** A sheet has no map. Grant the same compiled actor after canonical payment,
+ * without inventing a cell, turn, or an initiative roll before a fight. */
+export function settleSheetSummons(world: WorldState, ownerActorId: string, action: RuleActionDefinition, castLevel?:number): WorldState {
+  if (world.pendingResolution || world.scene.mode !== 'exploration') return world;
+  const actors = {...world.actors};
+  for (const actor of Object.values(actors)) {
+    if (actor.ownedSummon?.ownerActorId === ownerActorId && ownedSummonExpired(world, actor, 0)) delete actors[actor.id];
+  }
+  const compiled = compileOwnedSummon({world, ownerActorId, action, castLevel:castLevel ?? (action.kind === 'spell' ? action.spell.level : 0)});
+  if (compiled) actors[compiled.actor.id] = compiled.actor;
+  return {...world, actors};
+}
+
 function executeCanonicalPrimitive(
   input: SheetActionExecutionInput,
   primitive: string,
@@ -600,7 +614,7 @@ function executeCanonicalPrimitive(
   return {
     state: actor.runtime,
     events: engineEvents(session.getEvents(), canonical.action, session.getState()),
-    canonicalWorld: session.getState(),
+    canonicalWorld: settleSheetSummons(session.getState(),canonical.runtime.actorId,canonical.action,declaration.spell?.castLevel),
     ruleEvents: session.getEvents(),
     pendingResolution,
   };
@@ -694,7 +708,7 @@ export function executeSheetCanonicalAction(
       resolutionIndex += 1;
     }
   }
-  const canonicalWorld = session.getState();
+  const canonicalWorld = settleSheetSummons(session.getState(), input.canonical.runtime.actorId, input.canonical.action, input.declaration.spell?.castLevel);
   const actor = canonicalWorld.actors[input.canonical.runtime.actorId];
   if (!actor) throw new SheetMechanicsPreflightError('Canonical action removed its owning actor');
   return {
@@ -765,7 +779,7 @@ export function planSheetActionDice(
   return extractDiceFromEvents(result.events, input.skipTargetSave ?? false);
 }
 
-function choice(
+function sheetActionChoice(
   id: string,
   prompt: string,
   items: Array<{ id: string; name: string }>,
@@ -812,15 +826,15 @@ export function collectSheetPrimitiveChoices(
       .map((hand) => ({ id: hand, name: hand === 'main_hand' ? 'Основная рука' : 'Вторая рука' }));
     if (!hands.length) throw new SheetMechanicsPreflightError('Pact Blade requires a free hand');
     return [
-      choice(PACT_BLADE_WEAPON_CHOICE, 'Какое оружие призвать?', weapons, [weapons[0].id]),
-      choice(PACT_BLADE_HAND_CHOICE, 'В какой руке появится оружие?', hands, [hands[0].id]),
+      sheetActionChoice(PACT_BLADE_WEAPON_CHOICE, 'Какое оружие призвать?', weapons, [weapons[0].id]),
+      sheetActionChoice(PACT_BLADE_HAND_CHOICE, 'В какой руке появится оружие?', hands, [hands[0].id]),
     ];
   }
   if (primitive === WILD_COMPANION_PRIMITIVE) {
     const forms = FAMILIAR_ACTOR_CATALOG.forms
       .filter((form) => form.eligibility === 'base_standard')
       .map((form) => ({ id: form.formId, name: familiarFormLabel(form.formId) }));
-    return [choice(
+    return [sheetActionChoice(
       FIND_FAMILIAR_FORM_CHOICE,
       'Форма дикого спутника',
       forms,
@@ -828,7 +842,7 @@ export function collectSheetPrimitiveChoices(
     )];
   }
   if (primitive === UNARMED_STRIKE_PRIMITIVE) {
-    return [choice(
+    return [sheetActionChoice(
       UNARMED_STRIKE_CHOICE_ID,
       'Вариант безоружного удара',
       [
@@ -863,7 +877,7 @@ export function collectSheetPrimitiveChoices(
     );
   }
   const castChoice = castOptions.length
-    ? [choice(
+    ? [sheetActionChoice(
       SHEET_SPELL_CAST_CHOICE,
       'Источник и способ сотворения',
       castOptions.map((option) => ({ id: option.id, name: option.label })),
@@ -872,7 +886,7 @@ export function collectSheetPrimitiveChoices(
     : [];
   if (primitive === 'temporary_hp_melee_retaliation') {
     return [
-      choice('temporary_hp', 'Какие временные хиты оставить?', [
+      sheetActionChoice('temporary_hp', 'Какие временные хиты оставить?', [
         { id: 'take_spell', name: 'Принять временные хиты заклинания' },
         { id: 'keep_current', name: 'Сохранить текущие временные хиты' },
       ], ['take_spell']),
@@ -897,8 +911,8 @@ export function collectSheetPrimitiveChoices(
     .filter((form) => form.eligibility === 'base_standard' || chain)
     .map((form) => ({ id: form.formId, name: familiarFormLabel(form.formId) }));
   return [
-    choice(FIND_FAMILIAR_FORM_CHOICE, 'Форма фамильяра', forms, [forms[0].id]),
-    choice(FIND_FAMILIAR_SPIRIT_CHOICE, 'Тип духа', [
+    sheetActionChoice(FIND_FAMILIAR_FORM_CHOICE, 'Форма фамильяра', forms, [forms[0].id]),
+    sheetActionChoice(FIND_FAMILIAR_SPIRIT_CHOICE, 'Тип духа', [
       { id: 'celestial', name: 'Небожитель' },
       { id: 'fey', name: 'Фея' },
       { id: 'fiend', name: 'Исчадие' },

@@ -6,6 +6,8 @@
   gap: 12px;
 }
 .combat-lab-actions > p { flex-basis: 100%; margin: 0; color: #e3c587; }
+.combat-lab-fields > .boh-copy { grid-column: 1 / -1; }
+.combat-scene-constructor > .boh-copy { margin: 0 20px 14px; }
 .lab-replay {
   margin: 0 20px 18px;
   padding: 14px;

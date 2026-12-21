@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { FolderOpen, Pencil, Presentation, Save, Trash2 } from 'lucide-react';
 import { newRequestId } from '../api/requestId';
+import PrivateCopy from '../components/PrivateCopy';
 import type { HandoutRecord } from './model';
 import { loadHandoutSet, readHandoutSets, writeHandoutSets } from './sets';
 
@@ -117,6 +118,12 @@ export default function HandoutSetBar({ userId, rows, copies, onLoad, onShow, on
         {active ? 'Сохранить как…' : 'Сохранить комплект'}
       </button>}
       {active && <button className="library-chrome-button" aria-label="Удалить комплект" disabled={!!opening} onClick={remove}><Trash2 size={17} aria-hidden /></button>}
+      <PrivateCopy ownerId={userId} scope="self" kind="handouts" disabled={!!opening}
+        read={() => ({sets: readHandoutSets(userId)})} beforeRestore={() => JSON.stringify(readHandoutSets(userId))}
+        restore={doc => {
+          setSets(writeHandoutSets(userId, sets, (doc as {sets: typeof sets}).sets));
+          setActiveId(''); opened.current = ''; setMissing(0); setError(''); linkSet('');
+        }} />
     </div>}
     {editing && <form className="h-set-bar__tools" onSubmit={event => { event.preventDefault(); save(); }}>
       <input autoFocus aria-label="Название комплекта" placeholder="Название комплекта" value={name} onChange={e => setName(e.target.value)} maxLength={100} />
@@ -126,7 +133,7 @@ export default function HandoutSetBar({ userId, rows, copies, onLoad, onShow, on
     {!!items.length && <button className="library-chrome-button" disabled={!!opening} onClick={onShow}><Presentation size={17} aria-hidden />Показать игрокам</button>}
     <span className="h-set-bar__note" role="status">{opening ? 'Загрузка комплекта…' : !userId
       ? 'Войдите в аккаунт, чтобы открыть или сохранить комплект.'
-      : 'Комплекты доступны в этом браузере для вашего аккаунта. Число копий меняется перед печатью.'}</span>
+      : 'Число копий меняется перед печатью. Для переноса комплектов используйте копию в аккаунте.'}</span>
     {!!missing && <span className="h-set-bar__note" role="alert">Недоступно раздаток — {missing}. Они исключены из показа и печати. Исходный комплект сохранён.</span>}
     {(initial.error || error) && <span className="h-set-bar__note" role="alert">{initial.error || error}</span>}
     {error && requested && requested !== opened.current && sets.some(set => set.id === requested) &&

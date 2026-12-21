@@ -156,7 +156,7 @@ func (fc *FeatController) CreateFeat(c *gin.Context) {
 	if f.Author == "" {
 		f.Author = "Admin"
 	}
-	if err := contentEntityWrite(fc.db).Create(&f).Error; err != nil {
+	if err := createCatalogEntity(c, fc.db, &f); err != nil {
 		writeEntityCreateDatabaseError(c, "черту", err)
 		return
 	}
@@ -229,7 +229,7 @@ func (fc *FeatController) UpdateFeat(c *gin.Context) {
 	if req.IsExtended != nil {
 		f.IsExtended = req.IsExtended
 	}
-	if err := contentEntityWrite(fc.db).Save(&f).Error; err != nil {
+	if err := saveCatalogEntity(c, fc.db, &f); err != nil {
 		writeEntityUpdateDatabaseError(c, "черту", err)
 		return
 	}
@@ -382,7 +382,7 @@ func (bc *BackgroundController) CreateBackground(c *gin.Context) {
 	if b.Author == "" {
 		b.Author = "Admin"
 	}
-	if err := contentEntityWrite(bc.db).Create(&b).Error; err != nil {
+	if err := createCatalogEntity(c, bc.db, &b); err != nil {
 		writeEntityCreateDatabaseError(c, "предысторию", err)
 		return
 	}
@@ -455,7 +455,7 @@ func (bc *BackgroundController) UpdateBackground(c *gin.Context) {
 	if req.IsExtended != nil {
 		b.IsExtended = req.IsExtended
 	}
-	if err := contentEntityWrite(bc.db).Save(&b).Error; err != nil {
+	if err := saveCatalogEntity(c, bc.db, &b); err != nil {
 		writeEntityUpdateDatabaseError(c, "предысторию", err)
 		return
 	}

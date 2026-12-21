@@ -592,7 +592,7 @@ func (cc *CardController) CreateCard(c *gin.Context) {
 		CardNumber:                   cardNumber,
 	}
 
-	if err := contentEntityWrite(cc.db).Create(&card).Error; err != nil {
+	if err := createCatalogEntity(c, cc.db, &card); err != nil {
 		writeEntityCreateDatabaseError(c, "карточку", err)
 		return
 	}
@@ -838,7 +838,7 @@ func (cc *CardController) UpdateCard(c *gin.Context) {
 	}
 	card.CustomRarityColor = customRarityColor
 
-	if err := contentEntityWrite(cc.db).Save(&card).Error; err != nil {
+	if err := saveCatalogEntity(c, cc.db, &card); err != nil {
 		writeEntityUpdateDatabaseError(c, "карточку", err)
 		return
 	}
@@ -1242,7 +1242,7 @@ func (ac *ActionController) CreateAction(c *gin.Context) {
 	}
 
 	log.Printf("🔍 [CREATE_ACTION] Сохранение действия в БД: Name=%s, CardNumber=%s", action.Name, action.CardNumber)
-	if err := contentEntityWrite(ac.db).Create(&action).Error; err != nil {
+	if err := createCatalogEntity(c, ac.db, &action); err != nil {
 		writeEntityCreateDatabaseError(c, "действие", err)
 		return
 	}
@@ -1380,7 +1380,7 @@ func (ac *ActionController) UpdateAction(c *gin.Context) {
 		action.DetailedDescriptionFontSize = req.DetailedDescriptionFontSize
 	}
 
-	if err := contentEntityWrite(ac.db).Save(&action).Error; err != nil {
+	if err := saveCatalogEntity(c, ac.db, &action); err != nil {
 		writeEntityUpdateDatabaseError(c, "действие", err)
 		return
 	}
@@ -1672,7 +1672,7 @@ func (ec *EffectController) CreateEffect(c *gin.Context) {
 		effect.Author = "Admin"
 	}
 
-	if err := contentEntityWrite(ec.db).Create(&effect).Error; err != nil {
+	if err := createCatalogEntity(c, ec.db, &effect); err != nil {
 		writeEntityCreateDatabaseError(c, "эффект", err)
 		return
 	}
@@ -1801,7 +1801,7 @@ func (ec *EffectController) UpdateEffect(c *gin.Context) {
 		effect.DetailedDescriptionFontSize = req.DetailedDescriptionFontSize
 	}
 
-	if err := contentEntityWrite(ec.db).Save(&effect).Error; err != nil {
+	if err := saveCatalogEntity(c, ec.db, &effect); err != nil {
 		writeEntityUpdateDatabaseError(c, "эффект", err)
 		return
 	}

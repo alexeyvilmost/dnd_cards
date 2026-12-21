@@ -71,6 +71,10 @@
 .run-entry-actions { margin-top:7px; }
 .run-entry-actions button { padding:7px 10px; font-size:.8rem; }
 .run-entry-actions button:hover:not(:disabled) { border-color:var(--site-gold); }
+.run-start-confirm { flex: 1 1 100%; max-width: 32rem; padding: 12px 14px; border-inline-start: 2px solid var(--site-gold); background: #c6ab690d; text-align: left; }
+.run-start-confirm p { margin: 0 0 8px; line-height: 1.5; font-size: .9rem; }
+.run-start-confirm .run-entry-actions .roguelike-primary { margin: 0; }
+.run-start-confirm .run-ending-aura { margin: 8px 0; justify-content: flex-start; }
 .run-entry-message, .roguelike-start .roguelike-card .run-repeat-notice { margin:10px 0; font-size:.87rem; line-height:1.5; color:#e4cc99; }
 .run-row-dates, .roguelike-start .run-row-dates span { font-size:.79rem; color:var(--site-muted); }
 .run-row-dates { justify-content:space-between; }

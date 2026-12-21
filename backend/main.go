@@ -112,7 +112,7 @@ func main() {
 	corsConfig.AllowMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 	corsConfig.AllowHeaders = []string{
 		"Origin", "Content-Type", "Accept", "Authorization", "X-Request-ID", "X-Performance-Trace", "Idempotency-Key",
-		"X-Combat-Wire", "X-Combat-Base",
+		"X-Combat-Wire", "X-Combat-Base", "X-Copy-Owner",
 		roguelikeRunHeader, roguelikeIntentHeader,
 	}
 	corsConfig.ExposeHeaders = []string{"X-Request-ID", "Retry-After", "Server-Timing", "X-Performance-Metrics", "X-Combat-Read-Base"}
@@ -178,6 +178,7 @@ func main() {
 	api.Use(EntityReferenceResponseMiddleware(db))
 	registerPaperDocumentRoutes(r, authService, db)
 	registerHandoutRoutes(r, authService, db)
+	registerPrivateCopyRoutes(r, authService, db)
 	{
 		// Публичные маршруты (без авторизации)
 		authRateLimit := NewFixedWindowRateLimiter(20, 10*time.Minute)
@@ -187,6 +188,7 @@ func main() {
 		contentAdminAuth := ContentAdminAuthMiddleware(authService)
 		registerEntityTagRoutes(api, authService, db)
 		registerEntityReferenceRoutes(api, authService, db)
+		registerCatalogVersionRoutes(api, authService, db)
 		registerNavigationRoutes(api, authService, db)
 		registerOwnedItemRoutes(api, authService, db)
 		registerRoguelikeShopSettingsRoutes(api, authService, db)

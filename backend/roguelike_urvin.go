@@ -292,7 +292,7 @@ func auraJourneyData(aura UrvinAura) struct {
 	_ = json.Unmarshal(raw, &data)
 	return data
 }
-func configureRoguelikeMode(tx *gorm.DB, run *RoguelikeRun, request CreateRoguelikeRunRequest) error {
+func configureRoguelikeMode(tx *gorm.DB, run *RoguelikeRun, request CreateRoguelikeRunRequest, initial []CharacterV3) error {
 	if request.Mode == "" || request.Mode == "classic" {
 		if request.AuraID != "" {
 			return roguelikeError(400, "aura_not_available", "Аура выбирается только для Урвинского забега")
@@ -329,6 +329,8 @@ func configureRoguelikeMode(tx *gorm.DB, run *RoguelikeRun, request CreateRoguel
 	j.Difficulty = request.Difficulty
 	if request.ChallengeCode != "" {
 		j.ChallengeCode = request.ChallengeCode
+	} else if err = saveUrvinStart(run, initial); err != nil {
+		return err
 	}
 	if err = saveUrvinJourney(run, j); err != nil {
 		return err

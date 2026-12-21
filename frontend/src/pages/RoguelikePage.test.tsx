@@ -35,7 +35,7 @@ vi.mock('../api/client',()=>({classesApi:{getClass:vi.fn(async(id:string)=>({nam
 vi.mock('../api/entityTags',()=>({merchantSettingsApi:{get:vi.fn(async()=>({can_manage:false}))}}));
 vi.mock('../components/RunPartyCamp',()=>({default:()=>null}));
 vi.mock('../components/MerchantSettingsDialog',()=>({default:()=>null}));
-vi.mock('../roguelike/api',()=>({roguelikeApi:{challenge:vi.fn(async()=>({code:'U1-ABC',aura_id:'welcome',difficulty:'hard',templates:[{template_id:'preset',name:'Мечник'}]})),remove:vi.fn(async()=>undefined),modes:vi.fn(async()=>({id:'urvin',auras:fixtures.auras})),create:vi.fn(async()=>({id:'new-run'})),listSelection:vi.fn(async()=>({unavailable_source_character_ids:['hero-6'],runs:[
+vi.mock('../roguelike/api',()=>({roguelikeApi:{repeatStart:vi.fn(async()=> 'restored'),challenge:vi.fn(async()=>({code:'U1-ABC',aura_id:'welcome',difficulty:'hard',templates:[{template_id:'preset',name:'Мечник'}]})),remove:vi.fn(async()=>undefined),modes:vi.fn(async()=>({id:'urvin',auras:fixtures.auras})),create:vi.fn(async()=>({id:'new-run'})),listSelection:vi.fn(async()=>({unavailable_source_character_ids:['hero-6'],runs:[
   {id:'party-run',source_character_id:'hero-7',characters:fixtures.characters.slice(0,3),experience:150,encounters_won:2,attempt:1,status:'active',phase:'camp'},
   {id:'solo-run',character_id:'solo',source_character_id:'hero-3',character:{...fixtures.characters[3],id:'solo'},experience:0,encounters_won:0,attempt:2,status:'defeat',phase:'ended'},
   fixtures.party,
@@ -58,6 +58,33 @@ async function click(label:string) {
  const button=[...container.querySelectorAll('button')].find(row=>row.textContent===label)!;
  await act(async()=>button.click());
 }
+
+it('confirms a private start and retries a lost reply using the same operation', async () => {
+  expect(container.textContent).not.toContain('Повторить старт');
+  const normal = vi.mocked(roguelikeApi.listSelection);
+  const previous = await normal();
+  const runs = previous.runs.map(run => ({...run, can_repeat_start: run.id === 'missing-hero' || run.id === 'old-party'}));
+  normal.mockResolvedValueOnce({...previous, runs});
+  await act(async () => root.render(<MemoryRouter key="repeat"><RoguelikePage/></MemoryRouter>));
+  expect([...container.querySelectorAll('button')].filter(row => row.textContent === 'Повторить старт')).toHaveLength(1);
+  await click('Повторить старт');
+  expect(container.textContent).toContain('Маршрут будет новым');
+  await click('Отмена');
+  expect(roguelikeApi.repeatStart).not.toHaveBeenCalled();
+  await click('Повторить старт');
+  vi.mocked(roguelikeApi.repeatStart).mockRejectedValueOnce(new Error('Связь прервалась'));
+  await click('Начать заново');
+  expect(container.textContent).toContain('Связь прервалась');
+  normal.mockResolvedValueOnce({...previous, runs});
+  await act(async () => root.render(<MemoryRouter key="reload"><RoguelikePage/></MemoryRouter>));
+  await click('Повторить запрос');
+  const calls = vi.mocked(roguelikeApi.repeatStart).mock.calls;
+  expect(calls).toHaveLength(2);
+  expect(calls[0]).toEqual(['missing-hero', expect.stringMatching(/^[0-9a-f-]{36}$/)]);
+  expect(calls[1]).toEqual(calls[0]);
+  expect(roguelikeApi.create).not.toHaveBeenCalled();
+  expect(characterTemplatesApi.copy).not.toHaveBeenCalled();
+});
 
 it('keeps challenge conditions independent from selected personal heroes and custom names',async()=>{
  await repeatRun('urvin-win');

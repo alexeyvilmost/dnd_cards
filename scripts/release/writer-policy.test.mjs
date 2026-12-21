@@ -15,6 +15,26 @@ import {presentationWriterExpansion,presentationMigrationIdentity,handoutsWriter
 import {assertMigrationWriterPolicy} from './writer-environment.mjs';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {catalogExpansionIdentities, catalogWriterExpansion} from './validate-manifest.mjs';
+
+test('catalog history and the spell receipt require all approved sources on the complete unchanged 308 baseline',()=>{
+ const text=name=>readFileSync(new URL('../../backend/migrations/'+name,import.meta.url),'utf8').replaceAll('\r\n','\n');
+ const sources=[text('catalog_versions_309.go'),text('scenario_spells_310.go')+'\n--reviewed-spells--\n'+text('data/scenario-spells-repair.json'),text('private_copies_311.go')];
+ assert.deepEqual(catalogExpansionIdentities.map(r=>r.checksum),sources.map(src=>'sha256:'+createHash('sha256').update(src).digest('hex')));
+ const {active,candidate}=pair(on,on),previous=active.manifest;
+ candidate.migrationSet=JSON.parse(readFileSync(new URL('../../infra/release-build-config.json',import.meta.url),'utf8')).migrationSet;
+ previous.migrationSet=candidate.migrationSet.slice(0,-catalogExpansionIdentities.length);
+ assert.ok(catalogWriterExpansion(candidate,previous));
+ assert.deepEqual(validateWriterTransition(candidate,previous),on);
+ const plan={previous:active,desired:{manifest:candidate},migration:{mode:'additive-298-300',approvalHash:hash('a'),added:catalogExpansionIdentities,baseline:previous.migrationSet,target:candidate.migrationSet}};
+ const env=['DB_COMPACT_RECEIPTS=1','DB_FROZEN_CATALOGS=0','IMAGE_JOBS_ENABLED=1'];
+ assertMigrationWriterPolicy(env,plan);
+ const partial=structuredClone(plan);partial.migration.added.pop();assert.throws(()=>assertMigrationWriterPolicy(env,partial));
+ for(const change of [m=>m.migrationSet.pop(),m=>m.migrationSet.splice(-2,1),m=>m.migrationSet.at(-1).checksum=hash('f'),
+  m=>m.migrationSet.splice(-3,1),m=>m.migrationSet[0].id='other',m=>m.writerPolicy.imageJobs=false]){
+  const bad=structuredClone(candidate);change(bad);assert.throws(()=>validateWriterTransition(bad,previous));
+ }
+});
 
 test('only the exact handouts source can expand an adopted writer baseline without changing formats',()=>{
  const source=readFileSync(new URL('../../backend/migrations/handouts_308.go',import.meta.url),'utf8').replaceAll('\r\n','\n');
@@ -22,7 +42,7 @@ test('only the exact handouts source can expand an adopted writer baseline witho
  assert.equal(handoutsMigrationIdentity.checksum,'sha256:'+createHash('sha256').update(source).digest('hex'));
  assert.deepEqual(config.migrationSet.find(row=>row.id==='308_handouts'),handoutsMigrationIdentity);
  const f=pair(on,on),previous=structuredClone(f.active.manifest),candidate=structuredClone(f.candidate);
- previous.migrationSet=config.migrationSet.filter(row=>row.id!=='308_handouts');
+ previous.migrationSet=config.migrationSet.slice(0,config.migrationSet.findIndex(row=>row.id==='308_handouts'));
  candidate.migrationSet=[...previous.migrationSet,{...handoutsMigrationIdentity}];
  assert.ok(handoutsWriterExpansion(candidate,previous));
  assert.deepEqual(validateWriterTransition(candidate,previous),on);

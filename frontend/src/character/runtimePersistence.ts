@@ -21,6 +21,16 @@ function encounterOwnedPatch(character: ForgeCharacter, payload: PatchCharacterR
     const temp = Number(payload.turn_state.temp_hp);
     if (Number.isFinite(temp) && temp !== Number(character.turn_state?.temp_hp ?? 0)) set.temp = temp;
   }
+  // A cast or dismissal may only alter a companion, leaving the hero's own
+  // HP and effects unchanged. Use the same versioned board+sheet commit.
+  if (!Object.keys(set).length && payload.turn_state) {
+    const changed = [character.turn_state, payload.turn_state].some(turn => {
+      const envelope = turn?.canonical_rules_world_v1 as {world?:{actors?:Record<string,{kind?:string}>}}|undefined;
+      return Object.values(envelope?.world?.actors ?? {}).some(actor => actor?.kind === 'summonedActor');
+    });
+    if (changed && canonicalStringify(character.turn_state?.canonical_rules_world_v1 ?? null)
+      !== canonicalStringify(payload.turn_state.canonical_rules_world_v1 ?? null)) set.hp = character.current_hp;
+  }
   return Object.keys(set).length ? set : null;
 }
 

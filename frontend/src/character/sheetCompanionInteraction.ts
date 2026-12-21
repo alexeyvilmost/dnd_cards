@@ -101,7 +101,7 @@ function matchingCanonicalRuleset(
   }
 }
 
-function catalogFor(runtimes: readonly SheetCanonicalRuntime[]): RulesCatalog {
+export function sheetParticipantCatalog(runtimes: readonly SheetCanonicalRuntime[]): RulesCatalog {
   const actions = new Map<string, RuleActionDefinition>();
   for (const runtime of runtimes) {
     for (const action of runtime.actions) {
@@ -126,7 +126,7 @@ function ownedActorIds(world: WorldState, ownerActorId: string): Set<string> {
     throw new SheetCompanionActionError(`Companion world misses participant ${ownerActorId}`);
   }
   return new Set(Object.values(world.actors).flatMap((actor) => (
-    actor.id === ownerActorId || actor.familiarState?.ownerActorId === ownerActorId
+    actor.id === ownerActorId || actor.familiarState?.ownerActorId === ownerActorId || actor.ownedSummon?.ownerActorId === ownerActorId
       ? [actor.id]
       : []
   )));
@@ -392,7 +392,7 @@ export function prepareSheetFamiliarTouchInteraction(input: {
   if (systems.size !== 1) throw new SheetCompanionActionError('Characters use incompatible rules systems');
   participants.forEach(({ character }) => runtimeRevision(character));
 
-  const catalog = catalogFor(participants.map(({ canonical }) => canonical));
+  const catalog = sheetParticipantCatalog(participants.map(({ canonical }) => canonical));
   const merged = mergeSheetCombatParticipantWorlds({
     seeds: participants,
     ruleset: clone(ruleset),

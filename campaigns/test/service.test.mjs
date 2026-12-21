@@ -25,8 +25,11 @@ async function fixture(t, options = {}) {
   t.after(async () => { await new Promise(resolve => server.close(resolve)); service.close(); if (!directory.startsWith(join(tmpdir(), 'campaigns-test-'))) throw Error('Unsafe cleanup'); await rm(directory, { recursive: true, force: true }); });
   await request('/campaigns', { method: 'POST', body: { id: 'world', name: 'Туманный берег', description: 'Мир' } });
   const file = async (id, kind = 'page', content = {}, options = {}) => (await request('/c/world/files', { method: 'POST', body: { id, kind, name: id, content, ...options } })).data;
-  const share = async file_id => {
-    const { token } = (await request('/c/world/shares', { method: 'POST', body: { file_id } })).data;
+  const share = async (file_id, mask) => {
+    const link = await request(mask ? '/c/world/shares/fog' : '/c/world/shares', { method: 'POST', body: { ...mask, file_id } });
+    assert.equal(link.status, 201);
+    assert.equal(link.data.file_id, file_id ?? null);
+    const { token } = link.data;
     const result = await request('/public/session', { method: 'POST', token });
     assert.equal(result.status, 201);
     guests.set(result.data.id, result.headers.get('set-cookie').split(';')[0]);
@@ -72,7 +75,7 @@ test('guest exchange uses distinct HttpOnly cookies and path IDs without authori
 
 test('health probes the real database and returns 503 when it cannot read the expected table', async t => {
   const { request, service } = await fixture(t);
-  assert.deepEqual((await request('/health')).data, { service: 'campaigns', schema: 3, database: 'ok', status: 'ok', enabled: false });
+  assert.deepEqual((await request('/health')).data, { service: 'campaigns', schema: 4, database: 'ok', status: 'ok', enabled: false });
   service.db.exec('ALTER TABLE files RENAME TO inaccessible_files');
   const failed = await request('/health');
   assert.equal(failed.status, 503);
@@ -150,7 +153,27 @@ test('schema one migration preserves file contents, revision and historical snap
   assert.deepEqual(migrated.prepare('SELECT content, revision FROM files WHERE id=?').get('old'), before);
   assert.deepEqual(migrated.prepare('SELECT snapshot FROM versions WHERE file_id=?').get('old'), snapshot);
   assert.equal(migrated.prepare('SELECT icon FROM files WHERE id=?').get('old').icon, null);
-  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 3); migrated.close();
+  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 4); migrated.close();
+});
+
+test('upgrading v3 keeps regular links, future layouts are never downgraded or modified', async t => {
+  const { file, share, request, service, directory } = await fixture(t);
+  await file('legacy');
+  const link = await share('legacy');
+  service.db.exec('DROP TABLE share_fog; PRAGMA user_version=3');
+  const oldShares = service.db.prepare('SELECT * FROM shares').all();
+  const upgraded = openStore(directory);
+  assert.deepEqual(upgraded.prepare('SELECT * FROM shares').all(), oldShares);
+  upgraded.close();
+  assert.equal((await request('/public/' + link + '/files/legacy')).status, 200);
+  assert.equal((await request('/health')).data.schema, 4);
+  service.db.exec('DROP TABLE share_fog; PRAGMA user_version=5');
+  assert.throws(() => openStore(directory), /Unsupported campaigns/);
+  assert.equal(service.db.prepare('PRAGMA user_version').get().user_version, 5);
+  assert.equal(service.db.prepare('PRAGMA table_info(share_fog)').all().length, 0);
+  service.db.exec('PRAGMA user_version=4');
+  assert.equal((await request('/health')).status, 503);
+  assert.throws(() => openStore(directory), /share_fog/);
 });
 
 test('session extends old page schema, defaults to private and grants only explicitly published files', async t => {
@@ -294,6 +317,128 @@ test('map fog masks pixels on the server and blocks unmasked tiles, previews, do
   assert.equal((await save({ ...masked, content: { pins, fog: [-1] } })).status, 400);
   await save({ ...masked, content: { pins, fog: [] } });
   assert.equal((await request(links[0] + '/files/' + map.id + '/tiles/8/0/0')).status, 200);
+});
+
+async function redMap(request) {
+  const form = new FormData();
+  form.set('kind', 'map');
+  const png = await sharp({ create: { width: 240, height: 240, channels: 3, background: '#ff0000' } }).png().toBuffer();
+  form.set('file', new Blob([png], { type: 'image/png' }), 'personal.png');
+  const response = await request('/c/world/upload', { method: 'POST', body: form });
+  assert.equal(response.status, 201);
+  return response.data;
+}
+
+test('individual map and session links isolate pixels, pins and cached renders, including after clearing global fog', async t => {
+  const { request, save, file, share, guests, service, directory } = await fixture(t);
+  const source = await redMap(request);
+  const pins = [0, 1, 2, 3].map(i => ({ id: 'p' + i, name: 'Пин ' + i, x: (i + .5) / 12, y: .04 }));
+  const map = (await save({ ...source, content: { pins, fog: [0] } })).data;
+  const session = await file('group', 'session', { notes: 'SECRET', links: [{ id: map.id, role: 'map', shared: true }] });
+  const published = (await save({ ...session, hidden: false })).data;
+  const mask = cells => ({ revision: map.revision, map_id: map.id, cells });
+  const ordinary = await share(map.id);
+  const a = await share(map.id, mask([1]));
+  const b = await share(session.id, mask([2]));
+  const c = await share(map.id, mask([3, 0]));
+  const path = id => '/public/' + id + '/files/' + map.id;
+  const count = () => service.db.prepare('SELECT count(*) n FROM share_fog').get().n;
+  assert.equal(count(), 3);
+  const reopened = openStore(directory);
+  assert.deepEqual(reopened.prepare('SELECT cells FROM share_fog ORDER BY cells').all().map(row => row.cells), ['[1]', '[2]', '[3,0]']);
+  // v3 checks file_id directly in the files set. No match is safe on rollback.
+  assert.equal(reopened.prepare('SELECT count(*) n FROM shares s JOIN share_fog f USING(token_hash) JOIN files ON files.id=s.file_id').get().n, 0);
+  reopened.close();
+  assert.equal((await request(path(a), { headers: { Cookie: guests.get(b) } })).status, 401);
+  assert.doesNotMatch(JSON.stringify((await request('/public/' + b + '/files/group')).data), /SECRET|share_fog|fog:|token_hash/);
+  assert.equal((await request('/public/' + b)).data.file_id, session.id);
+  const verify = async (id, hidden) => {
+    const root = path(id);
+    const view = await request(root, { token: null });
+    assert.equal(view.status, 200);
+    assert.deepEqual(view.data.content.fog, hidden);
+    assert.deepEqual(view.data.content.pins.map(pin => pin.id), pins.filter((_,i) => !hidden.includes(i)).map(pin => pin.id));
+    assert.equal((await request(root + '/tiles/8/0/0', { token: null })).status, 404);
+    for (const suffix of ['', '?preview=1', '?download=1']) {
+      const { data, status, headers } = await request(root + '/media' + suffix, { token: null, headers: { Range: 'bytes=0-63' } });
+      assert.equal(status, 200);
+      assert.equal(headers.get('content-type'), 'image/webp');
+      assert.equal(headers.get('cache-control'), 'no-store');
+      assert.equal(headers.get('content-range'), null);
+      const pixels = await sharp(Buffer.from(data)).removeAlpha().raw().toBuffer();
+      for (let i=0; i<4; i++) {
+        const red = pixels[3 * (240 * 10 + i * 20 + 10)];
+        assert.ok(hidden.includes(i) ? red < 50 : red > 220, 'Unexpected visibility in cell ' + i);
+      }
+    }
+  };
+  await Promise.all([verify(a, [0, 1]), verify(b, [0, 2]), verify(c, [0, 3]), verify(ordinary, [0])]);
+  // Only the base map has a revision. Personal cells remain closed even
+  // when the owner later clears every cell in that base layer.
+  const latest = (await save({ ...map, content: { pins } })).data;
+  await Promise.all([verify(a, [1]), verify(b, [2]), verify(c, [0, 3])]);
+  assert.equal((await request(path(ordinary) + '/tiles/8/0/0')).status, 200);
+  assert.equal((await request(path(ordinary) + '/media')).headers.get('content-type'), 'image/png');
+  assert.deepEqual((await request('/c/world/files/' + map.id)).data, latest);
+  assert.equal((await request('/c/world/files/' + map.id + '/tiles/8/0/0')).status, 200);
+  const withdrawn = (await save({ ...published, content: { links: [] } })).data;
+  for (const suffix of ['', '/tiles/8/0/0', '/media?download=1']) assert.equal((await request(path(b) + suffix)).status, 404);
+  await save({ ...withdrawn, content: published.content });
+  await verify(b, [2]);
+  await request('/c/world/shares', { method: 'DELETE', body: { file_id: session.id } });
+  assert.equal(count(), 2);
+  assert.equal((await request(path(b) + '/media')).status, 404);
+  await verify(a, [1]);
+  const again = await share(session.id, { ...mask([3]), revision: latest.revision });
+  await request('/c/world/shares', { method: 'DELETE', body: { file_id: map.id } });
+  assert.equal(count(), 0);
+  for (const id of [a, c, again, ordinary]) assert.equal((await request(path(id) + '/media')).status, 404);
+});
+
+test('personal links require the owner, current map and visible explicit grants, and fail closed on missing masks', async t => {
+  const { request, save, file, share, service } = await fixture(t);
+  const map = await redMap(request);
+  const other = await redMap(request);
+  const folder = await file('folder', 'folder', {}, { hidden: true });
+  const page = await file('unrelated');
+  const input = { file_id: map.id, map_id: map.id, revision: map.revision, cells: [3] };
+  const send = (patch, token) => request('/c/world/shares/fog', { token, method: 'POST', body: { ...input, ...patch } });
+  service.db.exec("CREATE TEMP TRIGGER refuse_fog BEFORE INSERT ON share_fog BEGIN SELECT RAISE(ABORT,'test'); END");
+  assert.equal((await send({})).status, 500);
+  assert.equal(service.db.prepare('SELECT COUNT(*) n FROM shares').get().n, 0);
+  service.db.exec('DROP TRIGGER refuse_fog');
+  assert.equal((await send({}, null)).status, 401);
+  assert.equal((await send({}, 'bob')).status, 404);
+  assert.equal((await send({ revision: 99 })).status, 409);
+  for (const cells of [null, [], [1,1], ['1'], [-1], [1.25], [144]]) assert.equal((await send({ cells })).status, 400);
+  for (const patch of [{ file_id: null }, { file_id: page.id }, { file_id: other.id }, { map_id: other.id },
+    { file_id: page.id, map_id: page.id }, { map_id: 'missing' }]) assert.equal((await send(patch)).status, 400);
+  assert.equal((await request('/c/world/shares', { method: 'POST', body: input })).status, 400);
+  const session = await file('planning', 'session', { links: [{ id: map.id, role: 'map', shared: true }] });
+  assert.equal((await send({ file_id: session.id })).status, 400);
+  const hiddenLink = (await save({ ...session, hidden: false, content: { links: [{ id: map.id, role: 'map', shared: false }] } })).data;
+  assert.equal((await send({ file_id: session.id })).status, 400);
+  assert.equal(service.db.prepare('SELECT COUNT(*) n FROM shares').get().n, 0);
+  await save({ ...hiddenLink, content: session.content });
+  const link = await share(session.id, input);
+  const direct = await share(map.id, input);
+  const hidden = (await save({ ...map, parent_id: folder.id })).data;
+  assert.equal((await send({ revision: hidden.revision })).status, 400);
+  for (const id of [link, direct]) {
+    assert.equal((await request('/public/' + id + '/files/' + map.id + '/media')).status, 404);
+  }
+  const restored = (await save({ ...hidden, parent_id: null })).data;
+  service.db.exec('DELETE FROM share_fog');
+  for (const id of [link, direct]) {
+    assert.equal((await request('/public/' + id + '/files/' + map.id + '/media')).status, 404);
+  }
+  const next = await share(session.id, { map_id: map.id, revision: restored.revision, cells: [4] });
+  await request('/c/world/shares', { method: 'DELETE', body: {} });
+  assert.equal((await request('/public/' + next)).status, 404);
+  const last = await share(session.id, { map_id: map.id, revision: restored.revision, cells: [5] });
+  assert.equal((await request('/c/world/files/' + map.id, { method: 'DELETE', body: { revision: restored.revision } })).status, 204);
+  assert.equal((await request('/public/' + last)).status, 404);
+  assert.equal(service.db.prepare('SELECT COUNT(*) n FROM share_fog').get().n, 0);
 });
 
 test('strict ownership, no anonymous fallback, hierarchy validation and optimistic revisions', async t => {

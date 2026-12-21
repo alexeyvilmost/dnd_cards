@@ -125,3 +125,93 @@ test('shared board keeps two players in sync and revokes a delegated creature', 
     await b.close();
   }
 });
+
+for (const [name, reply] of [
+  ['Леденящее прикосновение', 'Принять действие'],
+  ['Брызги кислоты', 'Сделать спасбросок'],
+  ['Безоружный удар', 'Принять действие'],
+  ['Дальнобойная атака оружием', 'Принять действие'],
+  ['Лечение ран', 'Принять действие'],
+]) {
+  test('cross-owner ' + name + ' requires consent, survives reconnect and commits once', async ({ browser, page, local, api }) => {
+    const left = await connectAPI(local, 'peer'), right = await connectAPI(local, 'admin');
+    const a = await browser.newContext({ baseURL: local.uiOrigin, serviceWorkers: 'block' });
+    const b = await browser.newContext({ baseURL: local.uiOrigin, serviceWorkers: 'block' });
+    try {
+      await local.isolateBrowser(a);
+      await local.isolateBrowser(b);
+      const source = await a.newPage(), target = await b.newPage();
+      const errors = [page, source, target].map(watchPageErrors);
+      const room = await api.request('POST', '/encounters/create', { creation_id: randomUUID(), name: 'Совместное действие' }, 201);
+      const path = '/encounters/' + room.id;
+      const { token } = await api.request('POST', path + '/invite', {});
+      const healing = name === 'Лечение ран';
+      const ally = await copyPreset(right, 'line');
+      let caster;
+      if (healing) {
+        const { spells } = await left.request('GET', '/spells?level=1&search=' + encodeURIComponent(name));
+        const { classes } = await left.request('GET', '/classes?is_subclass=false&search=' + encodeURIComponent('Жрец'));
+        const spell = spells.find((candidate: { name: string }) => candidate.name === name);
+        const klass = classes.find((candidate: { name: string }) => candidate.name === 'Жрец');
+        expect(spell).toBeDefined();
+        expect(klass).toBeDefined();
+        const resources = { action: 1, bonus_action: 1, reaction: 1, spell_slot_1: 2 };
+        caster = await left.request('POST', '/characters-v3', {
+          name: 'Проверка лечения', class_id: klass.id, level: 1, class_levels: { [klass.id]: 1 }, subclass_ids: {},
+          feat_ids: [], action_ids: [], effect_ids: [], resource_ids: [], rule_state: {}, turn_state: {}, active_effects: [],
+          skill_proficiencies: [], skill_expertise: [], saving_throw_proficiencies: [], tool_proficiencies: [],
+          tool_expertise: [], languages: [], currency: {}, equipment: {}, inventory_items: [],
+          current_hp: 10, max_hp: 10, proficiency_bonus: 2, abilities: { str: 10, dex: 10, con: 14, int: 10, wis: 16, cha: 10 },
+          spell_ids: [spell.id], resolved_choices: { 'builder:manual_spells': [spell.id] },
+          resources, max_resources: resources,
+        }, 201);
+        const patient = await right.request('GET', '/characters-v3/' + ally.id);
+        await right.request('PATCH', '/characters-v3/' + ally.id + '/runtime', { current_hp: 2, expected_runtime_revision: patient.runtime_revision });
+      } else caster = await copyPreset(left, 'archer');
+      for (const [member, hero, expected_seq] of [[left, caster, 0], [right, ally, 1]] as const) {
+        await member.request('POST', path + '/join', { invite_token: token });
+        await member.request('POST', path + '/commands', { command_id: randomUUID(), expected_seq, add: [{ actorId: hero.id, characterId: hero.id }] });
+      }
+      await Promise.all([signIn(source, left), signIn(target, right), signIn(page, api)]);
+      await Promise.all([source.goto('/characters-v3/' + caster.id), target.goto('/characters-v3/' + ally.id), page.goto('/encounter/' + room.id)]);
+      const selectedAction = source.getByRole('button', { name, exact: true }).first();
+      await expect(source.locator('.cs-hp-cur')).toBeVisible();
+      await selectedAction.click();
+      const picker = source.getByRole('dialog').filter({ hasText: 'Выберите цель на доске' });
+      await picker.getByRole('button', { name: new RegExp(ally.name) }).first().click();
+      const before = await left.request('GET', '/characters-v3/' + caster.id);
+      const beforeTarget = await right.request('GET', '/characters-v3/' + ally.id);
+      const request = source.waitForResponse(r => r.url().endsWith(path + '/commands') && r.request().method() === 'POST');
+      await picker.getByRole('button', { name: 'Применить' }).click();
+      const sent = await request;
+      expect(sent.status()).toBe(200);
+      await expect(source.getByRole('button', { name: 'Отозвать действие' })).toBeVisible();
+      const accept = target.getByRole('button', { name: reply });
+      await expect(accept).toBeVisible();
+      await target.reload();
+      await expect(accept).toBeVisible();
+      expect((await left.request('GET', '/characters-v3/' + caster.id)).runtime_revision).toBe(before.runtime_revision);
+      expect((await right.request('GET', '/characters-v3/' + ally.id)).runtime_revision).toBe(beforeTarget.runtime_revision);
+      const confirmation = target.waitForResponse(r => r.url().endsWith(path + '/commands') && r.request().method() === 'POST');
+      await accept.click();
+      const accepted = await confirmation;
+      expect(accepted.status()).toBe(200);
+      const replay = await right.request('POST', path + '/commands', accepted.request().postDataJSON());
+      expect(replay.replayed).toBe(true);
+      await expect(source.getByRole('button', { name: 'Отозвать действие' })).toHaveCount(0);
+      await expect(accept).toHaveCount(0);
+      const after = await left.request('GET', '/characters-v3/' + caster.id);
+      const afterTarget = await right.request('GET', '/characters-v3/' + ally.id);
+      expect(after.runtime_revision).toBe(before.runtime_revision + 1);
+      expect(afterTarget.runtime_revision).toBe(beforeTarget.runtime_revision + 1);
+      expect(after.resources.action).toBe(before.resources.action - 1);
+      if (healing) {
+        expect(after.resources.spell_slot_1).toBe(before.resources.spell_slot_1 - 1);
+        expect(afterTarget.current_hp).toBeGreaterThan(beforeTarget.current_hp);
+      } else expect(afterTarget.current_hp).toBeLessThanOrEqual(beforeTarget.current_hp);
+      await page.getByRole('button', { name: /Журнал боя/ }).click();
+      await expect(page.getByText(new RegExp(name))).toHaveCount(1);
+      errors.forEach(check => check());
+    } finally { await a.close(); await b.close(); }
+  });
+}

@@ -25,6 +25,7 @@ export default function CombatSceneConstructor({
   onAddMonster,
   onClose,
   laboratory = false,
+  laboratoryOwnerId,
   onLaboratoryRestore,
   setLaboratoryBusy,
   dice,
@@ -37,6 +38,7 @@ export default function CombatSceneConstructor({
   onAddMonster: (monsterId: string) => Promise<void>;
   onClose: () => void;
   laboratory?: boolean;
+  laboratoryOwnerId?: string;
   onLaboratoryRestore?: () => void;
   setLaboratoryBusy?: (busy: boolean) => void;
   dice?: LaboratoryDice;
@@ -103,7 +105,7 @@ export default function CombatSceneConstructor({
     </header>
     <p className="combat-scene-constructor__hint">Добавляйте участников, меняйте порядок хода и восстанавливайте ресурсы без пересоздания сцены.</p>
     {laboratory && onLaboratoryRestore && setLaboratoryBusy && <>
-      <LaboratoryReplay state={state} dice={dice} onDice={onDice}
+      <LaboratoryReplay state={state} ownerId={laboratoryOwnerId} dice={dice} onDice={onDice}
         locked={sceneLocked} onRestore={onLaboratoryRestore} setBusy={setLaboratoryBusy} />
       <LaboratoryLevelPanel state={state} locked={sceneLocked} onRestore={onLaboratoryRestore} setBusy={setLaboratoryBusy} />
     </>}

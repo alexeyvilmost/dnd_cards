@@ -20,6 +20,14 @@ afterEach(() => {
   delete document.documentElement.dataset.campaigns;
 });
 
+it.each([[3, true], [4, true], [2, false], [5, false]] as const)('checks readable campaign schema %s', async (schema, expected) => {
+  vi.stubEnv('DEV', false);
+  document.documentElement.dataset.campaigns = 'detect';
+  vi.stubGlobal('fetch', async () => Response.json({status:'ok', service:'campaigns', schema, database:'ok', enabled:true}));
+  await discoverCampaigns();
+  expect(campaignsEnabled()).toBe(expected);
+});
+
 it.each([
   ['0', true, 'ok', false], ['detect', false, 'ok', false], ['detect', true, 'error', false], ['detect', true, 'ok', true],
 ] as const)('checks explicit enablement and the SQLite probe (%s, %s, %s)', async (mode, enabled, database, expected) => {

@@ -61,7 +61,7 @@ export function useSheetPreferences(ownerId?: string, characterId?: string) {
     return () => window.removeEventListener('storage', refresh);
   }, [key]);
 
-  if (!key || current.key !== key) return null;
+  if (!key || current.key !== key || !ownerId || !characterId) return null;
   const save = (patch: Partial<Preferences>) => {
     const next = { ...current, ...patch, temporary: false };
     try {
@@ -71,7 +71,18 @@ export function useSheetPreferences(ownerId?: string, characterId?: string) {
     }
     setCurrent(next);
   };
-  return { ...current, save };
+  const restore = (value: unknown) => {
+    const data = value as Preferences;
+    if (!data?.layout || !Array.isArray(data.favorites) || data.favorites.some(id => typeof id !== 'string')) {
+      throw new Error('В копии нет настроек листа.');
+    }
+    const next = {layout: sheetLayout(data.layout), favorites: [...new Set(data.favorites)]};
+    // A restore must be durable. Do not silently downgrade it to memory-only.
+    localStorage.setItem(key, JSON.stringify(next));
+    setCurrent({...next, key, temporary: false});
+    return next.layout;
+  };
+  return { ...current, save, ownerId, characterId, restore };
 }
 
 export const SheetPreferencesContext = createContext<ReturnType<typeof useSheetPreferences>>(null);

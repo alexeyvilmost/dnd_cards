@@ -46,6 +46,20 @@ export interface PendingAttack {
   crit?: boolean;       // было ли критическое попадание
 }
 
+export type EncounterRelation = 'ally' | 'enemy' | 'neutral';
+
+export interface PendingInteraction {
+  id: string;
+  sourceName: string;
+  targetName: string;
+  actionName: string;
+  outgoing: boolean;
+  save: boolean;
+  relation: EncounterRelation;
+  entityType?: 'action' | 'spell';
+  entityId?: string;
+}
+
 export interface Combatant {
   actorId: string;
   name: string;
@@ -54,6 +68,14 @@ export interface Combatant {
   ownerUserId?: string;
   controllerUserId?: string | null;
   controlSource?: 'manual-v1' | null;
+  summon?: {
+    ownerActorId:string;
+    characterId:string;
+    kind:'spell'|'familiar';
+    duration:'concentration'|'until_destroyed'|'rounds'|'familiar';
+    rounds?:number;
+    modifier?:number;
+  };
   ac?: number;
   maxHp: number;
   hp: number;
@@ -61,6 +83,7 @@ export interface Combatant {
   activeEffects?: { id: string; name: string; [k: string]: unknown }[];
   pendingSaves?: PendingSave[];
   pendingAttacks?: PendingAttack[];
+  pendingInteraction?: PendingInteraction | null;
   avatarUrl?: string;
   initiative?: number;
   /** Explicit marker for legacy/manual enrollment paths; never grants rules authority. */
@@ -103,6 +126,7 @@ export interface BattleLogEntry {
 /** Событие боя из SSE-потока (совпадает с payload op на сервере + seq). */
 export interface EncounterEvent {
   seq: number;
+  summonOrder?: string[];
   patches?: { actor_id: string; set?: Record<string, unknown> }[];
   add?: Combatant[];
   remove?: string[];
@@ -149,6 +173,13 @@ export function applyEncounterEvent(state: EncounterState, ev: EncounterEvent): 
   }
   if (ev.add?.length) {
     combatants = [...combatants, ...ev.add];
+  }
+  if (ev.summonOrder?.length) {
+    const byId=new Map(combatants.map(actor=>[actor.actorId,actor]));
+    if (ev.summonOrder.length===byId.size && new Set(ev.summonOrder).size===byId.size
+      && ev.summonOrder.every(id=>byId.has(id))) {
+      combatants=ev.summonOrder.map(id=>byId.get(id)!);
+    }
   }
   return {
     combatants,

@@ -1,5 +1,6 @@
 import CanonicalPreview from '../components/CanonicalEntityPreview';
 import EntityReferences, { ReferenceImpact } from '../components/EntityReferences';
+import CatalogVersions from '../components/CatalogVersions';
 import DialogShell from '../components/DialogShell';
 import { useEntityDetail } from '../contexts/entityDetail';
 import { useOptionalAuth } from '../contexts/AuthContext';
@@ -166,6 +167,8 @@ function EntityDocument({kind,id,readOnly}:{kind:EntityKind|null;id?:string;read
   const [complexText, setComplexText] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [notice, setNotice] = useState('');
   const activeDocument = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -194,7 +197,7 @@ function EntityDocument({kind,id,readOnly}:{kind:EntityKind|null;id?:string;read
   const canManage = !readOnly && Boolean(entity && (kind === 'passives' ? canEdit({}) : canEdit(entity as { author?: string })));
   const shown = (editing && canManage ? draft : entity) || entity;
   useEffect(() => {
-    if (!canManage) { setEditing(false); setDeleting(false); }
+    if (!canManage) { setEditing(false); setDeleting(false); setHistoryOpen(false); }
   }, [canManage]);
   const editKeys = useMemo(() => entity ? Object.keys(entity).filter((key) => !EDIT_SKIP.has(key) && !key.startsWith('image_cloudinary_')) : [], [entity]);
   const extraKeys = editKeys.filter((key) => !MAIN_FIELDS.includes(key));
@@ -229,7 +232,7 @@ function EntityDocument({kind,id,readOnly}:{kind:EntityKind|null;id?:string;read
     for (const raw of Object.values(complexText)) {
       try { JSON.parse(raw); } catch { setError('Проверьте формат JSON в дополнительных полях'); return; }
     }
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setNotice('');
     try {
       let updated: Entity;
       if (kind === 'passives') updated = await savePassivePresentation(draft as unknown as PassivePresentation) as unknown as Entity;
@@ -271,12 +274,29 @@ function EntityDocument({kind,id,readOnly}:{kind:EntityKind|null;id?:string;read
           {['spells','actions','effects'].includes(kind)&&<Link className="entity-page__primary" to={`/handouts/new?source=${kind}&id=${encodeURIComponent(id)}`}>В раздатку</Link>}
           {canManage && <div className="entity-page__actions">
             {editing ? <><button type="button" onClick={() => { setDraft(entity); setComplexText({}); setEditing(false); setError(null); }} disabled={busy}>Отмена</button><button type="button" className="entity-page__primary" onClick={save} disabled={busy}>Сохранить</button></>
-              : <button type="button" disabled={busy || deleting} onClick={() => setEditing(true)}>Редактировать</button>}
+              : <><button type="button" aria-haspopup="dialog" disabled={busy || deleting} onClick={() => {setHistoryOpen(true);setNotice('');}}>История версий</button>
+                <button type="button" disabled={busy || deleting} onClick={() => {setEditing(true);setNotice('');}}>Редактировать</button></>}
             {!editing && kind !== 'passives' && <button type="button" className="entity-page__danger" aria-haspopup="dialog"
               onClick={() => {setError(null);setDeleting(true);}} disabled={busy}>Удалить</button>}
           </div>}
         </div>
       </header>
+      {notice && <p role="status" className="entity-page__notice">{notice}</p>}
+      {canManage && historyOpen && <CatalogVersions type={TAG_KIND[kind]} id={referenceId} name={name} labels={FIELD_LABELS}
+        onClose={() => setHistoryOpen(false)} onRestored={async revision => {
+          try {
+            const updated = await loadEntity(kind, referenceId);
+            if (!activeDocument.current) return;
+            setEntity(updated); setDraft(updated); setComplexText({}); setError(null);
+            setNotice('Версия восстановлена. Текущая версия — ' + revision + '.');
+          } catch {
+            if (!activeDocument.current) return;
+            setEntity(null); setDraft(null);
+            setError('Версия восстановлена. Не удалось обновить страницу. Откройте запись заново.');
+          } finally {
+            if (activeDocument.current) setHistoryOpen(false);
+          }
+        }}/>}
       {canManage && deleting && <DialogShell wrap initialFocus="dialog" className="entity-page__delete" label={`Удаление «${name}»`} onCancel={cancelDelete}>
         <h2>Удалить «{name}»?</h2>
         {error && <p role="alert" className="entity-page__error">{error}</p>}

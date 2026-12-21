@@ -72,8 +72,8 @@
     },
     {
       "path": "backend/build_info.go",
-      "sha256": "sha256:62eb42910feea6567c4b57aedc60b40dc96d178fea98666a8c7e89b0864028b9",
-      "bytes": 3217
+      "sha256": "sha256:5585ecb11889ce3a77559b949d93d0f80b9ee3ae93eafe36f86a6ce0fb38dc71",
+      "bytes": 3286
     },
     {
       "path": "backend/canonical_json.go",
@@ -99,6 +99,11 @@
       "path": "backend/catalog_group_order.go",
       "sha256": "sha256:f2a8c5616f0f0a6e9429a0c83375ce1ebab8140b88fd001d9be933683b3963b4",
       "bytes": 926
+    },
+    {
+      "path": "backend/catalog_versions.go",
+      "sha256": "sha256:df833487ee0cdd45e30f3ccffbc2aaf6e1053f2237a98c6125abfb38af807289",
+      "bytes": 13396
     },
     {
       "path": "backend/character_capacity_reconciliation.go",
@@ -127,8 +132,8 @@
     },
     {
       "path": "backend/character_lifecycle.go",
-      "sha256": "sha256:3a9eca147acf7342f00e88244daf3716ba63862f10db907f78159cf6bd868378",
-      "bytes": 4082
+      "sha256": "sha256:28c488fef436715932a47fd9301b982615fecab67066fc5181930a7f9ef9fbc7",
+      "bytes": 4556
     },
     {
       "path": "backend/character_preparation_cache.go",
@@ -157,8 +162,8 @@
     },
     {
       "path": "backend/character_v3_controller.go",
-      "sha256": "sha256:5ba7d99caa114e5b0cd3855cb5a5d31a124d4b5471a1937b3b5d5d4c09a6e6da",
-      "bytes": 39017
+      "sha256": "sha256:f1b73075701cbfb9afd971407e93b2b0ba5b8a37acaee9180589dae21631ec97",
+      "bytes": 39393
     },
     {
       "path": "backend/character_v3_routes.go",
@@ -177,8 +182,8 @@
     },
     {
       "path": "backend/class_controller.go",
-      "sha256": "sha256:191b23fdfda0cc44e2b5af32d933ce7489fdd4c7262a9e2dc9347d0b6849263c",
-      "bytes": 9743
+      "sha256": "sha256:173cec88d56081b7a545256d74f5c50f83850e93787805253505568797b576b8",
+      "bytes": 9725
     },
     {
       "path": "backend/class_equipment_integrity.go",
@@ -187,8 +192,8 @@
     },
     {
       "path": "backend/concept_controller.go",
-      "sha256": "sha256:21f88cd140bd646eae05116cb6d0c7a491db6e20f308ec7064f36b4ddcd20c6b",
-      "bytes": 5650
+      "sha256": "sha256:8ac20b7e645a7b39ab23f36d8a9b5c301ad1e1180a626c883afaab1860de5367",
+      "bytes": 5632
     },
     {
       "path": "backend/config.go",
@@ -247,8 +252,8 @@
     },
     {
       "path": "backend/controller.go",
-      "sha256": "sha256:3923055a6c0fd9e247d30bf41df86fdfc4d41aa39198688d5c8d529ca6fdb9b0",
-      "bytes": 64592
+      "sha256": "sha256:dc5e5a368e13cae84e13bf39e111ee25925887041920f973548dd4e6a4f44187",
+      "bytes": 64538
     },
     {
       "path": "backend/cors_config.go",
@@ -272,8 +277,8 @@
     },
     {
       "path": "backend/encounter_apply_validation.go",
-      "sha256": "sha256:63582f5e34817c48d73e6dd2219ffa2aee6edd0b0aaef0d4222d0c93e53c8b49",
-      "bytes": 2035
+      "sha256": "sha256:fbb41afd5af7a45fb6f65947af095db37e3f37d59cddb3e32b6099a354ab0ba1",
+      "bytes": 2110
     },
     {
       "path": "backend/encounter_authorization.go",
@@ -282,18 +287,23 @@
     },
     {
       "path": "backend/encounter_commands.go",
-      "sha256": "sha256:a392c8179a779ddc66cc30cf2c888eba69b2caac8d589e3612b7f6b5f9522082",
-      "bytes": 6086
+      "sha256": "sha256:a4b8d86a64f86852a7705f7b85b372144c693f74e8586164f898ebd40f7cf396",
+      "bytes": 6112
     },
     {
       "path": "backend/encounter_controller.go",
-      "sha256": "sha256:df8d837207c55099a11fd60487ecad91794fda6230ee1b67ff26734b67a83570",
-      "bytes": 45811
+      "sha256": "sha256:4f5b926deb0522120361dbcd21d550affa5edc533b94bc25ad714a44abb3ffa1",
+      "bytes": 47137
     },
     {
       "path": "backend/encounter_decision.go",
       "sha256": "sha256:4efce3808981b3558ec6d4333af0f3329c7fa605ed8b7b0bfbe1180e89430fcf",
       "bytes": 5574
+    },
+    {
+      "path": "backend/encounter_interaction.go",
+      "sha256": "sha256:47f489067451284737ecc1aef15c7e267fe2880ddfa76f20702eb6cce4f3dc8a",
+      "bytes": 14380
     },
     {
       "path": "backend/encounter_invite.go",
@@ -302,13 +312,18 @@
     },
     {
       "path": "backend/encounter_projection.go",
-      "sha256": "sha256:b6f81b404299fb9b4c17f552e39f45c3e14097b9e41e38bbc92ea72193a9aeb0",
-      "bytes": 3514
+      "sha256": "sha256:254988f4c5e193bb22be5ea813d101128bdb91f97a67200800dc0394790e2b42",
+      "bytes": 3825
     },
     {
       "path": "backend/encounter_sheet.go",
       "sha256": "sha256:7f8377da3928170d7036b0048514d33f9d1ae7bdc8c2d7e97085b4dd399c1809",
       "bytes": 4342
+    },
+    {
+      "path": "backend/encounter_summons.go",
+      "sha256": "sha256:aaed6dad6d16b78e6b591d62fc42194ed829ed6162111dc937c4373eea4d720d",
+      "bytes": 12138
     },
     {
       "path": "backend/entity_create_errors.go",
@@ -332,8 +347,8 @@
     },
     {
       "path": "backend/feat_background_controller.go",
-      "sha256": "sha256:e1a487a7e74fdd7698745d717162effd14eeafcd9cd5c8f61846335d4da8efd0",
-      "bytes": 14979
+      "sha256": "sha256:26130f6a0ced5f816734d3aadd53373e5cdcb233252ad987fc226366d5eb2e8a",
+      "bytes": 14943
     },
     {
       "path": "backend/generated_image_service.go",
@@ -427,8 +442,8 @@
     },
     {
       "path": "backend/main.go",
-      "sha256": "sha256:211bd703946923f446146265473330395c5420f89f9fb136298080003e663bb0",
-      "bytes": 27328
+      "sha256": "sha256:4dbd451f7904603c3d45b2c6bbf44484a424187547f50221be1cebc0dfc78321",
+      "bytes": 27444
     },
     {
       "path": "backend/middleware.go",
@@ -711,6 +726,11 @@
       "bytes": 997
     },
     {
+      "path": "backend/migrations/catalog_versions_309.go",
+      "sha256": "sha256:a8636a48c935fb7d3225ac267e87e5335eb81ec00f22d7a3604ce6f234b6732a",
+      "bytes": 8295
+    },
+    {
       "path": "backend/migrations/certified_mutable_metadata_fields.v1.json",
       "sha256": "sha256:6e69203a9c419c28a26e30b7f71644eb88f10e507277f7d4aa467f73b058c56b",
       "bytes": 612
@@ -824,6 +844,11 @@
       "path": "backend/migrations/data/retire-legacy-characters-302.sql",
       "sha256": "sha256:3778107970711143adfc39ec964a8aa0081269020963d29bfded0ea367aa5dff",
       "bytes": 12553
+    },
+    {
+      "path": "backend/migrations/data/scenario-spells-repair.json",
+      "sha256": "sha256:5a70a5c38184ea0bdf9d43641778b8df690e612c3e250c6659163c37f3fedef5",
+      "bytes": 3074
     },
     {
       "path": "backend/migrations/deduplicate_goliath_ancestry.go",
@@ -1122,8 +1147,8 @@
     },
     {
       "path": "backend/migrations/migrations.go",
-      "sha256": "sha256:daf97e087ac747fb9b19f59b349ebe2eb36308e996d5576dd7700aba166df3e1",
-      "bytes": 231575
+      "sha256": "sha256:5eb03545387f56c2962dd1acf14f1fe0bca36a3594fbced15184e8c66467a376",
+      "bytes": 232276
     },
     {
       "path": "backend/migrations/monster_weapon_loadouts_247.go",
@@ -1179,6 +1204,11 @@
       "path": "backend/migrations/presentation_catalog_307_manifest.json",
       "sha256": "sha256:ce0cb53a2f2c054412755a5b1a5a9c50ff8cf7b8290dad2ba9442a06ec778a8e",
       "bytes": 518010
+    },
+    {
+      "path": "backend/migrations/private_copies_311.go",
+      "sha256": "sha256:139aa82627f8941e616afcd0cccd0389a31028915842d9fd148e7236d1ce43b7",
+      "bytes": 1195
     },
     {
       "path": "backend/migrations/psi_warrior_foundations_230.go",
@@ -1252,13 +1282,13 @@
     },
     {
       "path": "backend/migrations/release_additive.go",
-      "sha256": "sha256:c3823279cd4ae9256bb10109f22ae72b2344cf8afdbb0d91461c2c6a50a80127",
-      "bytes": 17830
+      "sha256": "sha256:21e9200287c73e088913a644f504f18965e541fc2be922a00f2057f52d1e6899",
+      "bytes": 20059
     },
     {
       "path": "backend/migrations/release_retirement.go",
-      "sha256": "sha256:4f50240b37301c3608d4f32e97fbc170770b613eec31593ce5798f7b83c4cd8c",
-      "bytes": 11797
+      "sha256": "sha256:9a505f0bd94510251f210f76d0bad7b2e6ed9ef74de2c46305008ce0bfadc99d",
+      "bytes": 12250
     },
     {
       "path": "backend/migrations/release_retirement_execute.go",
@@ -1267,8 +1297,8 @@
     },
     {
       "path": "backend/migrations/release_schema_proof.go",
-      "sha256": "sha256:31975df2769f1b80970cefeaaad49b1adbe58879766fd1b1aafe45feec85bc7c",
-      "bytes": 8774
+      "sha256": "sha256:3f8cf1cbb4574bc4807225a25bf154a7a5fbd1af75261736e07a87fdf02491b3",
+      "bytes": 10910
     },
     {
       "path": "backend/migrations/repair_active_action_targeting.go",
@@ -1651,6 +1681,11 @@
       "bytes": 1756
     },
     {
+      "path": "backend/migrations/scenario_spells_310.go",
+      "sha256": "sha256:9b567221606714fc0a34b1c2289c6f58f46d0310b3dc7883d90de21b5e353bb2",
+      "bytes": 7645
+    },
+    {
       "path": "backend/migrations/seed_forge_mvp.go",
       "sha256": "sha256:6b139350581c8704f6732dd1642296512f67644cbd667ec68ec0545b5a0946e0",
       "bytes": 11939
@@ -1742,8 +1777,8 @@
     },
     {
       "path": "backend/models_encounter.go",
-      "sha256": "sha256:4953a77c7ffea490eabf7684881aa88aa86c216c5b229d7f8c6d985707588e38",
-      "bytes": 6187
+      "sha256": "sha256:ac3e2aa13e04c11ea21a6d107f165f6381f5e875575b0cf7f82d070d6add1759",
+      "bytes": 6346
     },
     {
       "path": "backend/models_feats.go",
@@ -1762,13 +1797,13 @@
     },
     {
       "path": "backend/models_roguelike.go",
-      "sha256": "sha256:03de4dbb7bca6821d5a264572f9d6e90b541d04938297e7f6e1e23412c29e5ae",
-      "bytes": 6667
+      "sha256": "sha256:5a33973d534cf8a71fb1dc9f635a9c24c87acfe78f64ca9de5b3bde1c3563cbf",
+      "bytes": 6892
     },
     {
       "path": "backend/monster_controller.go",
-      "sha256": "sha256:939bafd3fd94fcddad298354263a0aba65c5e9ef96a213ca39f11d367bfbbd73",
-      "bytes": 8669
+      "sha256": "sha256:6a97a517e648aff8fd569adef6dd6a3fdf56a84237a824d8f71f70993163fd09",
+      "bytes": 8720
     },
     {
       "path": "backend/navigation.go",
@@ -1817,8 +1852,8 @@
     },
     {
       "path": "backend/passive_presentation_controller.go",
-      "sha256": "sha256:5884e2127fa2579b6d30fd7156ea8732fa55214ad5908a61da8df41df49d9bf5",
-      "bytes": 3787
+      "sha256": "sha256:70cc7cdb0369e52b4a855c848d2258e4eee17d17989394aeadc49f03b157329f",
+      "bytes": 3877
     },
     {
       "path": "backend/passivepresentation/catalog.go",
@@ -1836,19 +1871,24 @@
       "bytes": 7000
     },
     {
+      "path": "backend/private_copies.go",
+      "sha256": "sha256:d0997b3f3e39145914fa9b1a069f60baf509845d1c7e20f1c5148c7f43b0b9cb",
+      "bytes": 17662
+    },
+    {
       "path": "backend/race_controller.go",
-      "sha256": "sha256:82bfb95549bdb1b7b52cff363000c4609ba755af5403ce8311c3841e2cb4c72b",
-      "bytes": 7866
+      "sha256": "sha256:66e8773e367ae1288564e263fac1018827ee85829593a43491ba767f9bb87f9e",
+      "bytes": 7848
     },
     {
       "path": "backend/release_migration_command.go",
-      "sha256": "sha256:fe8e543b7afa28e29e7da4fb7a5cc555e89da00f432703c83c9924faa14b88ce",
-      "bytes": 4964
+      "sha256": "sha256:25b576a8f6d215deb6d78de5010caba74197f7006bec4bfd4747a7f7dde825b6",
+      "bytes": 5442
     },
     {
       "path": "backend/resource_controller.go",
-      "sha256": "sha256:b7e03ce927d8caa9b942c50658836ac831b84eae1e753036b19d7d24f426f815",
-      "bytes": 6428
+      "sha256": "sha256:22bc59949c1119cb6ed9aeae568dfb8ac6bd51de9fe7d08607f5d9257ea41c65",
+      "bytes": 6410
     },
     {
       "path": "backend/roguelike_cached_combat_command.go",
@@ -1922,8 +1962,8 @@
     },
     {
       "path": "backend/roguelike_controller.go",
-      "sha256": "sha256:4a7f9c2d2611f0628bd23943f0aad46ad3a4de40e80906485d775f38da7e36d1",
-      "bytes": 62277
+      "sha256": "sha256:5b51a58566dad344ad4b4554af002c91dd2db0908a43eaffabc7add4063cb050",
+      "bytes": 62065
     },
     {
       "path": "backend/roguelike_domain.go",
@@ -1952,8 +1992,8 @@
     },
     {
       "path": "backend/roguelike_party.go",
-      "sha256": "sha256:6519a414c77cbb77ef5ebea0af937554c0d88ff7b4f2ffd83aff38d334b4c2e8",
-      "bytes": 12649
+      "sha256": "sha256:137bff4beb079aac803ab65bcfbee035ee66bae860057f333ca601964062211c",
+      "bytes": 13178
     },
     {
       "path": "backend/roguelike_party_worker.go",
@@ -1982,8 +2022,8 @@
     },
     {
       "path": "backend/roguelike_urvin.go",
-      "sha256": "sha256:4fab38c1288a0324ad3b2280f3ec765889a87166ad02e53fe588306c8eb9e2c9",
-      "bytes": 29756
+      "sha256": "sha256:33cfdf9e51fe15a5492c8cb4d2a895bddbb1e3b72644b530a6eb9645cb8be2b0",
+      "bytes": 29852
     },
     {
       "path": "backend/roguelike_urvin_challenge.go",
@@ -2006,6 +2046,11 @@
       "bytes": 1847
     },
     {
+      "path": "backend/roguelike_urvin_repeat.go",
+      "sha256": "sha256:6a474d92c92ca4b08d7296a4a0ce39b75ac099c5c650defd8614164013fc010d",
+      "bytes": 7437
+    },
+    {
       "path": "backend/roguelike_worker_admission.go",
       "sha256": "sha256:8c3541b73d6a230fa778e4a51cdc28bea48aeb38824e357e559d52f046984336",
       "bytes": 1606
@@ -2017,8 +2062,8 @@
     },
     {
       "path": "backend/roguelike_worker_client.go",
-      "sha256": "sha256:1c287e6d6d931025e5ac645bc35c1fddb153b6621571c2516a8eb16f40ca29e2",
-      "bytes": 25823
+      "sha256": "sha256:2269f2884d513dfd39f97bc81273ef66899d2eb41ae809d42fc1ccc6ecfb20b3",
+      "bytes": 26234
     },
     {
       "path": "backend/roguelike_worker_controller.go",
@@ -2097,8 +2142,8 @@
     },
     {
       "path": "backend/spell_controller.go",
-      "sha256": "sha256:8948a76daed3c190f9dcd933fdccd0fb61917a998cd4ca6505a8db29bc3926ae",
-      "bytes": 15989
+      "sha256": "sha256:f43fb7e9f6eea46a66cf4393cdc6767eb2fb6daeec8f80acd4567dc290049089",
+      "bytes": 15971
     },
     {
       "path": "backend/storage_catalog.go",
@@ -2122,8 +2167,8 @@
     },
     {
       "path": "backend/variable_controller.go",
-      "sha256": "sha256:cd54e24b90982a5b1c32ddd9865ab4f2b7a52c84bf1de67ec90753180532d056",
-      "bytes": 5913
+      "sha256": "sha256:9ebfd228b314bec8f6a5f960d3fd72e5aa1b9ded6c8ea3aa88418ecff2af0e11",
+      "bytes": 5895
     },
     {
       "path": "backend/weapondata/catalog.go",

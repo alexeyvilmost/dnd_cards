@@ -11,10 +11,16 @@ import (
 func hideEncounterPrompts(row map[string]interface{}) {
 	delete(row, "pendingSaves")
 	delete(row, "pendingAttacks")
+	delete(row, "pendingInteraction")
 }
 
 func hasEncounterPrompts(row map[string]interface{}) bool {
-	return row["pendingSaves"] != nil || row["pendingAttacks"] != nil
+	// A null field is also a private patch. Keep its recipient pinned, or a
+	// connected sheet will never dismiss the previous prompt after consent.
+	_, saves := row["pendingSaves"]
+	_, attacks := row["pendingAttacks"]
+	_, interaction := row["pendingInteraction"]
+	return saves || attacks || interaction
 }
 
 // For pre-existing rooms ownerUserId in JSON is a display hint, not proof.
@@ -26,6 +32,7 @@ func projectEncounterStates(db *gorm.DB, viewer uuid.UUID, rooms []Encounter) er
 			continue
 		}
 		delete(*enc.State, "inviteGeneration")
+		delete(*enc.State, encounterOfferKey)
 		if viewer == enc.OwnerUserID {
 			continue
 		}

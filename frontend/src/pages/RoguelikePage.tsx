@@ -22,6 +22,7 @@ import {auraAllowsParty, repeatSelection, runClock} from '../roguelike/runHistor
 import {runMoneyCopper} from '../roguelike/money';
 import {formatCopper} from '../utils/money';
 import RoguelikeHistory, {RunStartDate} from './RoguelikeHistory';
+import UrvinRepeatStart from './UrvinRepeatStart';
 import {type CharacterTemplate} from '../character/templatesApi';
 import HoverCard from '../components/HoverCard';
 import {useCombatDialogFocus} from '../components/useCombatDialogFocus';
@@ -179,7 +180,7 @@ function RunList() {
             </div>}
           </section>
 
-          <RoguelikeHistory runs={runs} busy={busy} onRemove={removeRun} onRepeat={repeatParty} onChallenge={code=>{
+          <RoguelikeHistory runs={runs} busy={busy} onBusy={setBusy} onRemove={removeRun} onRepeat={repeatParty} onChallenge={code=>{
             setMode('urvin');setPlay('code');setLookup(current=>({code,revision:current.revision+1}));setRepeatNotice('');setError(null);
             heading.current?.focus();heading.current?.scrollIntoView?.({block:'start'});
           }}/>
@@ -220,11 +221,12 @@ function RunCamp({ id }: { id: string }) {
     return () => { active = false; };
   }, [id, navigate, resumeCombat]);
   const retry = async () => {
-    if (!run) return;
+    if (!run || claimBusy) return;
+    setClaimBusy(true);
     try {
       const next = await roguelikeApi.command(run.id, run.revision, 'retry');
       setRun(next);
-    } catch (e) { setError(errorMessage(e)); }
+    } catch (e) { setError(errorMessage(e)); } finally { setClaimBusy(false); }
   };
   const claimStash = async (cardId:string,characterId:string) => {
     if(!run||run.status!=='victory'||claimBusy)return;
@@ -280,7 +282,8 @@ function RunCamp({ id }: { id: string }) {
         <RunCombatHistory run={run}/>
       </>}
       <div className="roguelike-ending-actions">
-        {run?.status === 'defeat' && <button type="button" className="roguelike-primary" onClick={() => void retry()}>
+        {run && <UrvinRepeatStart key={run.id} run={run} busy={claimBusy} onBusy={setClaimBusy}/>}
+        {run?.status === 'defeat' && <button type="button" className="roguelike-primary" disabled={claimBusy} onClick={() => void retry()}>
           <RotateCcw size={17} aria-hidden="true" /> Повторить с контрольной точки
         </button>}
         <Link className="roguelike-secondary" to="/roguelike">Все забеги</Link>

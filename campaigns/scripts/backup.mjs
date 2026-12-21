@@ -177,7 +177,8 @@ async function inspectDatabase(root, files) {
       }
     }
     const schema = db.prepare('PRAGMA user_version').get().user_version;
-    requireCondition([1, 2, 3].includes(schema), 'Unknown campaign schema');
+    requireCondition([1, 2, 3, 4].includes(schema), 'Unknown campaign schema');
+    if (schema === 4) counts.share_fog = db.prepare('SELECT count(*) AS n FROM share_fog').get().n;
     return { schema, counts };
   } finally { db.close(); }
 }

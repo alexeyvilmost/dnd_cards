@@ -163,9 +163,9 @@ export async function rollout(argv, options = {}) {
     return state;
   }
 
-  async function health(id, enabled) {
+  async function health(id, enabled, expectedSchema) {
     const result = JSON.parse(await docker(['exec', id, 'node', '--input-type=module', '-e', smoke]));
-    assert(result.http === 200 && result.service === 'campaigns' && result.status === 'ok' && result.schema === 3
+    assert(result.http === 200 && result.service === 'campaigns' && result.status === 'ok' && [3, 4].includes(expectedSchema) && result.schema === expectedSchema
       && result.database === 'ok' && result.enabled === enabled && result.anonymous === 401, 'Campaigns smoke failed');
     return result;
   }
@@ -177,7 +177,7 @@ export async function rollout(argv, options = {}) {
       // The endpoint may be absent on containers whose start failed. Removing
       // such a candidate by its verified ID must remain possible for rollback.
       if (mode === 'live') assert(state.NetworkSettings.Networks[network]?.Aliases?.includes(prefix), 'Campaigns runtime mismatch');
-      if (state.State.Health?.Status === 'healthy') return health(identity.containerId, mode === 'live');
+      if (state.State.Health?.Status === 'healthy') return health(identity.containerId, mode === 'live', identity.probe?.schema ?? 4);
       await sleep(1000);
     }
     throw new Error('Campaigns health timeout');
@@ -219,8 +219,8 @@ export async function rollout(argv, options = {}) {
     if (action === 'create') args.push('--offline'); else args.push('--sha256', sha);
     const report = JSON.parse(await docker(args));
     assert(report.ok === true && report.command === action && HEX.test(report.sha256) && (!sha || report.sha256 === sha)
-      && [1, 2, 3].includes(report.schema) && Number.isSafeInteger(report.entries) && report.entries >= 2
-      && ['campaigns', 'files', 'versions', 'shares', 'rolls'].every(key => Number.isSafeInteger(report.counts?.[key]) && report.counts[key] >= 0),
+      && [1, 2, 3, 4].includes(report.schema) && Number.isSafeInteger(report.entries) && report.entries >= 2
+      && ['campaigns', 'files', 'versions', 'shares', 'rolls', ...(report.schema === 4 ? ['share_fog'] : [])].every(key => Number.isSafeInteger(report.counts?.[key]) && report.counts[key] >= 0),
     'Invalid backup report');
     const { sha256, schema, entries, counts } = report;
     return { sha256, schema, entries, counts };

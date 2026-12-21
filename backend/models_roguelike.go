@@ -21,6 +21,7 @@ const (
 // dedicated dungeon_crawl CharacterV3 so the existing certified rules engine is
 // reused without introducing a second implementation of D&D mechanics.
 type RoguelikeRun struct {
+	CanRepeatStart               bool           `json:"can_repeat_start,omitempty" gorm:"-"`
 	DeletedAt                    gorm.DeletedAt `json:"-" gorm:"index"`
 	Mode                         string         `json:"mode" gorm:"type:varchar(24);not null;default:'classic'"`
 	Journey                      JSONMap        `json:"journey" gorm:"type:jsonb;not null;default:'{}'"`
@@ -99,6 +100,8 @@ type RoguelikeCombatEvent struct {
 func (RoguelikeCombatEvent) TableName() string { return "roguelike_combat_events" }
 
 type CreateRoguelikeRunRequest struct {
+	RepeatRunID        *uuid.UUID                `json:"repeat_run_id"`
+	CommandID          uuid.UUID                 `json:"command_id"`
 	Difficulty         string                    `json:"difficulty"`
 	Challenge          bool                      `json:"challenge"`
 	ChallengeCode      string                    `json:"challenge_code"`

@@ -32,6 +32,9 @@ func proofTables() []proofTable {
 		{"entity_presentation_307_audit", nil, nil, true, true, nil},
 		{"entity_presentation_307_receipt", nil, nil, true, true, nil},
 		{"handouts", nil, nil, true, true, nil},
+		{"catalog_versions", nil, nil, true, true, nil},
+		{"scenario_spell_repairs", nil, nil, true, true, nil},
+		{"private_copies", nil, nil, true, true, nil},
 	}
 }
 
@@ -54,8 +57,11 @@ func verifyAdditiveSchema(ctx context.Context, tx *sql.Tx) ([]byte, error) {
 	}
 	if _, err = tx.ExecContext(ctx, "CREATE SCHEMA "+schema+"; SET LOCAL search_path="+schema+",pg_catalog;"+
 		"CREATE TABLE users(id uuid PRIMARY KEY);"+
-		"CREATE TABLE roguelike_command_receipts(response jsonb); CREATE TABLE character_runtime_commands(response jsonb); CREATE TABLE roguelike_runs(user_id uuid); CREATE TABLE characters_v3(id uuid); CREATE TABLE actions(id uuid,mechanics jsonb,support jsonb); CREATE TABLE effects(id uuid,mechanics jsonb,support jsonb); CREATE TABLE spells(id uuid,mechanics jsonb,support jsonb);"); err != nil {
+		"CREATE TABLE roguelike_command_receipts(response jsonb); CREATE TABLE character_runtime_commands(response jsonb); CREATE TABLE roguelike_runs(user_id uuid); CREATE TABLE characters_v3(id uuid PRIMARY KEY); CREATE TABLE actions(id uuid,mechanics jsonb,support jsonb); CREATE TABLE effects(id uuid,mechanics jsonb,support jsonb); CREATE TABLE spells(id uuid,mechanics jsonb,support jsonb);"); err != nil {
 		return nil, errors.New("cannot create transactional schema proof")
+	}
+	if _, err = tx.ExecContext(ctx, versionSourceStubs); err != nil {
+		return nil, err
 	}
 	for _, migration := range additiveRegistry() {
 		if err = migration.up(tx); err != nil {
@@ -128,8 +134,39 @@ func captureAdditiveSchema(ctx context.Context, tx *sql.Tx) (map[string]json.Raw
 		return nil, err
 	}
 	result["catalog_functions"], result["catalog_triggers"] = functions, triggers
+	// Keep the pre-309 proof bytes reproducible. Check every source trigger,
+	// including its event mask, target function and entity-type argument.
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(jsonb_agg(jsonb_build_array(
+		p.proname,p.prosrc,p.provolatile,p.prosecdef,p.proisstrict,p.proleakproof,p.proconfig,l.lanname,
+		p.prokind,pg_get_function_identity_arguments(p.oid),format_type(p.prorettype,NULL)) ORDER BY p.proname,p.oid),'[]')::text
+		FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang WHERE p.pronamespace=current_schema()::regnamespace
+		AND p.proname IN ('catalog_version_content','capture_catalog_version')`).Scan(&functions); err != nil {
+		return nil, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(jsonb_agg(jsonb_build_array(
+		c.relname,t.tgname,t.tgenabled,t.tgtype,pg_get_expr(t.tgqual,t.tgrelid),t.tgattr::text,encode(t.tgargs,'hex'),
+		t.tgdeferrable,t.tginitdeferred,t.tgoldtable,t.tgnewtable,p.proname,p.pronamespace=c.relnamespace)
+		ORDER BY c.relname,t.tgname),'[]')::text FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+		JOIN pg_proc p ON t.tgfoid=p.oid WHERE c.relnamespace=current_schema()::regnamespace
+		AND (t.tgname='catalog_versions_capture' OR p.proname='capture_catalog_version')`).Scan(&triggers); err != nil {
+		return nil, err
+	}
+	result["version_functions"], result["version_triggers"] = functions, triggers
 	return result, nil
 }
+
+const versionSourceStubs = `
+CREATE TABLE IF NOT EXISTS cards(id uuid);
+CREATE TABLE IF NOT EXISTS classes(id uuid);
+CREATE TABLE IF NOT EXISTS feats(id uuid);
+CREATE TABLE IF NOT EXISTS races(id uuid);
+CREATE TABLE IF NOT EXISTS backgrounds(id uuid);
+CREATE TABLE IF NOT EXISTS variables(id uuid);
+CREATE TABLE IF NOT EXISTS resources(id uuid);
+CREATE TABLE IF NOT EXISTS monsters(id uuid);
+CREATE TABLE IF NOT EXISTS concepts(id uuid);
+CREATE TABLE IF NOT EXISTS passive_presentations(key text);`
+
 func normalizeIndexSchema(definition, namespace string) string {
 	// The namespace comes from PostgreSQL, and the exact delimited prefix is
 	// replaced only in the ON table position, not arbitrary SQL literals.

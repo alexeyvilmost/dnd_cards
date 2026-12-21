@@ -254,9 +254,17 @@ export function familiarActorStateIssue(input: {
     || !Number.isSafeInteger(combatHistory.turnEnded) || combatHistory.turnEnded < 0)) {
     return 'Familiar actor has invalid combat history';
   }
+  // The persisted world canonically sorts attack sources. A fresh template
+  // may list the summoning spell first. Verify both exact source IDs and all
+  // profile fields irrespective of that order, including for older worlds.
+  const attackProfile = (profile: ActorState['attackProfile']) => profile && ({
+    ...profile,
+    sourceEntityIds: Array.isArray(profile.sourceEntityIds) ? [...profile.sourceEntityIds].sort() : null,
+  });
+  if (!same(attackProfile(actor.attackProfile),attackProfile(expected.attackProfile))) return 'Familiar actor has forged attackProfile';
   for (const key of [
     'name', 'kind', 'controllerId', 'ac', 'capabilities',
-    'passives', 'attackProfile', 'familiarMetadata',
+    'passives', 'familiarMetadata',
   ] as const) {
     if (!same(actor[key], expected[key])) return `Familiar actor has forged ${key}`;
   }

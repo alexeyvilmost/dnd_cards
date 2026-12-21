@@ -1,4 +1,4 @@
-import {writerPolicy,lifecycleWriterExpansion,lifecycleMigrationIdentity,presentationWriterExpansion,presentationMigrationIdentity,handoutsWriterExpansion,handoutsMigrationIdentity,evidenceHash} from './validate-manifest.mjs';
+import {writerPolicy,lifecycleWriterExpansion,lifecycleMigrationIdentity,presentationWriterExpansion,presentationMigrationIdentity,handoutsWriterExpansion,handoutsMigrationIdentity,catalogWriterExpansion,catalogExpansionIdentities,evidenceHash} from './validate-manifest.mjs';
 import {isLegacyBaseline} from './legacy-baseline.mjs';
 
 export const writerFlagNames = ['DB_COMPACT_RECEIPTS','DB_FROZEN_CATALOGS','IMAGE_JOBS_ENABLED'];
@@ -27,10 +27,11 @@ export function assertMigrationWriterPolicy(environment,plan) {
   const identity=lifecycleWriterExpansion(candidate,previous?.manifest)?lifecycleMigrationIdentity:
     presentationWriterExpansion(candidate,previous?.manifest)?presentationMigrationIdentity:
     handoutsWriterExpansion(candidate,previous?.manifest)?handoutsMigrationIdentity:null;
-  if(identity) {
+  const additions=identity?[identity]:catalogWriterExpansion(candidate,previous?.manifest)?catalogExpansionIdentities:null;
+  if(additions) {
     const migration=plan.migration;
     if(migration?.mode!=='additive-298-300' || !/^sha256:[a-f0-9]{64}$/.test(migration.approvalHash??'')
-      || evidenceHash(migration.added)!==evidenceHash([identity])
+      || evidenceHash(migration.added)!==evidenceHash(additions)
       || evidenceHash(migration.baseline)!==evidenceHash(previous.manifest.migrationSet)
       || evidenceHash(migration.target)!==evidenceHash(candidate.migrationSet))throw Error('Exact approved lifecycle migration plan required');
     return assertRuntimeWriterPolicy(environment,previous);

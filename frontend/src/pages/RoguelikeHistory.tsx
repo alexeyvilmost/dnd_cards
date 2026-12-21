@@ -1,11 +1,12 @@
 import {useState} from 'react';
-import {History, RotateCcw, Trash2} from 'lucide-react';
+import {History, Trash2} from 'lucide-react';
 import {Link} from 'react-router-dom';
 import RunCharacterIdentity from '../components/RunCharacterIdentity';
 import type {RoguelikeRun} from '../roguelike/api';
 import {runCharacters} from '../roguelike/navigation';
 import {runClock} from '../roguelike/runHistory';
 import {UrvinConditions} from '../components/UrvinChallenge';
+import UrvinRepeatStart from './UrvinRepeatStart';
 
 const results = {victory: 'Победа', defeat: 'Поражение', abandoned: 'Прерван'};
 const pageSize = 5;
@@ -19,12 +20,13 @@ export function RunStartDate({run}: {run: RoguelikeRun}) {
 interface ListProps {
   runs: RoguelikeRun[];
   busy: boolean;
+  onBusy: (busy: boolean) => void;
   onRemove: (id: string) => void;
   onRepeat: (run: RoguelikeRun) => string | undefined;
   onChallenge: (code:string)=>void;
 }
 
-function RunEntry({run, busy, onRemove, onRepeat, onChallenge}: Omit<ListProps, 'runs'> & {run: RoguelikeRun}) {
+function RunEntry({run, busy, onRemove, onRepeat, onChallenge, onBusy}: Omit<ListProps, 'runs'> & {run: RoguelikeRun}) {
   const [confirming, setConfirming] = useState(false);
   const [reason, setReason] = useState('');
   const members = runCharacters(run);
@@ -48,9 +50,10 @@ function RunEntry({run, busy, onRemove, onRepeat, onChallenge}: Omit<ListProps, 
       <button className="roguelike-secondary" disabled={busy} onClick={() => setConfirming(false)}>Отмена</button>
       <button className="roguelike-secondary" disabled={busy} onClick={() => onRemove(run.id)}>Удалить забег</button>
     </div> : <div className="run-entry-actions">
+      <UrvinRepeatStart run={run} busy={busy} onBusy={onBusy}/>
       {run.journey?.challenge_code&&<button className="roguelike-secondary" disabled={busy} onClick={()=>onChallenge(run.journey!.challenge_code!)}>Пройти по коду</button>}
       {run.status !== 'active' && <button className="roguelike-secondary" disabled={busy}
-        onClick={() => setReason(onRepeat(run) ?? '')}><RotateCcw size={15} aria-hidden="true"/>Повторить состав</button>}
+        onClick={() => setReason(onRepeat(run) ?? '')}>{run.can_repeat_start ? 'Выбрать текущие листы' : 'Повторить состав'}</button>}
       <button className="roguelike-secondary roguelike-run-delete" aria-label={`Удалить забег: ${members.map(member => member.name).join(', ')}`}
         disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={16} aria-hidden="true"/>Удалить</button>
     </div>}

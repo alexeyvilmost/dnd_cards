@@ -22,7 +22,7 @@ func decodeEncounterCommand(raw []byte, req *ApplyRequest) error {
 	if err := decoder.Decode(req); err != nil {
 		return err
 	}
-	if req.RevokeUserID == nil && req.AssignCreature == nil && req.Decision == nil &&
+	if req.RevokeUserID == nil && req.AssignCreature == nil && req.Decision == nil && req.Interaction == nil &&
 		len(req.Patches)+len(req.Remove)+len(req.Add)+len(req.Log)+len(req.Events) == 0 &&
 		req.Round == nil && req.ActiveIndex == nil {
 		return errors.New("empty command")

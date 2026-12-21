@@ -26,6 +26,27 @@ const character = (linked = true): ForgeCharacter => ({
 afterEach(() => { sessionStorage.clear(); vi.restoreAllMocks(); });
 
 describe('persistCharacterRuntime encounter ownership', () => {
+  it('sends a companion-only cast or dismissal through the same revisioned command',async()=>{
+    const hero=character();
+    const state={combatants:[{actorId:'hero',characterId:hero.id,hp:10,maxHp:10,name:hero.name}],round:1,activeIndex:0};
+    const room={id:'encounter-1',name:'Fight',owner_user_id:'gm',seq:7,state};
+    const get=vi.spyOn(encountersApi,'get').mockResolvedValue(room);
+    const patch=vi.spyOn(charactersV3Api,'patchRuntime');
+    const turn_state={canonical_rules_world_v1:{world:{actors:{spirit:{kind:'summonedActor'}}}}};
+    const after={...hero,turn_state,runtime_revision:11};
+    const apply=vi.fn<EncounterApply>().mockResolvedValue({seq:8,committed_seq:8,state,character:after});
+    await persistCharacterRuntime(hero,{turn_state},apply);
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({
+      patches:[{actor_id:'hero',set:{hp:10}}],
+      sheet:{character_id:hero.id,patch:{expected_runtime_revision:10,turn_state}},
+    }),7);
+    const reset={...turn_state,canonical_rules_world_v1:{world:{actors:{}}}};
+    get.mockResolvedValue({...room,seq:8});
+    apply.mockResolvedValue({seq:9,committed_seq:9,state,character:{...hero,runtime_revision:12}});
+    await persistCharacterRuntime(after,{turn_state:reset},apply);
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(patch).not.toHaveBeenCalled();
+  });
   it('uses only CharacterV3 PATCH when no encounter owns the runtime', async () => {
     const unlinked = character(false);
     const patch = vi.spyOn(charactersV3Api, 'patchRuntime').mockResolvedValue({ ...unlinked, current_hp: 7 });

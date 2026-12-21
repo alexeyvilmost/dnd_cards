@@ -1,14 +1,43 @@
 import {useEffect, useRef, useState} from 'react';
 import {Bookmark, History, RotateCcw} from 'lucide-react';
-import {changeLaboratoryScene, laboratoryHistory, type LaboratoryHistory, type LaboratoryOperation} from '../solo-combat/laboratorySession';
+import {changeLaboratoryScene,laboratoryHistory,readLaboratoryCopy,restoreLaboratoryCopy,readStoredLaboratoryScene,type LaboratoryHistory,type LaboratoryOperation} from '../solo-combat/laboratorySession';
+import {charactersV3Api} from '../character/api';
+import PrivateCopy from './PrivateCopy';
 import type {SoloCombatState} from '../solo-combat/types';
 import type {LaboratoryDice} from '../solo-combat/laboratoryAction';
 import './LaboratoryReplay.css';
 
 const captions = {remember: 'Запомнить старт', start: 'Повторить бой', previous: 'Вернуть попытку', action:'Повторить действие'};
 
-export default function LaboratoryReplay({state, locked, onRestore, setBusy, dice = {}, onDice}: {
+export function LaboratoryAccountCopy({id,ownerId,locked,canSave=true,onRestore,setBusy}:{
+  id:string;ownerId:string;locked:boolean;canSave?:boolean;onRestore:()=>void;setBusy:(busy:boolean)=>void;
+}) {
+  const session=useRef<symbol>();
+  useEffect(()=>{
+    session.current=Symbol();
+    return ()=>{session.current=undefined;};
+  },[id,ownerId]);
+  return <PrivateCopy kind="lab" scope={id} ownerId={ownerId} disabled={locked} canSave={canSave}
+    beforeRestore={()=>readStoredLaboratoryScene(id)}
+    read={()=>readLaboratoryCopy(id,ownerId)}
+    restore={async document=>{
+      const current=session.current;
+      const active=()=>Boolean(current && current===session.current);
+      setBusy(true);
+      try {
+        await restoreLaboratoryCopy(id,ownerId,document,async()=>{
+          const characters=await charactersV3Api.listPreviews();
+          return new Set(characters.filter(row=>row.access_mode==='owner' && row.character_type!=='dungeon_crawl').map(row=>row.id));
+        },active);
+        if(active())onRestore();
+      } finally {if(active())setBusy(false);}
+    }}
+  />;
+}
+
+export default function LaboratoryReplay({state,ownerId,locked,onRestore,setBusy,dice={},onDice}: {
   state: SoloCombatState;
+  ownerId?:string;
   locked: boolean;
   onRestore: () => void;
   setBusy: (busy: boolean) => void;
@@ -54,7 +83,9 @@ export default function LaboratoryReplay({state, locked, onRestore, setBusy, dic
     }
   };
   const start = history.start;
-  return <section className="lab-replay" aria-label="Повтор боя">
+  return <>
+  {ownerId && <LaboratoryAccountCopy id={id} ownerId={ownerId} locked={locked || Boolean(confirmation)} onRestore={onRestore} setBusy={setBusy}/>}
+  <section className="lab-replay" aria-label="Повтор боя">
     <h3><Bookmark size={15} aria-hidden /> Начало боя</h3>
     <p>{start ? <>{start.map} · Раунд {start.round} · Участников {start.participants}</>
       : state.outcome === 'active' ? 'Старт ещё не сохранён. Выберите момент, с которого хотите повторять бой.'
@@ -99,5 +130,5 @@ export default function LaboratoryReplay({state, locked, onRestore, setBusy, dic
     </fieldset>}
     {saved && <p role="status">Начало боя сохранено в этом браузере.</p>}
     {error && <p role="alert">{error}</p>}
-  </section>;
+  </section></>;
 }

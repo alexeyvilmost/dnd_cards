@@ -1,7 +1,7 @@
 import {compileMonsterInstance} from './monsterCompiler';
 import type {Action,PassiveEffect} from '../types';
 import type {Monster} from '../monsters/types';
-import type { ActorState, RuleActionDefinition } from '../rules-core/domain';
+import type { ActorState, RuleActionDefinition, WorldState } from '../rules-core/domain';
 import type { GridPosition, InitiativeEntry, SoloCombatState } from './types';
 import {boardDimensions, terrainFits,terrainSight} from './boardGeometry';
 import {actorFootprint,footprintCells} from './footprint';
@@ -218,13 +218,8 @@ export function reconcileOwnedSummons(state: SoloCombatState): SoloCombatState {
       throw new Error(`Duplicate owned summon lifecycle ${uniqueKey.replaceAll('\u0000', ':')}`);
     }
     unique.add(uniqueKey);
-    const owner = next.world.actors[summon.ownerActorId];
     const round = next.world.scene.mode === 'encounter' ? next.world.scene.round : 0;
-    const expired = summon.duration.type === 'rounds' && round > summon.duration.expiresAfterRound;
-    const concentrationLost = summon.duration.type === 'concentration'
-      && next.world.concentrations[summon.ownerActorId]?.actionId !== summon.sourceActionId;
-    if (actor.runtime.hp.current <= 0 || owner?.lifecycle?.status === 'dead'
-      || !owner || expired || concentrationLost) {
+    if (ownedSummonExpired(next.world, actor, round)) {
       next = withoutActor(next, actor.id);
     }
   }
@@ -258,25 +253,35 @@ export function reconcileOwnedSummons(state: SoloCombatState): SoloCombatState {
   } : next;
 }
 
-export function materializeOwnedSummon(input: {
-  state: SoloCombatState;
+export function ownedSummonExpired(world:WorldState, actor:ActorState, round:number):boolean {
+  const summon=actor.ownedSummon;
+  if (!summon) return false;
+  const owner=world.actors[summon.ownerActorId];
+  return actor.runtime.hp.current <= 0 || owner?.lifecycle?.status === 'dead' || !owner
+    || (summon.duration.type === 'rounds' && round > summon.duration.expiresAfterRound)
+    || (summon.duration.type === 'concentration'
+      && world.concentrations[summon.ownerActorId]?.actionId !== summon.sourceActionId);
+}
+
+/** Both the tactical map and a sheet own an actor. Only the map owns a position. */
+export function compileOwnedSummon(input: {
+  world: WorldState;
   action: RuleActionDefinition;
   ownerActorId: string;
   castLevel: number;
-  position?: GridPosition;
-}): SoloCombatState {
+  basicActionIds?:string[];
+}) {
   const policy = ownedSummonPolicy(input.action);
-  if (!policy) return input.state;
-  const owner = input.state.world.actors[input.ownerActorId];
+  if (!policy) return null;
+  const owner = input.world.actors[input.ownerActorId];
   if (!owner) throw new Error('Владелец призыва отсутствует в сцене');
   const actorId = `${owner.id}:summon:${policy.summonKey}`;
-  let state = input.state.world.actors[actorId] ? withoutActor(input.state, actorId) : input.state;
   if (policy.duration === 'concentration'
-    && state.world.concentrations[owner.id]?.actionId !== input.action.id) {
+    && input.world.concentrations[owner.id]?.actionId !== input.action.id) {
     throw new Error(`${input.action.name}: концентрация не была зафиксирована`);
   }
   const compiled=policy.template?compileMonsterInstance({...policy.template,instanceId:actorId}):undefined;
-  const actionIds = [...new Set([...basicActionIds(state),...(compiled?.actor.capabilities.actionIds??[])])];
+  const actionIds = [...new Set([...(input.basicActionIds??[]),...(compiled?.actor.capabilities.actionIds??[])])];
   const hp = stat(policy.hitPoints, input.castLevel, policy.hitPoints.scaleFromLevel);
   const ac = stat(policy.armorClass, input.castLevel);
   const duration = policy.duration === 'until_destroyed'
@@ -285,7 +290,7 @@ export function materializeOwnedSummon(input: {
       ? { type: 'concentration' as const }
       : {
         type: 'rounds' as const,
-        expiresAfterRound: (state.world.scene.mode === 'encounter' ? state.world.scene.round : 0)
+        expiresAfterRound: (input.world.scene.mode === 'encounter' ? input.world.scene.round : 0)
           + policy.duration.rounds,
       };
   const sourceEntityIds = [...new Set([input.action.id, ...input.action.sourceEntityIds])] as [string, ...string[]];
@@ -324,9 +329,27 @@ export function materializeOwnedSummon(input: {
     ownedSummon: {
       ownerActorId: owner.id, sourceActionId: input.action.id, sourceEntityIds,
       summonKey: policy.summonKey, initiative: 'immediately_after_owner', duration,
-      createdAtWorldRevision: state.world.revision,
+      createdAtWorldRevision: input.world.revision,
     },
   };
+  return {actor, policy, compiled};
+}
+
+export function materializeOwnedSummon(input: {
+  state: SoloCombatState;
+  action: RuleActionDefinition;
+  ownerActorId: string;
+  castLevel: number;
+  position?: GridPosition;
+}): SoloCombatState {
+  if ((input.action.mechanics.primitive as Dict | undefined)?.type !== 'owned_summon') return input.state;
+  const summon=compileOwnedSummon({...input,world:input.state.world,basicActionIds:basicActionIds(input.state)});
+  if (!summon) return input.state;
+  const {actor, policy, compiled}=summon;
+  const {id:actorId,capabilities:{actionIds},ownedSummon}=actor;
+  const {duration}=ownedSummon!;
+  const owner=input.state.world.actors[input.ownerActorId];
+  const state=input.state.world.actors[actorId] ? withoutActor(input.state, actorId) : input.state;
   const initiative = summonInitiative(state.initiative, owner.id, actorId);
   const order = initiative.map((entry) => entry.actorId);
   const ownerIndex = order.indexOf(owner.id);

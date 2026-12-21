@@ -126,7 +126,7 @@ func (rc *ResourceController) CreateResource(c *gin.Context) {
 		Recharge:      req.Recharge,
 		SortOrder:     req.SortOrder,
 	}
-	if err := contentEntityWrite(rc.db).Create(&resource).Error; err != nil {
+	if err := createCatalogEntity(c, rc.db, &resource); err != nil {
 		writeEntityCreateDatabaseError(c, "ресурс", err)
 		return
 	}
@@ -170,7 +170,7 @@ func (rc *ResourceController) UpdateResource(c *gin.Context) {
 	resource.ImageURLSpent = req.ImageURLSpent
 	resource.Recharge = req.Recharge
 	resource.SortOrder = req.SortOrder
-	if err := contentEntityWrite(rc.db).Save(&resource).Error; err != nil {
+	if err := saveCatalogEntity(c, rc.db, &resource); err != nil {
 		writeEntityUpdateDatabaseError(c, "ресурс", err)
 		return
 	}

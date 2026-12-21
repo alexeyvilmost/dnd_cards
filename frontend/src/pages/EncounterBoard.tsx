@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { ApiRequestError, formatRequestError } from '../api/client';
 import { newRequestId } from '../api/requestId';
+import { EncounterInteraction } from '../battle/EncounterInteraction';
 import { charactersV3Api, characterV3ErrorMessage } from '../character/api';
 import { isCharacterReadOnly, type ForgeCharacter } from '../character/types';
 import { isEncounterConflict, isUnconfirmedCommand, useEncounterStream } from '../battle/useEncounterStream';
@@ -300,14 +301,14 @@ function EncounterSession({ id }: { id?: string }) {
       {isEncounterOwner && <details style={{ marginBottom: 16, padding: '10px 12px', border: '1px solid #55462e', borderRadius: 8 }}>
         <summary style={{ cursor: 'pointer', color: '#d8b978' }}>Игроки · {players.length}</summary>
         <p style={{ fontSize: 13, color: '#c9b98a' }}>
-          {players.length ? 'Поручите игроку призванное существо на его карточке. Игрок сможет менять хиты и эффекты вручную.' : 'Скопируйте приглашение, чтобы добавить игроков.'}
+          {players.length ? 'Призывы появляются вместе с героем. На карточке существа можно передать управление другому игроку. Он сможет менять хиты и эффекты.' : 'Скопируйте приглашение, чтобы добавить игроков.'}
         </p>
         {players.map(member => (
           <div key={member} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <b style={{ flex: 1 }}>{playerName(member)}</b>
             {revoking === member ? <>
               <span style={{ flexBasis: '100%', color: '#e8b98a' }}>
-                С доски исчезнут персонажи этого игрока, а его существа вернутся мастеру.
+                С доски исчезнут герои игрока и их призывы. Управление остальными порученными существами вернётся мастеру.
                 Листы сохранятся. Все выданные ссылки-приглашения перестанут действовать.
               </span>
               <button type="button" disabled={commandsDisabled} style={btn} onClick={async () => {
@@ -334,6 +335,7 @@ function EncounterSession({ id }: { id?: string }) {
           const canRemove = isEncounterOwner || Boolean(user && c.characterId && c.ownerUserId === user.id);
           const canPatch = canPatchCombatant(c, user?.id, isEncounterOwner);
           const delegated = canPatch && !isEncounterOwner && !c.characterId;
+          const summoner=c.summon && state.combatants.find(row=>row.actorId===c.summon?.ownerActorId);
           return (
             <div key={c.actorId} style={{
               border: `1px solid ${active ? '#8a7320' : '#3a332a'}`, borderRadius: 10, padding: 10,
@@ -341,7 +343,8 @@ function EncounterSession({ id }: { id?: string }) {
             }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
                 <b style={{ fontSize: 15 }}>{c.name}</b>
-                {c.isMonster && <span style={tag}>монстр</span>}
+                {c.summon ? <span style={{...tag,color:'#e9cd92'}}>{c.summon.kind==='familiar'?'Фамильяр':'Призыв'} · {summoner?.name}</span>
+                  : c.isMonster && <span style={tag}>монстр</span>}
                 {delegated && <span style={tag}>Под вашим управлением</span>}
                 {isEncounterOwner && !c.characterId && players.length > 0 && (
                   <label style={{ fontSize: 13 }}>Ведёт{' '}
@@ -357,11 +360,27 @@ function EncounterSession({ id }: { id?: string }) {
                 <span style={{ marginLeft: 'auto', fontSize: 14, color: c.hp <= 0 ? '#c0392b' : '#d8b978' }}>
                   {c.hp}/{c.maxHp}{c.temp ? ` (+${c.temp})` : ''}
                 </span>
-                {canRemove && <button onClick={() => removeCombatant(c)} disabled={commandsDisabled} aria-description="Убрать из боя" style={btnGhost}>✕</button>}
+                {canRemove && (!c.summon ? <button onClick={() => removeCombatant(c)} disabled={commandsDisabled} aria-description="Убрать из боя" style={btnGhost}>✕</button>
+                  : <button style={btnGhost} disabled={commandsDisabled} onClick={()=>{
+                    if(window.confirm(`Завершить призыв «${c.name}»? Существо исчезнет с доски и из активных призывов листа.`))void removeCombatant(c);
+                  }}>Завершить призыв</button>)}
               </div>
+              {c.summon && <p style={{margin:'6px 0',color:'#b8b2a1',fontSize:13,lineHeight:1.55}}>
+                {c.summon.kind==='familiar'
+                  ? `Своя инициатива · ${c.initiative} (к20 ${(c.initiative??0)-(c.summon.modifier??0)} ${(c.summon.modifier??0)<0?'−':'+'} ${Math.abs(c.summon.modifier??0)})`
+                  : 'Ход сразу после призывателя'}
+                {' · '}{c.summon.duration==='concentration'?'Пока сохраняется концентрация'
+                  :c.summon.duration==='rounds'?`Осталось раундов — ${c.summon.rounds}`
+                  :c.summon.kind==='familiar'?'До отзыва или потери всех хитов':'До потери всех хитов'}
+              </p>}
               <div style={{ height: 8, borderRadius: 5, background: '#3a332a', overflow: 'hidden', margin: '6px 0' }}>
                 <div style={{ height: '100%', width: `${pct}%`, background: pct > 50 ? '#3fb950' : pct > 20 ? '#c9a227' : '#c0392b', transition: 'width .2s' }} />
               </div>
+              {c.characterId && user && c.ownerUserId === user.id && <>
+                <a style={{ color: '#dbc381', fontSize: 13 }} href={'/characters-v3/' + encodeURIComponent(c.characterId)}>Открыть лист для действий</a>
+                {c.pendingInteraction && <EncounterInteraction key={c.pendingInteraction.id} prompt={c.pendingInteraction}
+                  seq={seq} apply={applyEncounter} disabled={commandsDisabled} />}
+              </>}
               {!!c.activeEffects?.length && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
                   {groupActiveEffectsForDisplay(c.activeEffects as unknown as ActiveEffectEntry[]).map((group) => (

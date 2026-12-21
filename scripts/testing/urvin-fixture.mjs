@@ -6,7 +6,7 @@ import {localAcceptanceContext} from './acceptance-context.mjs';
 import {assertTestDsn} from './guards.mjs';
 import {insertFixtureRows} from './fixtures.mjs';
 import {publicFixtureRow} from './integration-baseline.mjs';
-import {repositoryRoot, execute, resolveTool} from './runtime.mjs';
+import {cleanEnvironment, repositoryRoot, execute, resolveTool} from './runtime.mjs';
 
 const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 export const urvinHash=value=>'sha256:'+createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
@@ -28,6 +28,18 @@ export function verifyUrvinSeed(seed) {
   }
   for(const rows of Object.values(seed.collections))for(const row of rows){assertUUID(row.id);publicFixtureRow(row);}
   return seed;
+}
+
+// Browser tests run in a separate process. Revalidate the same local registry
+// and database marker before using the disposable fixture and its cleanup.
+export async function withBrowserUrvinFixture(work) {
+  const {registry}=await localAcceptanceContext();
+  const dsn=assertTestDsn(process.env.TEST_DATABASE_URL,registry);
+  const url=new URL(dsn);
+  const query=input=>execute(resolveTool('psql',registry.database.psql),[
+    '-X','-qAt','-v','ON_ERROR_STOP=1','-h',url.hostname,'-p',url.port,'-U',url.username,'-d',registry.runId,
+  ],{env:cleanEnvironment({PGPASSWORD:decodeURIComponent(url.password),PGOPTIONS:'-c statement_timeout=15000 -c log_min_error_statement=PANIC'}),input});
+  return withUrvinFixture({env:process.env,registry,database:{dsn,query}},work);
 }
 
 /** Installs only fresh generated rows, restoring shared configuration and all

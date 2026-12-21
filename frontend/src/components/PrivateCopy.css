@@ -1,0 +1,15 @@
+.boh-copy { min-width: 0; max-width: 100%; text-align: left; }
+.h-set-bar .boh-copy:has([aria-expanded=true]) { flex: 1 1 100%; }
+.sheet-layout-dialog .boh-copy { max-height: 45dvh; overflow-y: auto; flex-shrink: 0; }
+.boh-copy .boh-copy-toggle, .boh-copy-panel button {
+  display: inline-flex; gap: .38rem; justify-content: center; align-items: center;
+  font: inherit; font-size: .82rem; padding: .42rem .58rem; line-height: 1.25;
+  border: 1px solid #caac6a66; border-radius: .5rem; color: var(--color-accent, #dbbe80);
+  background: transparent; cursor: pointer; min-height: 2rem;
+}
+.boh-copy button:disabled { opacity: .6; cursor: default; }
+.boh-copy button:enabled:hover, .boh-copy button[aria-expanded=true] { background: #caa5641a; border-color: currentColor; }
+.boh-copy-panel { display: grid; gap: .35rem; margin-block: .4rem; padding: .65rem .8rem; font-size: .83rem;
+  background: #caa5640d; border-left: 2px solid #caac6a99; overflow-wrap: anywhere; }
+.boh-copy-panel span:empty { display: none; }
+.boh-copy-panel > div { display: flex; flex-wrap: wrap; gap: .4rem; }

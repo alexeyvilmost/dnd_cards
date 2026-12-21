@@ -1,5 +1,6 @@
 import { newRequestId } from '../api/requestId';
 import { readPersistedAuthToken } from '../api/authSession';
+import { parseSessionBoardInvite } from './sessionBoardInvite';
 import type { Campaign, CampaignFile, CampaignView, FileKind, RollResult, SessionRoll } from './types';
 
 const BASE = '/campaigns-api';
@@ -40,7 +41,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown, retry = 
       ...(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}) },
     body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined });
   if (response.status === 401 && guest && retry && typeof window !== 'undefined') {
-    const refreshed = await exchangeInvitation(window.location.hash.slice(1));
+    const refreshed = await exchangeInvitation(parseSessionBoardInvite(window.location.hash)?.secret ?? '');
     if (path === refreshed || path.startsWith(refreshed + '/')) return request<T>(path, method, body, false);
   }
   return decode<T>(response);
@@ -59,6 +60,8 @@ export const campaignsApi = {
     return request<CampaignFile>(`${scope}/upload`, 'POST', form);
   },
   share: (scope: string, file_id: string | null) => request<{ token: string }>(`${scope}/shares`, 'POST', { file_id }),
+  shareFog: (scope: string, file_id: string, map_id: string, revision: number, cells: number[]) =>
+    request<{ token: string }>(`${scope}/shares/fog`, 'POST', { file_id, map_id, revision, cells }),
   revoke: (scope: string, file_id: string | null) => request<void>(`${scope}/shares`, 'DELETE', { file_id }),
   roll: (scope: string, fid: string, formula: string, command_id: string, shared = false) => request<RollResult>(`${scope}/files/${fid}/rolls`, 'POST', { formula, command_id, shared }),
   sessionRolls: (scope: string, fid: string) => request<SessionRoll[]>(`${scope}/files/${fid}/rolls`),

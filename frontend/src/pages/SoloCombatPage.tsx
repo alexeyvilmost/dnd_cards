@@ -126,7 +126,7 @@ export default function SoloCombatPage({laboratory = false}: {laboratory?: boole
   const [dice, setDice] = useState<LaboratoryDice>({});
   const [attempt, setAttempt] = useState(0);
   const roguelikeRunId = laboratory ? null : searchParams.get('roguelike');
-  return <CombatSession key={`${id}:${roguelikeRunId}:${laboratory}:${attempt}`} id={id} laboratory={laboratory} roguelikeRunId={roguelikeRunId} searchParams={searchParams}
+  return <CombatSession key={`${id}:${roguelikeRunId}:${laboratory}:${attempt}`} id={id} laboratory={laboratory} roguelikeRunId={roguelikeRunId} searchParams={laboratory && attempt ? new URLSearchParams() : searchParams}
     dice={dice} onDice={setDice} onLaboratoryRestore={() => setAttempt(value => value + 1)} />;
 }
 
@@ -744,6 +744,7 @@ function CombatSession({id, laboratory, roguelikeRunId, searchParams, onLaborato
       )}
       {sceneConstructorOpen && <CombatSceneConstructor
         laboratory={laboratory}
+        laboratoryOwnerId={character?.access_mode==='owner'?character.user_id:undefined}
         onLaboratoryRestore={onLaboratoryRestore}
         setLaboratoryBusy={setBusy}
         state={state}

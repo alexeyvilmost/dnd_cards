@@ -138,10 +138,11 @@ func createRoguelikeParty(tx *gorm.DB, userID uuid.UUID, ids []uuid.UUID) (*Rogu
 }
 
 func createRoguelikePartyWithTemplates(tx *gorm.DB, userID uuid.UUID, ids []uuid.UUID, templates []RoguelikeTemplateSource) (*RoguelikeRun, error) {
-	return createRoguelikePartyFromSelection(tx, userID, ids, templates, "")
+	return createRoguelikePartyFromSelection(tx, userID, ids, CreateRoguelikeRunRequest{Templates: templates})
 }
 
-func createRoguelikePartyFromSelection(tx *gorm.DB, userID uuid.UUID, ids []uuid.UUID, templates []RoguelikeTemplateSource, challengeCode string) (*RoguelikeRun, error) {
+func createRoguelikePartyFromSelection(tx *gorm.DB, userID uuid.UUID, ids []uuid.UUID, request CreateRoguelikeRunRequest) (*RoguelikeRun, error) {
+	templates := request.Templates
 	if len(ids)+len(templates) < 1 || len(ids)+len(templates) > 6 {
 		return nil, roguelikeError(400, "invalid_party_size", "В группе должно быть от 1 до 6 персонажей")
 	}
@@ -187,9 +188,13 @@ func createRoguelikePartyFromSelection(tx *gorm.DB, userID uuid.UUID, ids []uuid
 		fromTemplate[character.ID] = true
 		ids = append(ids, character.ID)
 	}
+	return startRoguelikeParty(tx, userID, uuid.New(), ids, sources, fromTemplate, request)
+}
+
+func startRoguelikeParty(tx *gorm.DB, userID, runID uuid.UUID, ids []uuid.UUID, sources map[uuid.UUID]CharacterV3, fromTemplate map[uuid.UUID]bool, request CreateRoguelikeRunRequest) (*RoguelikeRun, error) {
 	var seed string
-	if challengeCode != "" {
-		seed = urvinRouteSeed(challengeCode)
+	if request.ChallengeCode != "" {
+		seed = urvinRouteSeed(request.ChallengeCode)
 	} else {
 		var err error
 		seed, err = newRoguelikeSeed()
@@ -201,11 +206,13 @@ func createRoguelikePartyFromSelection(tx *gorm.DB, userID uuid.UUID, ids []uuid
 	if err != nil {
 		return nil, err
 	}
-	run := &RoguelikeRun{ID: uuid.New(), UserID: userID, SourceCharacterID: ids[0], Status: RoguelikeStatusActive, Phase: RoguelikePhaseCamp, Supplies: len(ids), Attempt: 1, LastLongRestHour: -24, RunSeed: seed, Encounter: JSONMap{}, Shop: JSONMap{}, Checkpoint: JSONMap{}, LastReward: JSONMap{}}
+	run := &RoguelikeRun{ID: runID, UserID: userID, SourceCharacterID: ids[0], Status: RoguelikeStatusActive, Phase: RoguelikePhaseCamp, Supplies: len(ids), Attempt: 1, LastLongRestHour: -24, RunSeed: seed, Encounter: JSONMap{}, Shop: JSONMap{}, Checkpoint: JSONMap{}, LastReward: JSONMap{}}
+	initial := make([]CharacterV3, 0, len(ids))
 	members := []roguelikePartyMember{}
 	partyMoney := 0
 	for _, id := range ids {
 		source := sources[id]
+		initial = append(initial, source)
 		clone := source
 		clone.ID = uuid.New()
 		clone.GroupID = nil
@@ -256,6 +263,9 @@ func createRoguelikePartyFromSelection(tx *gorm.DB, userID uuid.UUID, ids []uuid
 		return nil, err
 	}
 	if err = tx.Omit("Character").Create(run).Error; err != nil {
+		return nil, err
+	}
+	if err = configureRoguelikeMode(tx, run, request, initial); err != nil {
 		return nil, err
 	}
 	return run, nil

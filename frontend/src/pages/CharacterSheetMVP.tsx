@@ -19,6 +19,7 @@ import {
   type CharacterEventRow,
 } from '../character/api';
 import { useEncounterStream } from '../battle/useEncounterStream';
+import { EncounterInteraction } from '../battle/EncounterInteraction';
 import { cacheDecision, decisionStorageKey, prepareEncounterDecision, type EncounterDecisionDraft } from '../battle/encounterDecision';
 import { useEncounterDecisions } from '../battle/useEncounterDecisions';
 import { canPay } from '../engine/cost';
@@ -203,7 +204,9 @@ const CharacterSheetMVP = () => {
   );
   const combatLocked = Boolean(activeEncounter || activeSoloCombat);
   const ownActor = encMeta && id ? encState.combatants.find(actor => actor.characterId === id) : undefined;
-  const waitingForDecision = ownActor?.pendingSaves?.length || ownActor?.pendingAttacks?.length
+  const waitingForDecision = ownActor?.pendingInteraction
+    ? 'Сначала завершите совместное действие.'
+    : ownActor?.pendingSaves?.length || ownActor?.pendingAttacks?.length
     ? 'Сначала завершите входящий спасбросок или реакцию.' : undefined;
   const sheetActionDisabledReason = activeSoloCombat
     ? 'Персонаж находится в активном одиночном бою. Применяйте действия и эффекты на поле боя.'
@@ -1136,6 +1139,10 @@ const CharacterSheetMVP = () => {
           {encounterError || streamError}{' '}
           <button type="button" className="forge-btn ghost" onClick={() => void reloadEncounter()}>Обновить бой</button>
         </div>
+      )}
+      {encId && ownActor?.pendingInteraction && !accessLost && (
+        <EncounterInteraction key={ownActor.pendingInteraction.id} prompt={ownActor.pendingInteraction} seq={encSeq}
+          apply={applyEncounter} disabled={Boolean(encounterError || streamError || sheetActionsBusy || sheetRuntimeBusy)} />
       )}
       {decisionIssue && <div className="forge-note" role="alert">
         {decisionIssue.message}{' '}

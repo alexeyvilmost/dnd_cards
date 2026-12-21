@@ -68,6 +68,29 @@ afterEach(async()=>{
 });
 
 describe('entity authoring impact',()=>{
+  it('only opens history for the editor and reloads the canonical entity after a restore',async()=>{
+    const url='/api/catalog-versions/effect/e';
+    const rows=[2,1].map(n=>({revision:n,version_id:String(n),created_at:'2026-10-01T10:00:00Z',kind:'edit',changed_fields:['name']}));
+    let restored=false;
+    api.get.mockImplementation(async(path:string)=>({data:path===url?{head:'2',versions:rows}:
+      path.startsWith(url+'/')?{head:'2',snapshot:{name:path.endsWith('/1')?'Прежде':'Сейчас'}}:
+        path===refs()?empty:restored?{...entity,name:'Прежде'}:entity}));
+    api.post.mockImplementation(async()=>{restored=true;return {data:{revision:3}};});
+    await show();
+    expect(api.get).not.toHaveBeenCalledWith(url);
+    await click('История версий');
+    await click('Восстановить версию 1');await tick();
+    await click('Подтвердить восстановление');
+    expect(host.querySelector('h1')?.textContent).toBe('Прежде');
+    expect(host.textContent).toContain('Версия восстановлена');
+    expect(host.querySelector('[role=dialog]')).toBeNull();
+    await click('История версий');
+    session.id='reader';await show();
+    expect(host.querySelector('[role=dialog]')).toBeNull();
+    expect(button('История версий')).toBeUndefined();
+    session.id='owner';await show('effects',true);
+    expect(button('История версий')).toBeUndefined();
+  });
   it('uses the incoming index in the editor, preserves draft navigation, excludes metadata from saves',async()=>{
     const open=vi.spyOn(window,'open').mockReturnValue(null);
     await show();

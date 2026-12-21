@@ -148,7 +148,7 @@ func (rc *RaceController) CreateRace(c *gin.Context) {
 	if r.Author == "" {
 		r.Author = "Admin"
 	}
-	if err := contentEntityWrite(rc.db).Create(&r).Error; err != nil {
+	if err := createCatalogEntity(c, rc.db, &r); err != nil {
 		writeEntityCreateDatabaseError(c, "вид", err)
 		return
 	}
@@ -244,7 +244,7 @@ func (rc *RaceController) UpdateRace(c *gin.Context) {
 	if req.IsExtended != nil {
 		r.IsExtended = req.IsExtended
 	}
-	if err := contentEntityWrite(rc.db).Save(&r).Error; err != nil {
+	if err := saveCatalogEntity(c, rc.db, &r); err != nil {
 		writeEntityUpdateDatabaseError(c, "вид", err)
 		return
 	}
