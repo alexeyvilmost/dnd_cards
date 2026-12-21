@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -322,6 +323,22 @@ func TestEncounterStreamOpensImmediatelyAndReplaysAfterLastEvent(t *testing.T) {
 	}
 	if line, err := reader.ReadString('\n'); err != nil || line != "id: 2\n" {
 		t.Fatalf("replayed wrong event: %q, err=%v", line, err)
+	}
+	// Deliver notifications late, including the requested cursor and the
+	// replayed event. A gap must reconnect before acknowledging a later ID.
+	for _, seq := range []int{1, 2, 3, 3, 4, 6} {
+		hub.publishLocal(fixture.encounterID.String(), []byte(fmt.Sprintf(`{"seq":%d,"payload":{}}`, seq)))
+	}
+	for _, want := range []string{"id: 3\n", "id: 4\n", ""} {
+		for i := 0; i < 2; i++ {
+			if _, err := reader.ReadString('\n'); err != nil {
+				t.Fatal(err)
+			}
+		}
+		line, err := reader.ReadString('\n')
+		if line != want || (want == "" && err != io.EOF) || (want != "" && err != nil) {
+			t.Fatalf("expected %q after replay, got %q (%v)", want, line, err)
+		}
 	}
 }
 

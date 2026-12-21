@@ -1016,7 +1016,7 @@ func (ec *EncounterController) apply(c *gin.Context, keyed bool) {
 }
 
 // Stream — SSE-поток изменений боя. ?since=<seq> — реплей пропущенного (докачка), затем live.
-// Подписываемся ДО реплея, чтобы не потерять событие в зазоре; клиент дедуплит по seq.
+// Подписываемся до чтения журнала. Уведомления могут отставать от записей в БД.
 func (ec *EncounterController) Stream(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -1078,11 +1078,13 @@ func (ec *EncounterController) Stream(c *gin.Context) {
 	if _, err := w.Write([]byte(": connected\n\n")); err != nil {
 		return
 	}
+	delivered := since
 	for _, e := range events {
 		projectEncounterEvent(e.Payload, viewer, viewer == enc.OwnerUserID)
 		if _, err := w.Write(sseBytes(e.Seq, e.Payload)); err != nil {
 			return
 		}
+		delivered = e.Seq
 	}
 	w.Flush()
 
@@ -1101,10 +1103,19 @@ func (ec *EncounterController) Stream(c *gin.Context) {
 			if !canRead() || json.Unmarshal(data, &ev) != nil {
 				return
 			}
+			// A delayed NOTIFY can precede the requested cursor or overlap
+			// replay. Never move Last-Event-ID backwards or past a gap.
+			if ev.Seq <= delivered {
+				continue
+			}
+			if ev.Seq != delivered+1 {
+				return // reconnect against the durable journal
+			}
 			projectEncounterEvent(ev.Payload, viewer, viewer == enc.OwnerUserID)
 			if _, err := w.Write(sseBytes(ev.Seq, ev.Payload)); err != nil {
 				return
 			}
+			delivered = ev.Seq
 			w.Flush()
 		case <-ping.C:
 			if !canRead() {

@@ -292,8 +292,8 @@
     },
     {
       "path": "backend/encounter_controller.go",
-      "sha256": "sha256:4f5b926deb0522120361dbcd21d550affa5edc533b94bc25ad714a44abb3ffa1",
-      "bytes": 47137
+      "sha256": "sha256:48008b675717d3956acda8b7f7dc5346ae1bce3967e23049b6a116743d8572d6",
+      "bytes": 47455
     },
     {
       "path": "backend/encounter_decision.go",
