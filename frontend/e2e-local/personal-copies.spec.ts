@@ -53,6 +53,11 @@ test('copies library filters and sheet layout between profiles on explicit reque
         await expect(p.getByText(/Копия сохранена/)).toBeVisible();
       } else {
         await tap(p,'Копия в аккаунте'); await tap(p,'Загрузить'); await tap(p,'Заменить');
+        // Confirming starts a revision-checked download. The dialog closes
+        // only after the returned layout has been saved on this device.
+        await expect(p.getByRole('dialog',{name:'Расположение блоков'})).toBeHidden();
+        await tap(p,'Расположение блоков');
+        await expect(first).toContainText('Действия и магия');
         await p.reload();
         await tap(p,'Расположение блоков');
         await expect(first).toContainText('Действия и магия');
