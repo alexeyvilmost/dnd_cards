@@ -23,6 +23,15 @@ test('execute decodes split Cyrillic and emoji bytes independently on stdout and
     const output=await execute(process.execPath,['-e',script],{log});
     assert.ok(output.includes(stdout));assert.ok(output.includes(stderr));assert.ok(!output.includes('\uFFFD'));
     assert.equal(await readFile(log,'utf8'),output);
+    // On a slow filesystem the last write can still be queued on child exit.
+    // Check both the successful and failing command paths without a sleep.
+    const chunk = 'д'.repeat(256 * 1024);
+    const write = "process.stdout.write('д'.repeat(256 * 1024))";
+    assert.equal(await execute(process.execPath,['-e',write],{log}),chunk);
+    assert.equal(await readFile(log,'utf8'),output+chunk);
+    await assert.rejects(execute(process.execPath,['-e',write+'; process.exitCode = 2'],{log}),{code:2});
+    assert.equal(await readFile(log,'utf8'),output+chunk+chunk);
+    await assert.rejects(execute(process.execPath,['-e',''],{log:path.join(directory,'absent','out.log')}),{code:'ENOENT'});
   } finally {
     const resolved=path.resolve(directory),base=path.resolve(tmpdir())+path.sep;
     assert.ok(resolved.startsWith(base)&&path.basename(resolved).startsWith('owned-runtime-utf8-'));

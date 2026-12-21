@@ -4,6 +4,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import net from 'node:net';
 import {fileURLToPath} from 'node:url';
+import {finished} from 'node:stream/promises';
 
 export const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const runsRoot = path.join(repositoryRoot, 'outputs/testing/runs');
@@ -27,6 +28,9 @@ export function execute(executable, args, {cwd = repositoryRoot, env = cleanEnvi
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, {cwd, env, windowsHide: true, signal, stdio: quiet ? 'ignore' : ['pipe', 'pipe', 'pipe']});
     const stream = log ? createWriteStream(log, {flags: 'a'}) : null;
+    // Both pipes can close before the last filesystem write completes. Wait
+    // for the log before a caller reads it or cleans up the run directory.
+    const flushed = stream && finished(stream).then(() => null, error => error);
     let output = '';
     // Each pipe needs its own streaming decoder. Buffer -> string per chunk
     // corrupts a Cyrillic/emoji code point split by the OS pipe boundary.
@@ -36,9 +40,12 @@ export function execute(executable, args, {cwd = repositoryRoot, env = cleanEnvi
     child.stdin?.on('error', () => {});
     child.stdin?.end(input);
     const timer = setTimeout(() => child.kill(), timeout);
-    child.on('error', error => {clearTimeout(timer); stream?.end(); reject(error);});
-    child.on('close', code => {
+    let childError;
+    child.on('error', error => { childError ??= error; });
+    child.on('close', async code => {
       clearTimeout(timer); stream?.end();
+      const logError = await flushed;
+      if (childError || logError) return reject(childError || logError);
       if (code !== 0) reject(Object.assign(new Error(`${path.basename(executable)} exited ${code}${log ? `; see ${log}` : ''}`), {output, code}));
       else resolve(output);
     });
