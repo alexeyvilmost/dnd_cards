@@ -4,6 +4,20 @@ import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
 
 export const restoreDiskReserve = 1024 ** 3;
+// Keep paths, commands and host stderr out of rehearsal reports. Only the
+// collector's own measurements can be attached to a storage refusal.
+const storageRefusals = new WeakMap();
+export function restoreSpaceFailure(error) {
+  return storageRefusals.get(error);
+}
+function requireRestoreSpace(stage, availableBytes, requiredBytes) {
+  if (availableBytes >= requiredBytes) return;
+  const error = new Error(stage === 'preflight'
+    ? 'Insufficient disposable storage including live-server reserve'
+    : 'Disposable restore exhausted disk reserve');
+  storageRefusals.set(error, Object.freeze({stage, availableBytes, requiredBytes}));
+  throw error;
+}
 export const disposablePostgresOptions = Object.freeze([
   '-c', 'wal_level=minimal', '-c', 'max_wal_senders=0', '-c', 'archive_mode=off',
 ]);
@@ -46,8 +60,8 @@ export async function restoreOwnedDatabase({command, names, owner, database,
   // The second restore uses the measured source size; the initial archive has
   // only a conservative compressed-size estimate. Both remain monitored.
   const required = restoreDiskReserve + (sourceBytes ? Math.ceil(sourceBytes * 1.25) : dumpBytes * 4);
-  assert.ok(Number.isSafeInteger(required) && await space() >= required,
-    'Insufficient disposable storage including live-server reserve');
+  assert.ok(Number.isSafeInteger(required) && required >= restoreDiskReserve);
+  requireRestoreSpace('preflight', await space(), required);
   const stop = new AbortController();
   let guardFailure;
   const restoring = command(['exec', '-i', names.postgres, 'pg_restore', '--single-transaction',
@@ -62,7 +76,7 @@ export async function restoreOwnedDatabase({command, names, owner, database,
       if (stop.signal.aborted) break;
       try {
         await owned();
-        assert.ok(await space() >= restoreDiskReserve, 'Disposable restore exhausted disk reserve');
+        requireRestoreSpace('monitor', await space(), restoreDiskReserve);
       } catch (error) {
         guardFailure = error;
         // Recheck isolation before cancelling only this target's pg_restore.

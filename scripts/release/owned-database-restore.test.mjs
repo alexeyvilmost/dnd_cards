@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {availableRestoreBytes, restoreDiskReserve, restoreOwnedDatabase} from './owned-database-restore.mjs';
+import {availableRestoreBytes, restoreDiskReserve, restoreOwnedDatabase, restoreSpaceFailure} from './owned-database-restore.mjs';
 
 function fixture({free = [8 * 1024 ** 3], failRestore = false, mutateOwner = false} = {}) {
   const owner = 'rehearsal_' + 'a'.repeat(24);
@@ -37,14 +37,24 @@ test('restore uses a single transaction, measured source size and retains disk r
 test('compressed archive cannot authorize restoration without reserve and source-size allowance', async () => {
   for (const sourceBytes of [0, 3 * 1024 ** 3]) {
     const f = fixture({free: [restoreDiskReserve + 1024 ** 3]}); f.options.sourceBytes = sourceBytes;
-    await assert.rejects(restoreOwnedDatabase(f.options), /Insufficient/);
+    await assert.rejects(restoreOwnedDatabase(f.options), error => {
+      assert.match(error.message, /Insufficient/);
+      assert.deepEqual(restoreSpaceFailure(error), {stage:'preflight', availableBytes:2 * 1024 ** 3,
+        requiredBytes:restoreDiskReserve + (sourceBytes ? 1.25 * sourceBytes : f.options.dumpBytes * 4)});
+      return true;
+    });
     assert.ok(!f.calls.some(args => args.includes('pg_restore')));
   }
 });
 
 test('falling free space cancels only the verified owned target restore', async () => {
   const f = fixture({free: [8 * 1024 ** 3, restoreDiskReserve - 1024]});
-  await assert.rejects(restoreOwnedDatabase(f.options), /disk reserve/);
+  await assert.rejects(restoreOwnedDatabase(f.options), error => {
+    assert.match(error.message, /disk reserve/);
+    assert.deepEqual(restoreSpaceFailure(error), {stage:'monitor', availableBytes:restoreDiskReserve-1024, requiredBytes:restoreDiskReserve});
+    return true;
+  });
+  assert.equal(restoreSpaceFailure(Object.assign(Error('private'), {restoreSpaceFailure:{stage:'private'}})), undefined);
   const cancel = f.calls.find(args => args.at(-1).includes('pg_terminate_backend'));
   assert.ok(cancel.at(-1).includes("datname='writer_restore_3' AND application_name='pg_restore'"));
   assert.ok(!f.calls.some(args => args.includes('stop') || args.includes('rm')));
