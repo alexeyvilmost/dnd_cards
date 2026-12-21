@@ -9,7 +9,8 @@ func addCatalogVersions309(db *sql.DB) error { return addCatalogVersions309On(db
 func addCatalogVersions309On(db additiveExecer) error {
 	_, err := db.Exec(`
 CREATE TABLE IF NOT EXISTS catalog_versions (
- version_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ version_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ entity_order bigint NOT NULL CHECK (entity_order > 0),
  entity_type text NOT NULL,
  entity_id text NOT NULL,
  generation uuid NOT NULL,
@@ -18,12 +19,12 @@ CREATE TABLE IF NOT EXISTS catalog_versions (
  snapshot jsonb NOT NULL CHECK (jsonb_typeof(snapshot)='object'),
  changed_fields text[] NOT NULL,
  actor_id uuid,
- restored_from bigint,
+ restored_from uuid,
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  UNIQUE(entity_type,entity_id,generation,revision),
  CHECK ((kind='restore')=(restored_from IS NOT NULL))
 );
-CREATE INDEX IF NOT EXISTS catalog_versions_latest ON catalog_versions(entity_type,entity_id,version_id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS catalog_versions_latest ON catalog_versions(entity_type,entity_id,entity_order DESC);
 
 -- Only revisable document fields. A new database column is private by default.
 -- Do not duplicate inline artwork, identifiers, moderation, tags or credentials.
@@ -86,7 +87,8 @@ DECLARE
  lineage uuid;
  current_rev bigint;
  actor uuid := nullif(current_setting('boh.catalog_actor',true),'')::uuid;
- restore_id bigint;
+ restore_id uuid;
+ last_order bigint;
  fields text[];
 BEGIN
  IF entity_key IS NULL THEN RETURN NULL; END IF;
@@ -102,28 +104,31 @@ BEGIN
  current_data := catalog_version_content(entity_kind,coalesce(after_row,before_row));
  IF event='edit' THEN
    IF previous = current_data THEN RETURN NULL; END IF;
-   restore_id := nullif(current_setting('boh.catalog_restore',true),'')::bigint;
+   restore_id := nullif(current_setting('boh.catalog_restore',true),'')::uuid;
    IF restore_id IS NOT NULL THEN event := 'restore';
    ELSIF current_setting('boh.catalog_change',true)='migration' THEN event := 'migration';
    END IF;
  END IF;
- IF event<>'create' THEN
-   SELECT generation,revision INTO lineage,current_rev FROM catalog_versions
-    WHERE entity_type=entity_kind AND entity_id=entity_key ORDER BY version_id DESC LIMIT 1;
- END IF;
+ -- Writes already lock the source row. Order versions within that entity
+ -- across ownership changes, with no global sequence advanced by rollback.
+ SELECT entity_order,generation,revision INTO last_order,lineage,current_rev FROM catalog_versions
+   WHERE entity_type=entity_kind AND entity_id=entity_key ORDER BY entity_order DESC LIMIT 1;
+ last_order := coalesce(last_order,0);
+ IF event='create' THEN lineage := NULL; END IF;
  IF lineage IS NULL THEN
    lineage := gen_random_uuid();
    current_rev := 0;
    IF previous IS NOT NULL AND event<>'create' THEN
      current_rev := 1;
-     INSERT INTO catalog_versions(entity_type,entity_id,generation,revision,kind,snapshot,changed_fields)
-      VALUES(entity_kind,entity_key,lineage,current_rev,'baseline',previous,'{}');
+     last_order := last_order+1;
+     INSERT INTO catalog_versions(entity_type,entity_id,entity_order,generation,revision,kind,snapshot,changed_fields)
+      VALUES(entity_kind,entity_key,last_order,lineage,current_rev,'baseline',previous,'{}');
    END IF;
  END IF;
  SELECT ARRAY(SELECT f.key FROM jsonb_each(current_data) f
   WHERE event<>'create' AND previous->f.key IS DISTINCT FROM f.value ORDER BY f.key) INTO fields;
- INSERT INTO catalog_versions(entity_type,entity_id,generation,revision,kind,snapshot,changed_fields,actor_id,restored_from)
-  VALUES(entity_kind,entity_key,lineage,current_rev+1,event,current_data,fields,actor,restore_id);
+ INSERT INTO catalog_versions(entity_type,entity_id,entity_order,generation,revision,kind,snapshot,changed_fields,actor_id,restored_from)
+  VALUES(entity_kind,entity_key,last_order+1,lineage,current_rev+1,event,current_data,fields,actor,restore_id);
  RETURN NULL;
 END $capture$;
 

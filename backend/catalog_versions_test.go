@@ -79,7 +79,7 @@ func TestCatalogVersionsAccessComparisonRestoreAndConflicts(t *testing.T) {
 	if adminRows[0].Editor != "other" {
 		t.Fatal(adminRows)
 	}
-	detail := fmt.Sprintf("%s/%d", base, rows[1].VersionID)
+	detail := fmt.Sprintf("%s/%s", base, rows[1].VersionID)
 	raw := request("GET", detail, owner, nil, 200).Body.String()
 	if strings.Contains(raw, "sensitive") || strings.Contains(raw, "author") || strings.Contains(raw, "support") || !strings.Contains(raw, "Пламя") {
 		t.Fatal(raw)
@@ -89,7 +89,8 @@ func TestCatalogVersionsAccessComparisonRestoreAndConflicts(t *testing.T) {
 	expected := map[string]any{"expected_head": head}
 	request("POST", restore, other, expected, 403)
 	request("POST", restore, owner, map[string]any{"expected_head": head, "snapshot": map[string]any{"author": other}}, 400)
-	request("POST", restore, owner, map[string]any{"expected_head": "12345"}, 409)
+	request("POST", restore, owner, map[string]any{"expected_head": "12345"}, 400)
+	request("POST", restore, owner, map[string]any{"expected_head": uuid.NewString()}, 409)
 	if err := f.db.Exec("UPDATE spells SET image_url='new-image',card_number='S2',support='{\"status\":\"verified\"}'").Error; err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestCatalogVersionsAccessComparisonRestoreAndConflicts(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			statuses <- performCharacterV3Request(t, f.router, "POST", fmt.Sprintf("%s/%d/restore", base, row.VersionID), owner, map[string]string{"expected_head": before}).Code
+			statuses <- performCharacterV3Request(t, f.router, "POST", fmt.Sprintf("%s/%s/restore", base, row.VersionID), owner, map[string]string{"expected_head": before}).Code
 		}()
 	}
 	wg.Wait()
@@ -140,8 +141,8 @@ func TestCatalogVersionsAccessComparisonRestoreAndConflicts(t *testing.T) {
 	root := "/api/catalog-versions/passive/" + passive.Key
 	request("GET", root, owner, nil, 403)
 	current, entries := history(root, admin, 2)
-	request("POST", fmt.Sprintf("%s/%d/restore", root, rows[1].VersionID), admin, map[string]string{"expected_head": current}, 404)
-	request("POST", fmt.Sprintf("%s/%d/restore", root, entries[1].VersionID), admin, map[string]string{"expected_head": current}, 200)
+	request("POST", fmt.Sprintf("%s/%s/restore", root, rows[1].VersionID), admin, map[string]string{"expected_head": current}, 404)
+	request("POST", fmt.Sprintf("%s/%s/restore", root, entries[1].VersionID), admin, map[string]string{"expected_head": current}, 200)
 	if err := f.db.First(&passive, "key=?", passive.Key).Error; err != nil || passive.Description != "Первая" || passive.Version != 3 {
 		t.Fatal(err, passive)
 	}
@@ -216,7 +217,7 @@ func TestCatalogVersionsAllEditorsReferencesAndReview(t *testing.T) {
 		if err := json.Unmarshal(listed.Body.Bytes(), &d); err != nil || len(d.Versions) <= source {
 			t.Fatalf("%s list %s", kind, listed.Body.String())
 		}
-		target := fmt.Sprintf("%s/%d/restore", base, d.Versions[source].VersionID)
+		target := fmt.Sprintf("%s/%s/restore", base, d.Versions[source].VersionID)
 		r := performCharacterV3Request(t, f.router, "POST", target, token, map[string]string{"expected_head": d.Head})
 		if r.Code != want {
 			t.Fatalf("%s restore %d: %s", kind, r.Code, r.Body.String())

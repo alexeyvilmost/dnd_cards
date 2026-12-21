@@ -158,7 +158,7 @@ func repairScenarioSpellsOn(ctx context.Context, tx *sql.Tx, plan []byte) (int, 
    AND EXISTS(SELECT 1 FROM catalog_versions old WHERE old.entity_type=v.entity_type AND old.entity_id=v.entity_id
     AND old.generation=v.generation AND old.revision=v.revision-1
     AND encode(sha256(convert_to((old.snapshot->'mechanics')::text,'UTF8')),'hex')=$3)
-   FROM catalog_versions v WHERE entity_type='spell' AND entity_id=$1 ORDER BY version_id DESC LIMIT 1`, row.ID, row.After, row.Before).Scan(&valid)
+   FROM catalog_versions v WHERE entity_type='spell' AND entity_id=$1 ORDER BY entity_order DESC LIMIT 1`, row.ID, row.After, row.Before).Scan(&valid)
 		if err != nil || !valid {
 			return 0, errors.New("missing spell change history")
 		}

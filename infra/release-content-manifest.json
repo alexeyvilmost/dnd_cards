@@ -102,8 +102,8 @@
     },
     {
       "path": "backend/catalog_versions.go",
-      "sha256": "sha256:df833487ee0cdd45e30f3ccffbc2aaf6e1053f2237a98c6125abfb38af807289",
-      "bytes": 13396
+      "sha256": "sha256:42b30d3eca265ef812d0087a038072f7f5d1dd8aed76fbfc2cb0cef1bb86c65c",
+      "bytes": 13361
     },
     {
       "path": "backend/character_capacity_reconciliation.go",
@@ -727,8 +727,8 @@
     },
     {
       "path": "backend/migrations/catalog_versions_309.go",
-      "sha256": "sha256:a8636a48c935fb7d3225ac267e87e5335eb81ec00f22d7a3604ce6f234b6732a",
-      "bytes": 8295
+      "sha256": "sha256:6465450b317485793a85422288ec1d6b051cb82dcdcadf06509a18482261ecfe",
+      "bytes": 8679
     },
     {
       "path": "backend/migrations/certified_mutable_metadata_fields.v1.json",
@@ -1682,8 +1682,8 @@
     },
     {
       "path": "backend/migrations/scenario_spells_310.go",
-      "sha256": "sha256:9b567221606714fc0a34b1c2289c6f58f46d0310b3dc7883d90de21b5e353bb2",
-      "bytes": 7645
+      "sha256": "sha256:c56abba22128b6127b86b82910cecbb29185faa390781e781a50ae5aa48724ff",
+      "bytes": 7647
     },
     {
       "path": "backend/migrations/seed_forge_mvp.go",

@@ -39,7 +39,7 @@ func saveCatalogEntity(c *gin.Context, db *gorm.DB, entity any) error {
 }
 
 type catalogVersion struct {
-	VersionID        int64           `json:"version_id,string"`
+	VersionID        uuid.UUID       `json:"version_id"`
 	Revision         int64           `json:"revision"`
 	Kind             string          `json:"kind"`
 	RestoredRevision int64           `json:"restored_revision,omitempty"`
@@ -53,9 +53,9 @@ type catalogVersionContext struct {
 	Actor                               uuid.UUID
 	Admin                               bool
 	Head                                struct {
-		VersionID, Revision, RestoredFrom int64
-		Generation                        uuid.UUID
-		Snapshot                          string
+		VersionID, RestoredFrom, Generation uuid.UUID
+		Revision                            int64
+		Snapshot                            string
 	}
 }
 
@@ -128,7 +128,7 @@ func (v *catalogVersionContext) load(tx *gorm.DB, lock string) error {
 		return catalogVersionFailure{403, "Доступ к истории есть только у автора и администратора"}
 	}
 	return tx.Raw(`SELECT version_id, revision,generation,restored_from,snapshot::text FROM catalog_versions
- WHERE entity_type=? AND entity_id=? ORDER BY version_id DESC LIMIT 1`, v.EntityType, v.EntityID).Scan(&v.Head).Error
+ WHERE entity_type=? AND entity_id=? ORDER BY entity_order DESC LIMIT 1`, v.EntityType, v.EntityID).Scan(&v.Head).Error
 }
 
 const catalogMetadata = `SELECT v.version_id,v.revision,v.kind,v.created_at,
@@ -144,7 +144,7 @@ func (v *catalogVersionContext) list(tx *gorm.DB, c *gin.Context) (any, error) {
 	if err != nil || before < 0 {
 		return nil, catalogVersionFailure{400, "Некорректная граница страницы"}
 	}
-	if v.Head.VersionID > 0 {
+	if v.Head.VersionID != uuid.Nil {
 		if err := tx.Raw(catalogMetadata+` AND (?::bigint=0 OR v.revision<?) ORDER BY v.revision DESC LIMIT ?`,
 			v.Actor, v.EntityType, v.EntityID, v.Head.Generation, before, before, pageSize+1).Scan(&rows).Error; err != nil {
 			return nil, err
@@ -154,13 +154,13 @@ func (v *catalogVersionContext) list(tx *gorm.DB, c *gin.Context) (any, error) {
 	if more {
 		rows = rows[:pageSize]
 	}
-	return gin.H{"versions": rows, "has_more": more, "head": strconv.FormatInt(v.Head.VersionID, 10)}, nil
+	return gin.H{"versions": rows, "has_more": more, "head": v.Head.VersionID}, nil
 }
 
-func (v *catalogVersionContext) snapshot(tx *gorm.DB, c *gin.Context) (int64, string, error) {
-	id, err := strconv.ParseInt(c.Param("version"), 10, 64)
-	if err != nil || id < 1 || v.Head.VersionID == 0 {
-		return 0, "", gorm.ErrRecordNotFound
+func (v *catalogVersionContext) snapshot(tx *gorm.DB, c *gin.Context) (uuid.UUID, string, error) {
+	id, err := uuid.Parse(c.Param("version"))
+	if err != nil || id == uuid.Nil || v.Head.VersionID == uuid.Nil {
+		return uuid.Nil, "", gorm.ErrRecordNotFound
 	}
 	var row struct{ Snapshot string }
 	err = tx.Raw(`SELECT snapshot::text FROM catalog_versions WHERE version_id=? AND entity_type=? AND entity_id=?
@@ -172,18 +172,18 @@ func (v *catalogVersionContext) detail(tx *gorm.DB, c *gin.Context) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	return gin.H{"head": strconv.FormatInt(v.Head.VersionID, 10), "snapshot": json.RawMessage(snapshot)}, nil
+	return gin.H{"head": v.Head.VersionID, "snapshot": json.RawMessage(snapshot)}, nil
 }
 
 var catalogField = regexp.MustCompile("^[a-z][a-z0-9_]*$")
 
 func (v *catalogVersionContext) restore(tx *gorm.DB, c *gin.Context) (any, error) {
 	var request struct {
-		Expected int64 `json:"expected_head,string"`
+		Expected uuid.UUID `json:"expected_head"`
 	}
 	decoder := json.NewDecoder(c.Request.Body)
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&request) != nil || requireJSONEOF(decoder) != nil || request.Expected <= 0 {
+	if decoder.Decode(&request) != nil || requireJSONEOF(decoder) != nil || request.Expected == uuid.Nil {
 		return nil, catalogVersionFailure{400, "Укажите текущую версию для восстановления"}
 	}
 	target, snapshot, err := v.snapshot(tx, c)
@@ -243,7 +243,7 @@ func (v *catalogVersionContext) restore(tx *gorm.DB, c *gin.Context) (any, error
 	}
 	assignments = append(assignments, stamp)
 	if err = tx.Exec("SELECT set_config('boh.catalog_actor',?,true),set_config('boh.catalog_restore',?,true)",
-		v.Actor.String(), strconv.FormatInt(target, 10)).Error; err != nil {
+		v.Actor.String(), target.String()).Error; err != nil {
 		return nil, err
 	}
 	// PostgreSQL round-trips nullable fields, arrays and exact numeric values.

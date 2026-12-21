@@ -34,6 +34,10 @@ func TestCatalogVersions309HistoryIsAtomicPrivateAndAppendOnly(t *testing.T) {
 	}
 	count(16)
 	var valid bool
+	if err := db.QueryRow(`SELECT pg_get_serial_sequence('catalog_versions','version_id') IS NULL
+ AND bool_and(entity_order=revision AND pg_typeof(version_id)='uuid'::regtype) FROM catalog_versions`).Scan(&valid); err != nil || !valid {
+		t.Fatalf("aborted writes must leave no sequence or version gap: %v", err)
+	}
 	if err := db.QueryRow(`SELECT count(DISTINCT entity_id)=8 AND bool_and(entity_type='spell' AND NOT snapshot ?| ARRAY['author','image_url','support','id']
  AND ((kind='baseline' AND revision=1 AND snapshot#>>'{mechanics,value}'='1') OR
  (kind='migration' AND revision=2 AND changed_fields=ARRAY['mechanics'] AND snapshot#>>'{mechanics,value}'='2'))) FROM catalog_versions`).Scan(&valid); err != nil || !valid {
@@ -48,12 +52,16 @@ func TestCatalogVersions309HistoryIsAtomicPrivateAndAppendOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	count(34)
+	if err := db.QueryRow(`SELECT bool_and(n=last_id) FROM (SELECT count(*) n,max(entity_order) last_id
+ FROM catalog_versions GROUP BY entity_type,entity_id) groups`).Scan(&valid); err != nil || !valid {
+		t.Fatalf("catalog ordering did not survive ownership change: %v", err)
+	}
 	if err := db.QueryRow(`SELECT count(DISTINCT generation)=17 AND count(*) FILTER(WHERE kind='delete')=8 AND count(*) FILTER(WHERE kind='create')=9
  AND count(*) FILTER(WHERE entity_type='passive' AND entity_id='ward')=2 FROM catalog_versions`).Scan(&valid); err != nil || !valid {
 		t.Fatalf("ownership isolation: %v", err)
 	}
 	for _, statement := range []string{"UPDATE catalog_versions SET snapshot='{}'", "DELETE FROM catalog_versions", "TRUNCATE catalog_versions",
-		`INSERT INTO catalog_versions(entity_type,entity_id,generation,revision,kind,snapshot,changed_fields) VALUES('spell','fake',gen_random_uuid(),1,'edit','{}','{}')`} {
+		`INSERT INTO catalog_versions(entity_type,entity_id,entity_order,generation,revision,kind,snapshot,changed_fields) VALUES('spell','fake',1,gen_random_uuid(),1,'edit','{}','{}')`} {
 		if _, err := db.Exec(statement); err == nil {
 			t.Fatalf("accepted %s", statement)
 		}

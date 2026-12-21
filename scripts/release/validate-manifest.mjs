@@ -101,8 +101,8 @@ export function handoutsWriterExpansion(candidate,previous) {
     && json(candidate.migrationSet)===json([...baseline,handoutsMigrationIdentity]);
 }
 export const catalogExpansionIdentities=Object.freeze([
-  Object.freeze({id:'309_catalog_versions',checksum:'sha256:a8636a48c935fb7d3225ac267e87e5335eb81ec00f22d7a3604ce6f234b6732a'}),
-  Object.freeze({id:'310_scenario_spells',checksum:'sha256:d4335dad52540c65552c1569c3177a38ba32304745875d9da8e19a5e2d0d153a'}),
+  Object.freeze({id:'309_catalog_versions',checksum:'sha256:6465450b317485793a85422288ec1d6b051cb82dcdcadf06509a18482261ecfe'}),
+  Object.freeze({id:'310_scenario_spells',checksum:'sha256:58226c040c56dc6407461892d38393d87b802467ed70f2d3d2f232f32ca24f19'}),
   Object.freeze({id:'311_private_copies',checksum:'sha256:139aa82627f8941e616afcd0cccd0389a31028915842d9fd148e7236d1ce43b7'}),
 ]);
 export function catalogWriterExpansion(candidate,previous) {
